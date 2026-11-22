@@ -9,17 +9,29 @@ on:
 env:
   BUILD_TYPE: Debug
   LLDB_VERSION: 23.1.3
+  # Without a session bus address, libdbus tries to autolaunch one and leaks a buffer when that fails.
+  DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
 
 jobs:
   build:
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, windows-2025-vs2026, windows-11-vs2026-arm, macos-26]
         include:
         - os: ubuntu-26.04
-          cmake: /usr/bin/env CC=gcc-16 CXX=g++-16 cmake
+          # Ubuntu 26.04's GCC 16.0.1 adds 2^32 - 1 in place of -1 to a u32 loop counter widened to 64 bits.
+          # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=125291
+          container:
+            image: ubuntu:26.10
+            # TSan disables ASLR and re-executes itself under high-entropy ASLR.
+            # Docker's default seccomp profile forbids disabling ASLR.
+            options: --security-opt seccomp=unconfined
+          cmake: /usr/bin/env USER=runner CC=gcc-16 CXX=g++-16 cmake
         - os: macos-26
           cmake: /usr/bin/env CC="$(brew --prefix llvm)/bin/clang" CXX="$(brew --prefix llvm)/bin/clang++" cmake
         - os: windows-2025-vs2026
@@ -30,16 +42,19 @@ jobs:
           toolchain: cmake/msvc.cmake
 
     steps:
+    - name: Install git
+      run: apt-get -q=2 update && apt-get -q -y install git ca-certificates
+      if: runner.os == 'Linux'
+
     - uses: actions/checkout@v7
       with:
         submodules: recursive
 
     - name: Install Linux dependencies
       run: |
-        sudo apt -q=2 update
-        sudo apt -q install g++-16 gdb ninja-build
-        sudo apt -q install libgl1-mesa-dri libgl-dev libglx-dev xorg-dev xvfb libopencv-dev
-        sudo apt -q install libsdl2-dev
+        apt-get -q -y install g++-16 cmake gdb ninja-build
+        apt-get -q -y install libgl1-mesa-dri libgl-dev libglx-dev xorg-dev xvfb libopencv-dev
+        apt-get -q -y install libsdl2-dev
       if: runner.os == 'Linux'
 
     - name: Install OSX dependencies
@@ -83,10 +98,10 @@ jobs:
       if: runner.os != 'Linux'
 
     - name: Configure
-      run: ${{matrix.cmake}} -G "Ninja" -S ${{github.workspace}}/ -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} ${{ matrix.toolchain && format('--toolchain {0}/{1}', github.workspace, matrix.toolchain) || '' }}
+      run: ${{matrix.cmake}} -G "Ninja" -S . -B build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} ${{ matrix.toolchain && format('--toolchain {0}/{1}', github.workspace, matrix.toolchain) || '' }}
 
     - name: Build
-      run: ${{matrix.cmake}} --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target install
+      run: ${{matrix.cmake}} --build build --config ${{env.BUILD_TYPE}} --target install
 
     - name: Check that the opencv tools were built
       run: ls build/install/bin/floormat-anim-crop-tool* build/install/bin/floormat-wall-tileset-tool*
@@ -95,7 +110,7 @@ jobs:
 
     - name: Test
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=default
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         # llvmpipe hands back 4.5 core, which hides every use of GL above the 3.3
@@ -110,7 +125,7 @@ jobs:
 
     - name: Test without ARB_direct_state_access
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=verbose MAGNUM_DISABLE_EXTENSIONS=GL_ARB_direct_state_access
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         export MESA_GL_VERSION_OVERRIDE=3.3FC MESA_GLSL_VERSION_OVERRIDE=330
@@ -121,7 +136,7 @@ jobs:
 
     - name: Test without a GL context
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=verbose
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         env -u DISPLAY -u WAYLAND_DISPLAY gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-test --no-gl
@@ -209,7 +224,7 @@ jobs:
 
     - name: Test pgo-driver scenes
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=default
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         export MESA_GL_VERSION_OVERRIDE=3.3FC MESA_GLSL_VERSION_OVERRIDE=330
@@ -224,7 +239,7 @@ jobs:
     # No gdb: LeakSanitizer stops the threads with ptrace, which fails while gdb traces them.
     - name: Test for leaks
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=default
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=1"
         # Otherwise SDL leaks what libdbus allocated.
@@ -247,7 +262,9 @@ jobs:
   # Memcheck reports reads of uninitialized memory, which ASan doesn't see.
   valgrind:
     runs-on: ubuntu-26.04
+    container: ubuntu:26.10
     env:
+      DEBIAN_FRONTEND: noninteractive
       # --fair-sched: the thread tests have wall-clock deadlines, and the default lock tends to go
       # back to the thread that released it. --keep-debuginfo: the image importer plugins are
       # unloaded before the leak search.
@@ -255,46 +272,48 @@ jobs:
         --error-exitcode=99 --track-origins=yes --leak-check=full --show-leak-kinds=all
         --errors-for-leak-kinds=definite,possible --track-fds=yes --fair-sched=yes
         --num-callers=40 --keep-debuginfo=yes --gen-suppressions=all --show-error-list=yes
-        --suppressions=${{github.workspace}}/.github/valgrind.supp
+        --suppressions=../../.github/valgrind.supp
       # Otherwise SDL leaks what libdbus allocated.
       SDL_SHUTDOWN_DBUS_ON_QUIT: 1
 
     steps:
+    - name: Install git
+      run: apt-get -q=2 update && apt-get -q -y install git ca-certificates
+
     - uses: actions/checkout@v7
       with:
         submodules: recursive
 
     - name: Install dependencies
       run: |
-        sudo apt -q=2 update
-        sudo apt -q install g++-16 ninja-build valgrind
-        sudo apt -q install libgl1-mesa-dri libgl-dev libglx-dev xorg-dev xvfb
-        sudo apt -q install libsdl2-dev
+        apt-get -q -y install g++-16 cmake ninja-build valgrind
+        apt-get -q -y install libgl1-mesa-dri libgl-dev libglx-dev xorg-dev xvfb
+        apt-get -q -y install libsdl2-dev
 
     - name: Install debug symbols
       run: |
-        sudo apt -q install ubuntu-dbgsym-keyring
+        apt-get -q -y install ubuntu-dbgsym-keyring
         . /etc/os-release
         printf '%s\n' 'Types: deb' 'URIs: http://ddebs.ubuntu.com/' \
           "Suites: $VERSION_CODENAME $VERSION_CODENAME-updates" \
           'Components: main restricted universe multiverse' \
           'Signed-By: /usr/share/keyrings/ubuntu-dbgsym-keyring.gpg' \
-          | sudo tee /etc/apt/sources.list.d/ddebs.sources
-        sudo apt -q=2 update
+          | tee /etc/apt/sources.list.d/ddebs.sources
+        apt-get -q=2 update
         v() { dpkg-query -Wf '${Version}' "$1"; }
-        sudo apt -q install libsdl2-classic-dbgsym=$(v libsdl2-classic) \
+        apt-get -q -y install libsdl2-2.0-0-dbgsym=$(v libsdl2-2.0-0) libsdl3-0-dbgsym=$(v libsdl3-0) \
           libx11-6-dbgsym=$(v libx11-6) libglx0-dbgsym=$(v libglx0)
       continue-on-error: true
 
     - name: Configure
-      run: /usr/bin/env CC=gcc-16 CXX=g++-16 cmake -G "Ninja" -S ${{github.workspace}}/ -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DFLOORMAT_VALGRIND=1
+      run: /usr/bin/env USER=runner CC=gcc-16 CXX=g++-16 cmake -G "Ninja" -S . -B build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DFLOORMAT_VALGRIND=1
 
     - name: Build
-      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target install
+      run: cmake --build build --config ${{env.BUILD_TYPE}} --target install
 
     - name: Test under memcheck
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=verbose LD_LIBRARY_PATH="$PWD/lib"
         export MESA_GL_VERSION_OVERRIDE=3.3FC MESA_GLSL_VERSION_OVERRIDE=330
         export MESA_EXTENSION_OVERRIDE=-GL_ARB_explicit_uniform_location
@@ -305,7 +324,7 @@ jobs:
 
     - name: Test without a GL context under memcheck
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=verbose LD_LIBRARY_PATH="$PWD/lib"
         env -u DISPLAY -u WAYLAND_DISPLAY \
           perl -MPOSIX -e 'POSIX::close $_ for 3..10000; exec @ARGV or die "$!"' \
@@ -315,7 +334,7 @@ jobs:
 
     - name: Test pgo-driver scenes under memcheck
       run: |
-        cd ${{github.workspace}}/build/install
+        cd build/install
         export MAGNUM_LOG=default LD_LIBRARY_PATH="$PWD/lib"
         export MESA_GL_VERSION_OVERRIDE=3.3FC MESA_GLSL_VERSION_OVERRIDE=330
         export MESA_EXTENSION_OVERRIDE=-GL_ARB_explicit_uniform_location
