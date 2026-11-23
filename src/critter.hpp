@@ -33,7 +33,7 @@ struct critter final : object
     ~critter() noexcept override;
     explicit operator critter_proto() const;
 
-    void update(const bptr<object>& ptr, usize& i, const Ns& dt) override;
+    void update(const bptr<object>& ptr, usize& i, const Ns& dt);
     void update_movement(usize& i, const Ns& dt, rotation r);
 
     struct move_result
@@ -60,9 +60,9 @@ struct critter final : object
 
     i32 depth_offset() const;
 
-    void init_script(const bptr<object>& ptr) override;
-    void destroy_script_pre(const bptr<object>& ptr, script_destroy_reason r) override;
-    void destroy_script_post() override;
+    void init_script(const bptr<object>& ptr);
+    void destroy_script_pre(const bptr<object>& ptr, script_destroy_reason r);
+    void destroy_script_post();
 
     void clear_auto_movement();
     bool maybe_stop_auto_movement();
