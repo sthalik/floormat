@@ -31,7 +31,6 @@ struct critter_proto : object_proto
 struct critter final : object
 {
     ~critter() noexcept override;
-    object_type type() const noexcept override;
     explicit operator critter_proto() const;
 
     void update(const bptr<object>& ptr, usize& i, const Ns& dt) override;
