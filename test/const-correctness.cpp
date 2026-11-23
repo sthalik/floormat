@@ -5,6 +5,8 @@
 #include "src/critter.hpp"
 #include "src/grid-pass.hpp"
 #include "src/grid-cover.hpp"
+#include "src/grid-object.hpp"
+#include "src/grid-registry.hpp"
 
 namespace floormat {
 namespace {
@@ -33,6 +35,25 @@ static_assert(has_subscript<Pass::Pool, chunk>);
 static_assert(!has_subscript<Pass::Pool, const chunk>);
 static_assert(has_subscript<Grid::Cover::Pool, chunk>);
 static_assert(!has_subscript<Grid::Cover::Pool, const chunk>);
+static_assert(has_subscript<Grid::Object::Pool, chunk>);
+static_assert(!has_subscript<Grid::Object::Pool, const chunk>);
+static_assert(!has_subscript<const Pass::Pool, chunk>);
+static_assert(!has_subscript<const Grid::Cover::Pool, chunk>);
+static_assert(!has_subscript<const Grid::Object::Pool, chunk>);
+
+static_assert(same<decltype(std::declval<const Grid::Object::Pool&>().pass_pool()), const Pass::Pool&>);
+static_assert(same<decltype(std::declval<Grid::Object::Pool&>().pass_pool()), Pass::Pool&>);
+
+template<typename R> concept has_pass_pool = requires(R& r, const Pass::Params& p) { r.pass_pool(p); };
+template<typename R> concept has_object_pool = requires(R& r, const Grid::Object::Params& p) { r.object_pool(p); };
+template<typename R> concept has_cover_pool = requires(R& r, const Grid::Cover::Params& p) { r.cover_pool(p); };
+
+static_assert(has_pass_pool<Grid::GridRegistry>);
+static_assert(has_object_pool<Grid::GridRegistry>);
+static_assert(has_cover_pool<Grid::GridRegistry>);
+static_assert(!has_pass_pool<const Grid::GridRegistry>);
+static_assert(!has_object_pool<const Grid::GridRegistry>);
+static_assert(!has_cover_pool<const Grid::GridRegistry>);
 
 template<typename O> concept has_c = requires(O& o) { o.c; };
 
@@ -63,7 +84,11 @@ static_assert(!has_static_mesh<const chunk>);
 template<typename C> concept has_pool_find = requires(const Grid::detail::PoolBase& p, C& c) { p.find(c); };
 
 static_assert(has_pool_find<chunk>);
-static_assert(!has_pool_find<const chunk>);
+static_assert(has_pool_find<const chunk>);
+static_assert(same<decltype(std::declval<const Grid::detail::PoolBase&>().find(std::declval<const chunk&>())),
+                   const Grid::detail::GridBase*>);
+static_assert(same<decltype(std::declval<const Grid::detail::PoolBase&>().find(std::declval<chunk&>())),
+                   Grid::detail::GridBase*>);
 
 } // namespace
 } // namespace floormat

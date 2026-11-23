@@ -40,8 +40,15 @@ private:
         Array<Pointer<Pool>> fallback;
     };
 
-    template<typename Pool, typename... Args>
-    static Pool& find_or_add(pools_by_params<Pool>& pools, const Pass::Params& p, Args&&... args);
+    // Both return the slot for p's pool, empty until the pool is made, or null when p's pool belongs in the
+    // fallback list and isn't in it.
+    template<typename Pools>
+    static auto find_pool_slot(Pools& pools, const Pass::Params& p) -> decltype(&pools.direct[0][0][0]);
+    template<typename Pools>
+    static auto find_pool_slot(Pools& pools, const Cover::Params& p) -> decltype(&pools.direct[0]);
+
+    template<typename Pools, typename Params, typename... Args>
+    static auto& find_or_add(Pools& pools, const Params& p, Args&&... args);
 
     pools_by_params<Pass::Pool> pass_;
     // after the pass pools, so destroyed first: each borrows one of them

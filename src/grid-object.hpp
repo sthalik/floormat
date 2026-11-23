@@ -104,7 +104,8 @@ public:
     void build_if_stale_all();
 
     const Params& params() const;
-    Pass::Pool& pass_pool() const;
+    Pass::Pool& pass_pool();
+    const Pass::Pool& pass_pool() const;
     u32 free_grid_count() const;
 };
 
