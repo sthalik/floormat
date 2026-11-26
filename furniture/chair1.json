@@ -1,0 +1,40 @@
+{
+	"groups": [
+		{
+			"frames": [
+				{
+					"ground": "31 x 70",
+					"size": "55 x 86"
+				}
+			],
+			"ground": "960 x 540",
+			"name": "n"
+		},
+		{
+			"mirror-from": "n",
+			"name": "w"
+		},
+		{
+			"frames": [
+				{
+					"ground": "25 x 59",
+					"offset": "0 x 86",
+					"size": "55 x 71"
+				}
+			],
+			"ground": "960 x 540",
+			"name": "s"
+		},
+		{
+			"mirror-from": "s",
+			"name": "e"
+		}
+	],
+	"nframes": 1,
+	"object_name": "chair1",
+	"pixel_size": "55 x 157",
+	"scale": [
+		"factor",
+		0.3799999952316284
+	]
+}

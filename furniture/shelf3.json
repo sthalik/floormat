@@ -1,0 +1,32 @@
+{
+	"groups": [
+		{
+			"frames": [
+				{
+					"ground": "69 x 137",
+					"size": "133 x 167"
+				}
+			],
+			"ground": "960 x 540",
+			"name": "n"
+		},
+		{
+			"frames": [
+				{
+					"ground": "64 x 137",
+					"offset": "0 x 167",
+					"size": "133 x 167"
+				}
+			],
+			"ground": "960 x 540",
+			"name": "w"
+		}
+	],
+	"nframes": 1,
+	"object_name": "shelf3",
+	"pixel_size": "133 x 334",
+	"scale": [
+		"factor",
+		0.3799999952316284
+	]
+}

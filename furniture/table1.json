@@ -1,0 +1,40 @@
+{
+  "groups": [
+    {
+      "frames": [
+        {
+          "ground": "82 x 91",
+          "size": "163 x 130"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "w"
+    },
+    {
+      "mirror-from": "w",
+      "name": "n"
+    },
+    {
+      "frames": [
+        {
+          "ground": "82 x 91",
+          "offset": "0 x 130",
+          "size": "163 x 130"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "s"
+    },
+    {
+      "mirror-from": "s",
+      "name": "e"
+    }
+  ],
+  "nframes": 1,
+  "object_name": "table1",
+  "pixel_size": "163 x 260",
+  "scale": [
+    "factor",
+    0.3799999952316284
+  ]
+}
