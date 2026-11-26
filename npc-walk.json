@@ -1,0 +1,2460 @@
+{
+  "anim_name": "walk",
+  "fps": 60,
+  "groups": [
+    {
+      "frames": [
+        {
+          "ground": "21 x 124",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "22 x 126",
+          "offset": "53 x 0",
+          "size": "54 x 136"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "107 x 0",
+          "size": "54 x 136"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "161 x 0",
+          "size": "54 x 136"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "215 x 0",
+          "size": "54 x 136"
+        },
+        {
+          "ground": "21 x 125",
+          "offset": "269 x 0",
+          "size": "54 x 135"
+        },
+        {
+          "ground": "21 x 126",
+          "offset": "323 x 0",
+          "size": "54 x 136"
+        },
+        {
+          "ground": "21 x 126",
+          "offset": "377 x 0",
+          "size": "54 x 135"
+        },
+        {
+          "ground": "20 x 125",
+          "offset": "431 x 0",
+          "size": "53 x 135"
+        },
+        {
+          "ground": "20 x 126",
+          "offset": "484 x 0",
+          "size": "53 x 135"
+        },
+        {
+          "ground": "19 x 126",
+          "offset": "537 x 0",
+          "size": "52 x 135"
+        },
+        {
+          "ground": "18 x 126",
+          "offset": "589 x 0",
+          "size": "51 x 134"
+        },
+        {
+          "ground": "18 x 127",
+          "offset": "640 x 0",
+          "size": "51 x 134"
+        },
+        {
+          "ground": "18 x 126",
+          "offset": "691 x 0",
+          "size": "50 x 134"
+        },
+        {
+          "ground": "17 x 126",
+          "offset": "741 x 0",
+          "size": "49 x 134"
+        },
+        {
+          "ground": "17 x 128",
+          "offset": "790 x 0",
+          "size": "49 x 133"
+        },
+        {
+          "ground": "16 x 126",
+          "offset": "839 x 0",
+          "size": "47 x 132"
+        },
+        {
+          "ground": "16 x 127",
+          "offset": "886 x 0",
+          "size": "46 x 132"
+        },
+        {
+          "ground": "15 x 127",
+          "offset": "932 x 0",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "15 x 126",
+          "offset": "977 x 0",
+          "size": "43 x 130"
+        },
+        {
+          "ground": "15 x 127",
+          "offset": "1020 x 0",
+          "size": "42 x 129"
+        },
+        {
+          "ground": "15 x 126",
+          "offset": "1062 x 0",
+          "size": "41 x 130"
+        },
+        {
+          "ground": "16 x 125",
+          "offset": "1103 x 0",
+          "size": "42 x 131"
+        },
+        {
+          "ground": "18 x 125",
+          "offset": "1145 x 0",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "19 x 127",
+          "offset": "1189 x 0",
+          "size": "46 x 131"
+        },
+        {
+          "ground": "20 x 125",
+          "offset": "1235 x 0",
+          "size": "47 x 131"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "1282 x 0",
+          "size": "49 x 132"
+        },
+        {
+          "ground": "22 x 124",
+          "offset": "1331 x 0",
+          "size": "52 x 132"
+        },
+        {
+          "ground": "24 x 125",
+          "offset": "1383 x 0",
+          "size": "55 x 131"
+        },
+        {
+          "ground": "24 x 124",
+          "offset": "1438 x 0",
+          "size": "56 x 131"
+        },
+        {
+          "ground": "25 x 125",
+          "offset": "1494 x 0",
+          "size": "58 x 131"
+        },
+        {
+          "ground": "25 x 124",
+          "offset": "1552 x 0",
+          "size": "58 x 131"
+        },
+        {
+          "ground": "25 x 125",
+          "offset": "1610 x 0",
+          "size": "59 x 131"
+        },
+        {
+          "ground": "25 x 124",
+          "offset": "1669 x 0",
+          "size": "58 x 131"
+        },
+        {
+          "ground": "25 x 124",
+          "offset": "1727 x 0",
+          "size": "58 x 130"
+        },
+        {
+          "ground": "25 x 124",
+          "offset": "1785 x 0",
+          "size": "57 x 130"
+        },
+        {
+          "ground": "25 x 123",
+          "offset": "1842 x 0",
+          "size": "56 x 129"
+        },
+        {
+          "ground": "25 x 125",
+          "offset": "1898 x 0",
+          "size": "55 x 129"
+        },
+        {
+          "ground": "25 x 125",
+          "offset": "1953 x 0",
+          "size": "54 x 129"
+        },
+        {
+          "ground": "25 x 124",
+          "offset": "2007 x 0",
+          "size": "52 x 128"
+        },
+        {
+          "ground": "24 x 124",
+          "offset": "2059 x 0",
+          "size": "50 x 128"
+        },
+        {
+          "ground": "24 x 124",
+          "offset": "2109 x 0",
+          "size": "48 x 127"
+        },
+        {
+          "ground": "23 x 125",
+          "offset": "2157 x 0",
+          "size": "46 x 127"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "2203 x 0",
+          "size": "44 x 127"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "2247 x 0",
+          "size": "43 x 127"
+        },
+        {
+          "ground": "21 x 125",
+          "offset": "2290 x 0",
+          "size": "42 x 128"
+        },
+        {
+          "ground": "20 x 126",
+          "offset": "2332 x 0",
+          "size": "42 x 129"
+        },
+        {
+          "ground": "19 x 126",
+          "offset": "2374 x 0",
+          "size": "42 x 129"
+        },
+        {
+          "ground": "17 x 124",
+          "offset": "2416 x 0",
+          "size": "41 x 130"
+        },
+        {
+          "ground": "16 x 124",
+          "offset": "2457 x 0",
+          "size": "41 x 131"
+        },
+        {
+          "ground": "17 x 125",
+          "offset": "2498 x 0",
+          "size": "43 x 131"
+        },
+        {
+          "ground": "18 x 126",
+          "offset": "2541 x 0",
+          "size": "45 x 132"
+        },
+        {
+          "ground": "18 x 126",
+          "offset": "2586 x 0",
+          "size": "46 x 132"
+        },
+        {
+          "ground": "18 x 124",
+          "offset": "2632 x 0",
+          "size": "47 x 133"
+        },
+        {
+          "ground": "19 x 124",
+          "offset": "2679 x 0",
+          "size": "48 x 133"
+        },
+        {
+          "ground": "19 x 125",
+          "offset": "2727 x 0",
+          "size": "49 x 134"
+        },
+        {
+          "ground": "19 x 125",
+          "offset": "2776 x 0",
+          "size": "50 x 135"
+        },
+        {
+          "ground": "20 x 126",
+          "offset": "2826 x 0",
+          "size": "51 x 135"
+        },
+        {
+          "ground": "20 x 125",
+          "offset": "2877 x 0",
+          "size": "51 x 136"
+        },
+        {
+          "ground": "21 x 124",
+          "offset": "2928 x 0",
+          "size": "52 x 136"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "n"
+    },
+    {
+      "frames": [
+        {
+          "ground": "32 x 119",
+          "offset": "0 x 136",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "32 x 119",
+          "offset": "71 x 136",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "31 x 120",
+          "offset": "142 x 136",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "32 x 121",
+          "offset": "213 x 136",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "31 x 120",
+          "offset": "284 x 136",
+          "size": "70 x 126"
+        },
+        {
+          "ground": "31 x 121",
+          "offset": "354 x 136",
+          "size": "69 x 126"
+        },
+        {
+          "ground": "31 x 121",
+          "offset": "423 x 136",
+          "size": "68 x 126"
+        },
+        {
+          "ground": "31 x 121",
+          "offset": "491 x 136",
+          "size": "66 x 126"
+        },
+        {
+          "ground": "30 x 122",
+          "offset": "557 x 136",
+          "size": "64 x 126"
+        },
+        {
+          "ground": "29 x 121",
+          "offset": "621 x 136",
+          "size": "61 x 126"
+        },
+        {
+          "ground": "28 x 121",
+          "offset": "682 x 136",
+          "size": "59 x 127"
+        },
+        {
+          "ground": "28 x 122",
+          "offset": "741 x 136",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "26 x 122",
+          "offset": "799 x 136",
+          "size": "56 x 127"
+        },
+        {
+          "ground": "25 x 122",
+          "offset": "855 x 136",
+          "size": "54 x 127"
+        },
+        {
+          "ground": "24 x 122",
+          "offset": "909 x 136",
+          "size": "52 x 127"
+        },
+        {
+          "ground": "22 x 121",
+          "offset": "961 x 136",
+          "size": "49 x 127"
+        },
+        {
+          "ground": "21 x 122",
+          "offset": "1010 x 136",
+          "size": "47 x 127"
+        },
+        {
+          "ground": "20 x 122",
+          "offset": "1057 x 136",
+          "size": "45 x 127"
+        },
+        {
+          "ground": "18 x 121",
+          "offset": "1102 x 136",
+          "size": "43 x 127"
+        },
+        {
+          "ground": "15 x 123",
+          "offset": "1145 x 136",
+          "size": "41 x 127"
+        },
+        {
+          "ground": "13 x 120",
+          "offset": "1186 x 136",
+          "size": "38 x 127"
+        },
+        {
+          "ground": "16 x 121",
+          "offset": "1224 x 136",
+          "size": "41 x 126"
+        },
+        {
+          "ground": "18 x 122",
+          "offset": "1265 x 136",
+          "size": "43 x 126"
+        },
+        {
+          "ground": "20 x 121",
+          "offset": "1308 x 136",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "22 x 120",
+          "offset": "1353 x 136",
+          "size": "48 x 126"
+        },
+        {
+          "ground": "25 x 120",
+          "offset": "1401 x 136",
+          "size": "52 x 126"
+        },
+        {
+          "ground": "26 x 119",
+          "offset": "1453 x 136",
+          "size": "57 x 125"
+        },
+        {
+          "ground": "28 x 120",
+          "offset": "1510 x 136",
+          "size": "62 x 125"
+        },
+        {
+          "ground": "30 x 120",
+          "offset": "1572 x 136",
+          "size": "66 x 125"
+        },
+        {
+          "ground": "31 x 120",
+          "offset": "1638 x 136",
+          "size": "69 x 125"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "1707 x 136",
+          "size": "70 x 125"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "1777 x 136",
+          "size": "71 x 125"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "1848 x 136",
+          "size": "71 x 125"
+        },
+        {
+          "ground": "32 x 119",
+          "offset": "1919 x 136",
+          "size": "71 x 124"
+        },
+        {
+          "ground": "31 x 118",
+          "offset": "1990 x 136",
+          "size": "70 x 124"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "2060 x 136",
+          "size": "69 x 124"
+        },
+        {
+          "ground": "31 x 120",
+          "offset": "2129 x 136",
+          "size": "68 x 125"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "2197 x 136",
+          "size": "66 x 125"
+        },
+        {
+          "ground": "30 x 120",
+          "offset": "2263 x 136",
+          "size": "64 x 125"
+        },
+        {
+          "ground": "29 x 119",
+          "offset": "2327 x 136",
+          "size": "61 x 125"
+        },
+        {
+          "ground": "29 x 119",
+          "offset": "2388 x 136",
+          "size": "58 x 125"
+        },
+        {
+          "ground": "28 x 119",
+          "offset": "2446 x 136",
+          "size": "56 x 125"
+        },
+        {
+          "ground": "26 x 118",
+          "offset": "2502 x 136",
+          "size": "54 x 125"
+        },
+        {
+          "ground": "25 x 121",
+          "offset": "2556 x 136",
+          "size": "53 x 125"
+        },
+        {
+          "ground": "24 x 118",
+          "offset": "2609 x 136",
+          "size": "50 x 125"
+        },
+        {
+          "ground": "23 x 120",
+          "offset": "2659 x 136",
+          "size": "48 x 125"
+        },
+        {
+          "ground": "21 x 120",
+          "offset": "2707 x 136",
+          "size": "47 x 126"
+        },
+        {
+          "ground": "20 x 120",
+          "offset": "2754 x 136",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "18 x 119",
+          "offset": "2799 x 136",
+          "size": "43 x 126"
+        },
+        {
+          "ground": "15 x 121",
+          "offset": "2842 x 136",
+          "size": "41 x 126"
+        },
+        {
+          "ground": "13 x 119",
+          "offset": "2883 x 136",
+          "size": "38 x 126"
+        },
+        {
+          "ground": "16 x 121",
+          "offset": "2921 x 136",
+          "size": "41 x 127"
+        },
+        {
+          "ground": "18 x 120",
+          "offset": "2962 x 136",
+          "size": "43 x 127"
+        },
+        {
+          "ground": "20 x 119",
+          "offset": "3005 x 136",
+          "size": "45 x 127"
+        },
+        {
+          "ground": "22 x 119",
+          "offset": "3050 x 136",
+          "size": "48 x 127"
+        },
+        {
+          "ground": "25 x 120",
+          "offset": "3098 x 136",
+          "size": "52 x 127"
+        },
+        {
+          "ground": "27 x 121",
+          "offset": "3150 x 136",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "28 x 120",
+          "offset": "3208 x 136",
+          "size": "62 x 127"
+        },
+        {
+          "ground": "30 x 120",
+          "offset": "3270 x 136",
+          "size": "66 x 126"
+        },
+        {
+          "ground": "31 x 121",
+          "offset": "3336 x 136",
+          "size": "69 x 126"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "ne"
+    },
+    {
+      "frames": [
+        {
+          "ground": "25 x 116",
+          "offset": "0 x 263",
+          "size": "59 x 126"
+        },
+        {
+          "ground": "25 x 116",
+          "offset": "59 x 263",
+          "size": "59 x 127"
+        },
+        {
+          "ground": "25 x 115",
+          "offset": "118 x 263",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "25 x 115",
+          "offset": "176 x 263",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "25 x 116",
+          "offset": "234 x 263",
+          "size": "58 x 126"
+        },
+        {
+          "ground": "25 x 116",
+          "offset": "292 x 263",
+          "size": "57 x 126"
+        },
+        {
+          "ground": "25 x 115",
+          "offset": "349 x 263",
+          "size": "56 x 126"
+        },
+        {
+          "ground": "25 x 116",
+          "offset": "405 x 263",
+          "size": "55 x 126"
+        },
+        {
+          "ground": "25 x 116",
+          "offset": "460 x 263",
+          "size": "54 x 125"
+        },
+        {
+          "ground": "25 x 115",
+          "offset": "514 x 263",
+          "size": "52 x 125"
+        },
+        {
+          "ground": "24 x 115",
+          "offset": "566 x 263",
+          "size": "50 x 124"
+        },
+        {
+          "ground": "24 x 115",
+          "offset": "616 x 263",
+          "size": "48 x 124"
+        },
+        {
+          "ground": "23 x 116",
+          "offset": "664 x 263",
+          "size": "46 x 123"
+        },
+        {
+          "ground": "22 x 116",
+          "offset": "710 x 263",
+          "size": "44 x 122"
+        },
+        {
+          "ground": "22 x 117",
+          "offset": "754 x 263",
+          "size": "43 x 122"
+        },
+        {
+          "ground": "21 x 117",
+          "offset": "797 x 263",
+          "size": "42 x 121"
+        },
+        {
+          "ground": "20 x 118",
+          "offset": "839 x 263",
+          "size": "41 x 121"
+        },
+        {
+          "ground": "19 x 118",
+          "offset": "880 x 263",
+          "size": "41 x 120"
+        },
+        {
+          "ground": "17 x 116",
+          "offset": "921 x 263",
+          "size": "40 x 120"
+        },
+        {
+          "ground": "16 x 116",
+          "offset": "961 x 263",
+          "size": "39 x 121"
+        },
+        {
+          "ground": "16 x 116",
+          "offset": "1000 x 263",
+          "size": "40 x 122"
+        },
+        {
+          "ground": "17 x 117",
+          "offset": "1040 x 263",
+          "size": "42 x 123"
+        },
+        {
+          "ground": "17 x 115",
+          "offset": "1082 x 263",
+          "size": "43 x 124"
+        },
+        {
+          "ground": "18 x 117",
+          "offset": "1125 x 263",
+          "size": "45 x 125"
+        },
+        {
+          "ground": "18 x 117",
+          "offset": "1170 x 263",
+          "size": "46 x 126"
+        },
+        {
+          "ground": "19 x 116",
+          "offset": "1216 x 263",
+          "size": "47 x 127"
+        },
+        {
+          "ground": "19 x 116",
+          "offset": "1263 x 263",
+          "size": "48 x 128"
+        },
+        {
+          "ground": "20 x 115",
+          "offset": "1311 x 263",
+          "size": "49 x 129"
+        },
+        {
+          "ground": "20 x 115",
+          "offset": "1360 x 263",
+          "size": "50 x 129"
+        },
+        {
+          "ground": "21 x 115",
+          "offset": "1410 x 263",
+          "size": "51 x 130"
+        },
+        {
+          "ground": "22 x 114",
+          "offset": "1461 x 263",
+          "size": "52 x 130"
+        },
+        {
+          "ground": "22 x 116",
+          "offset": "1513 x 263",
+          "size": "53 x 130"
+        },
+        {
+          "ground": "22 x 115",
+          "offset": "1566 x 263",
+          "size": "53 x 130"
+        },
+        {
+          "ground": "22 x 114",
+          "offset": "1619 x 263",
+          "size": "53 x 130"
+        },
+        {
+          "ground": "22 x 113",
+          "offset": "1672 x 263",
+          "size": "53 x 130"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "1725 x 263",
+          "size": "53 x 129"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "1778 x 263",
+          "size": "53 x 129"
+        },
+        {
+          "ground": "21 x 114",
+          "offset": "1831 x 263",
+          "size": "53 x 128"
+        },
+        {
+          "ground": "20 x 114",
+          "offset": "1884 x 263",
+          "size": "53 x 128"
+        },
+        {
+          "ground": "20 x 114",
+          "offset": "1937 x 263",
+          "size": "52 x 127"
+        },
+        {
+          "ground": "19 x 115",
+          "offset": "1989 x 263",
+          "size": "52 x 127"
+        },
+        {
+          "ground": "18 x 114",
+          "offset": "2041 x 263",
+          "size": "51 x 126"
+        },
+        {
+          "ground": "18 x 115",
+          "offset": "2092 x 263",
+          "size": "51 x 126"
+        },
+        {
+          "ground": "18 x 114",
+          "offset": "2143 x 263",
+          "size": "50 x 125"
+        },
+        {
+          "ground": "17 x 114",
+          "offset": "2193 x 263",
+          "size": "49 x 125"
+        },
+        {
+          "ground": "17 x 114",
+          "offset": "2242 x 263",
+          "size": "48 x 124"
+        },
+        {
+          "ground": "16 x 114",
+          "offset": "2290 x 263",
+          "size": "47 x 124"
+        },
+        {
+          "ground": "16 x 114",
+          "offset": "2337 x 263",
+          "size": "46 x 123"
+        },
+        {
+          "ground": "15 x 116",
+          "offset": "2383 x 263",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "15 x 117",
+          "offset": "2428 x 263",
+          "size": "44 x 122"
+        },
+        {
+          "ground": "15 x 115",
+          "offset": "2472 x 263",
+          "size": "42 x 122"
+        },
+        {
+          "ground": "15 x 114",
+          "offset": "2514 x 263",
+          "size": "41 x 121"
+        },
+        {
+          "ground": "16 x 116",
+          "offset": "2555 x 263",
+          "size": "42 x 121"
+        },
+        {
+          "ground": "17 x 116",
+          "offset": "2597 x 263",
+          "size": "44 x 120"
+        },
+        {
+          "ground": "18 x 115",
+          "offset": "2641 x 263",
+          "size": "45 x 121"
+        },
+        {
+          "ground": "20 x 115",
+          "offset": "2686 x 263",
+          "size": "47 x 122"
+        },
+        {
+          "ground": "22 x 115",
+          "offset": "2733 x 263",
+          "size": "49 x 123"
+        },
+        {
+          "ground": "23 x 116",
+          "offset": "2782 x 263",
+          "size": "53 x 125"
+        },
+        {
+          "ground": "24 x 115",
+          "offset": "2835 x 263",
+          "size": "55 x 125"
+        },
+        {
+          "ground": "24 x 114",
+          "offset": "2890 x 263",
+          "size": "56 x 126"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "e"
+    },
+    {
+      "frames": [
+        {
+          "ground": "21 x 114",
+          "offset": "0 x 393",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "21 x 114",
+          "offset": "45 x 393",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "21 x 112",
+          "offset": "90 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "134 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "178 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "222 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "266 x 393",
+          "size": "44 x 130"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "310 x 393",
+          "size": "44 x 130"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "354 x 393",
+          "size": "44 x 129"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "398 x 393",
+          "size": "44 x 128"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "442 x 393",
+          "size": "44 x 127"
+        },
+        {
+          "ground": "21 x 112",
+          "offset": "486 x 393",
+          "size": "44 x 126"
+        },
+        {
+          "ground": "22 x 114",
+          "offset": "530 x 393",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "22 x 112",
+          "offset": "575 x 393",
+          "size": "44 x 125"
+        },
+        {
+          "ground": "22 x 114",
+          "offset": "619 x 393",
+          "size": "45 x 124"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "664 x 393",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "709 x 393",
+          "size": "45 x 122"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "754 x 393",
+          "size": "45 x 122"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "799 x 393",
+          "size": "45 x 121"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "844 x 393",
+          "size": "45 x 120"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "889 x 393",
+          "size": "45 x 119"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "934 x 393",
+          "size": "45 x 119"
+        },
+        {
+          "ground": "24 x 114",
+          "offset": "979 x 393",
+          "size": "45 x 121"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "1024 x 393",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "1069 x 393",
+          "size": "45 x 125"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "1114 x 393",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "1159 x 393",
+          "size": "45 x 128"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "1204 x 393",
+          "size": "45 x 129"
+        },
+        {
+          "ground": "24 x 113",
+          "offset": "1249 x 393",
+          "size": "45 x 130"
+        },
+        {
+          "ground": "24 x 114",
+          "offset": "1294 x 393",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "23 x 112",
+          "offset": "1339 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "23 x 112",
+          "offset": "1383 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "23 x 112",
+          "offset": "1427 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1471 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1515 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1559 x 393",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1603 x 393",
+          "size": "44 x 130"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1647 x 393",
+          "size": "44 x 130"
+        },
+        {
+          "ground": "23 x 112",
+          "offset": "1691 x 393",
+          "size": "44 x 129"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1735 x 393",
+          "size": "44 x 128"
+        },
+        {
+          "ground": "23 x 112",
+          "offset": "1779 x 393",
+          "size": "44 x 127"
+        },
+        {
+          "ground": "23 x 112",
+          "offset": "1823 x 393",
+          "size": "44 x 126"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "1867 x 393",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1912 x 393",
+          "size": "45 x 125"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "1957 x 393",
+          "size": "45 x 124"
+        },
+        {
+          "ground": "23 x 113",
+          "offset": "2002 x 393",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "23 x 114",
+          "offset": "2047 x 393",
+          "size": "45 x 122"
+        },
+        {
+          "ground": "22 x 113",
+          "offset": "2092 x 393",
+          "size": "45 x 122"
+        },
+        {
+          "ground": "23 x 115",
+          "offset": "2137 x 393",
+          "size": "46 x 121"
+        },
+        {
+          "ground": "22 x 113",
+          "offset": "2183 x 393",
+          "size": "45 x 120"
+        },
+        {
+          "ground": "22 x 115",
+          "offset": "2228 x 393",
+          "size": "46 x 119"
+        },
+        {
+          "ground": "22 x 113",
+          "offset": "2274 x 393",
+          "size": "45 x 119"
+        },
+        {
+          "ground": "22 x 115",
+          "offset": "2319 x 393",
+          "size": "46 x 121"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "2365 x 393",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "2410 x 393",
+          "size": "45 x 125"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "2455 x 393",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "21 x 113",
+          "offset": "2500 x 393",
+          "size": "45 x 128"
+        },
+        {
+          "ground": "21 x 114",
+          "offset": "2545 x 393",
+          "size": "45 x 129"
+        },
+        {
+          "ground": "21 x 114",
+          "offset": "2590 x 393",
+          "size": "45 x 130"
+        },
+        {
+          "ground": "21 x 114",
+          "offset": "2635 x 393",
+          "size": "45 x 131"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "se"
+    },
+    {
+      "frames": [
+        {
+          "ground": "32 x 114",
+          "offset": "0 x 524",
+          "size": "53 x 130"
+        },
+        {
+          "ground": "32 x 115",
+          "offset": "53 x 524",
+          "size": "54 x 130"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "107 x 524",
+          "size": "54 x 130"
+        },
+        {
+          "ground": "32 x 114",
+          "offset": "161 x 524",
+          "size": "54 x 130"
+        },
+        {
+          "ground": "32 x 114",
+          "offset": "215 x 524",
+          "size": "54 x 130"
+        },
+        {
+          "ground": "33 x 114",
+          "offset": "269 x 524",
+          "size": "54 x 129"
+        },
+        {
+          "ground": "33 x 114",
+          "offset": "323 x 524",
+          "size": "54 x 129"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "377 x 524",
+          "size": "54 x 128"
+        },
+        {
+          "ground": "33 x 113",
+          "offset": "431 x 524",
+          "size": "53 x 128"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "484 x 524",
+          "size": "53 x 127"
+        },
+        {
+          "ground": "33 x 114",
+          "offset": "537 x 524",
+          "size": "52 x 127"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "589 x 524",
+          "size": "52 x 126"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "641 x 524",
+          "size": "51 x 126"
+        },
+        {
+          "ground": "32 x 115",
+          "offset": "692 x 524",
+          "size": "50 x 125"
+        },
+        {
+          "ground": "32 x 114",
+          "offset": "742 x 524",
+          "size": "49 x 125"
+        },
+        {
+          "ground": "32 x 116",
+          "offset": "791 x 524",
+          "size": "49 x 125"
+        },
+        {
+          "ground": "31 x 114",
+          "offset": "840 x 524",
+          "size": "47 x 124"
+        },
+        {
+          "ground": "30 x 115",
+          "offset": "887 x 524",
+          "size": "46 x 124"
+        },
+        {
+          "ground": "30 x 116",
+          "offset": "933 x 524",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "28 x 115",
+          "offset": "978 x 524",
+          "size": "43 x 123"
+        },
+        {
+          "ground": "27 x 116",
+          "offset": "1021 x 524",
+          "size": "42 x 122"
+        },
+        {
+          "ground": "26 x 115",
+          "offset": "1063 x 524",
+          "size": "41 x 121"
+        },
+        {
+          "ground": "26 x 115",
+          "offset": "1104 x 524",
+          "size": "42 x 120"
+        },
+        {
+          "ground": "26 x 115",
+          "offset": "1146 x 524",
+          "size": "44 x 120"
+        },
+        {
+          "ground": "27 x 117",
+          "offset": "1190 x 524",
+          "size": "46 x 121"
+        },
+        {
+          "ground": "27 x 115",
+          "offset": "1236 x 524",
+          "size": "47 x 122"
+        },
+        {
+          "ground": "27 x 115",
+          "offset": "1283 x 524",
+          "size": "49 x 123"
+        },
+        {
+          "ground": "30 x 115",
+          "offset": "1332 x 524",
+          "size": "52 x 124"
+        },
+        {
+          "ground": "31 x 115",
+          "offset": "1384 x 524",
+          "size": "55 x 125"
+        },
+        {
+          "ground": "32 x 114",
+          "offset": "1439 x 524",
+          "size": "56 x 126"
+        },
+        {
+          "ground": "33 x 116",
+          "offset": "1495 x 524",
+          "size": "58 x 126"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "1553 x 524",
+          "size": "58 x 126"
+        },
+        {
+          "ground": "34 x 116",
+          "offset": "1611 x 524",
+          "size": "59 x 127"
+        },
+        {
+          "ground": "33 x 115",
+          "offset": "1670 x 524",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "33 x 116",
+          "offset": "1728 x 524",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "32 x 115",
+          "offset": "1786 x 524",
+          "size": "57 x 126"
+        },
+        {
+          "ground": "31 x 115",
+          "offset": "1843 x 524",
+          "size": "56 x 126"
+        },
+        {
+          "ground": "30 x 116",
+          "offset": "1899 x 524",
+          "size": "55 x 126"
+        },
+        {
+          "ground": "29 x 116",
+          "offset": "1954 x 524",
+          "size": "54 x 125"
+        },
+        {
+          "ground": "27 x 115",
+          "offset": "2008 x 524",
+          "size": "52 x 125"
+        },
+        {
+          "ground": "26 x 115",
+          "offset": "2060 x 524",
+          "size": "50 x 124"
+        },
+        {
+          "ground": "24 x 115",
+          "offset": "2110 x 524",
+          "size": "48 x 124"
+        },
+        {
+          "ground": "23 x 116",
+          "offset": "2158 x 524",
+          "size": "46 x 123"
+        },
+        {
+          "ground": "22 x 116",
+          "offset": "2204 x 524",
+          "size": "44 x 123"
+        },
+        {
+          "ground": "21 x 117",
+          "offset": "2248 x 524",
+          "size": "43 x 122"
+        },
+        {
+          "ground": "21 x 116",
+          "offset": "2291 x 524",
+          "size": "42 x 122"
+        },
+        {
+          "ground": "22 x 117",
+          "offset": "2333 x 524",
+          "size": "42 x 121"
+        },
+        {
+          "ground": "23 x 117",
+          "offset": "2375 x 524",
+          "size": "42 x 121"
+        },
+        {
+          "ground": "24 x 115",
+          "offset": "2417 x 524",
+          "size": "41 x 120"
+        },
+        {
+          "ground": "25 x 115",
+          "offset": "2458 x 524",
+          "size": "41 x 121"
+        },
+        {
+          "ground": "26 x 116",
+          "offset": "2499 x 524",
+          "size": "43 x 122"
+        },
+        {
+          "ground": "27 x 117",
+          "offset": "2542 x 524",
+          "size": "45 x 123"
+        },
+        {
+          "ground": "28 x 116",
+          "offset": "2587 x 524",
+          "size": "46 x 124"
+        },
+        {
+          "ground": "29 x 115",
+          "offset": "2633 x 524",
+          "size": "47 x 125"
+        },
+        {
+          "ground": "29 x 115",
+          "offset": "2680 x 524",
+          "size": "48 x 126"
+        },
+        {
+          "ground": "30 x 115",
+          "offset": "2728 x 524",
+          "size": "49 x 127"
+        },
+        {
+          "ground": "31 x 115",
+          "offset": "2777 x 524",
+          "size": "50 x 128"
+        },
+        {
+          "ground": "31 x 116",
+          "offset": "2827 x 524",
+          "size": "51 x 129"
+        },
+        {
+          "ground": "31 x 115",
+          "offset": "2878 x 524",
+          "size": "51 x 130"
+        },
+        {
+          "ground": "31 x 114",
+          "offset": "2929 x 524",
+          "size": "52 x 130"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "s"
+    },
+    {
+      "frames": [
+        {
+          "ground": "39 x 119",
+          "offset": "0 x 654",
+          "size": "71 x 125"
+        },
+        {
+          "ground": "39 x 118",
+          "offset": "71 x 654",
+          "size": "71 x 125"
+        },
+        {
+          "ground": "40 x 119",
+          "offset": "142 x 654",
+          "size": "71 x 125"
+        },
+        {
+          "ground": "39 x 119",
+          "offset": "213 x 654",
+          "size": "71 x 125"
+        },
+        {
+          "ground": "39 x 119",
+          "offset": "284 x 654",
+          "size": "70 x 125"
+        },
+        {
+          "ground": "38 x 119",
+          "offset": "354 x 654",
+          "size": "69 x 125"
+        },
+        {
+          "ground": "37 x 120",
+          "offset": "423 x 654",
+          "size": "68 x 125"
+        },
+        {
+          "ground": "35 x 120",
+          "offset": "491 x 654",
+          "size": "66 x 125"
+        },
+        {
+          "ground": "34 x 120",
+          "offset": "557 x 654",
+          "size": "64 x 125"
+        },
+        {
+          "ground": "32 x 119",
+          "offset": "621 x 654",
+          "size": "61 x 125"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "682 x 654",
+          "size": "59 x 125"
+        },
+        {
+          "ground": "30 x 120",
+          "offset": "741 x 654",
+          "size": "58 x 125"
+        },
+        {
+          "ground": "30 x 120",
+          "offset": "799 x 654",
+          "size": "56 x 125"
+        },
+        {
+          "ground": "29 x 120",
+          "offset": "855 x 654",
+          "size": "54 x 125"
+        },
+        {
+          "ground": "28 x 121",
+          "offset": "909 x 654",
+          "size": "52 x 125"
+        },
+        {
+          "ground": "27 x 120",
+          "offset": "961 x 654",
+          "size": "49 x 126"
+        },
+        {
+          "ground": "26 x 121",
+          "offset": "1010 x 654",
+          "size": "47 x 126"
+        },
+        {
+          "ground": "26 x 120",
+          "offset": "1057 x 654",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "25 x 119",
+          "offset": "1102 x 654",
+          "size": "43 x 126"
+        },
+        {
+          "ground": "26 x 122",
+          "offset": "1145 x 654",
+          "size": "41 x 127"
+        },
+        {
+          "ground": "25 x 119",
+          "offset": "1186 x 654",
+          "size": "38 x 127"
+        },
+        {
+          "ground": "25 x 121",
+          "offset": "1224 x 654",
+          "size": "41 x 127"
+        },
+        {
+          "ground": "25 x 121",
+          "offset": "1265 x 654",
+          "size": "43 x 127"
+        },
+        {
+          "ground": "25 x 120",
+          "offset": "1308 x 654",
+          "size": "45 x 127"
+        },
+        {
+          "ground": "26 x 119",
+          "offset": "1353 x 654",
+          "size": "48 x 126"
+        },
+        {
+          "ground": "27 x 120",
+          "offset": "1401 x 654",
+          "size": "52 x 126"
+        },
+        {
+          "ground": "31 x 119",
+          "offset": "1453 x 654",
+          "size": "57 x 126"
+        },
+        {
+          "ground": "34 x 120",
+          "offset": "1510 x 654",
+          "size": "62 x 126"
+        },
+        {
+          "ground": "36 x 121",
+          "offset": "1572 x 654",
+          "size": "66 x 126"
+        },
+        {
+          "ground": "38 x 121",
+          "offset": "1638 x 654",
+          "size": "69 x 126"
+        },
+        {
+          "ground": "39 x 120",
+          "offset": "1707 x 654",
+          "size": "70 x 126"
+        },
+        {
+          "ground": "40 x 120",
+          "offset": "1777 x 654",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "40 x 120",
+          "offset": "1848 x 654",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "39 x 121",
+          "offset": "1919 x 654",
+          "size": "71 x 126"
+        },
+        {
+          "ground": "39 x 120",
+          "offset": "1990 x 654",
+          "size": "70 x 126"
+        },
+        {
+          "ground": "38 x 121",
+          "offset": "2060 x 654",
+          "size": "69 x 126"
+        },
+        {
+          "ground": "37 x 122",
+          "offset": "2129 x 654",
+          "size": "68 x 127"
+        },
+        {
+          "ground": "35 x 121",
+          "offset": "2197 x 654",
+          "size": "66 x 127"
+        },
+        {
+          "ground": "34 x 122",
+          "offset": "2263 x 654",
+          "size": "64 x 127"
+        },
+        {
+          "ground": "32 x 121",
+          "offset": "2327 x 654",
+          "size": "61 x 127"
+        },
+        {
+          "ground": "30 x 121",
+          "offset": "2388 x 654",
+          "size": "58 x 127"
+        },
+        {
+          "ground": "29 x 121",
+          "offset": "2446 x 654",
+          "size": "56 x 127"
+        },
+        {
+          "ground": "28 x 121",
+          "offset": "2502 x 654",
+          "size": "54 x 127"
+        },
+        {
+          "ground": "28 x 123",
+          "offset": "2556 x 654",
+          "size": "53 x 127"
+        },
+        {
+          "ground": "26 x 121",
+          "offset": "2609 x 654",
+          "size": "50 x 127"
+        },
+        {
+          "ground": "26 x 122",
+          "offset": "2659 x 654",
+          "size": "48 x 127"
+        },
+        {
+          "ground": "26 x 122",
+          "offset": "2707 x 654",
+          "size": "47 x 127"
+        },
+        {
+          "ground": "26 x 122",
+          "offset": "2754 x 654",
+          "size": "45 x 127"
+        },
+        {
+          "ground": "25 x 121",
+          "offset": "2799 x 654",
+          "size": "43 x 127"
+        },
+        {
+          "ground": "26 x 123",
+          "offset": "2842 x 654",
+          "size": "41 x 127"
+        },
+        {
+          "ground": "25 x 120",
+          "offset": "2883 x 654",
+          "size": "38 x 127"
+        },
+        {
+          "ground": "25 x 122",
+          "offset": "2921 x 654",
+          "size": "41 x 127"
+        },
+        {
+          "ground": "25 x 121",
+          "offset": "2962 x 654",
+          "size": "43 x 126"
+        },
+        {
+          "ground": "25 x 120",
+          "offset": "3005 x 654",
+          "size": "45 x 126"
+        },
+        {
+          "ground": "26 x 120",
+          "offset": "3050 x 654",
+          "size": "48 x 126"
+        },
+        {
+          "ground": "27 x 120",
+          "offset": "3098 x 654",
+          "size": "52 x 126"
+        },
+        {
+          "ground": "31 x 121",
+          "offset": "3150 x 654",
+          "size": "58 x 125"
+        },
+        {
+          "ground": "34 x 120",
+          "offset": "3208 x 654",
+          "size": "62 x 125"
+        },
+        {
+          "ground": "36 x 120",
+          "offset": "3270 x 654",
+          "size": "66 x 125"
+        },
+        {
+          "ground": "38 x 119",
+          "offset": "3336 x 654",
+          "size": "68 x 125"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "sw"
+    },
+    {
+      "frames": [
+        {
+          "ground": "34 x 126",
+          "offset": "0 x 781",
+          "size": "59 x 132"
+        },
+        {
+          "ground": "34 x 126",
+          "offset": "59 x 781",
+          "size": "59 x 131"
+        },
+        {
+          "ground": "34 x 125",
+          "offset": "118 x 781",
+          "size": "59 x 131"
+        },
+        {
+          "ground": "33 x 124",
+          "offset": "177 x 781",
+          "size": "58 x 131"
+        },
+        {
+          "ground": "33 x 124",
+          "offset": "235 x 781",
+          "size": "58 x 130"
+        },
+        {
+          "ground": "32 x 125",
+          "offset": "293 x 781",
+          "size": "57 x 130"
+        },
+        {
+          "ground": "31 x 124",
+          "offset": "350 x 781",
+          "size": "56 x 130"
+        },
+        {
+          "ground": "30 x 125",
+          "offset": "406 x 781",
+          "size": "55 x 129"
+        },
+        {
+          "ground": "29 x 125",
+          "offset": "461 x 781",
+          "size": "54 x 129"
+        },
+        {
+          "ground": "27 x 124",
+          "offset": "515 x 781",
+          "size": "52 x 128"
+        },
+        {
+          "ground": "26 x 124",
+          "offset": "567 x 781",
+          "size": "50 x 128"
+        },
+        {
+          "ground": "24 x 124",
+          "offset": "617 x 781",
+          "size": "48 x 127"
+        },
+        {
+          "ground": "23 x 125",
+          "offset": "665 x 781",
+          "size": "46 x 127"
+        },
+        {
+          "ground": "22 x 125",
+          "offset": "711 x 781",
+          "size": "44 x 127"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "755 x 781",
+          "size": "43 x 128"
+        },
+        {
+          "ground": "21 x 126",
+          "offset": "798 x 781",
+          "size": "42 x 128"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "840 x 781",
+          "size": "41 x 129"
+        },
+        {
+          "ground": "22 x 127",
+          "offset": "881 x 781",
+          "size": "41 x 130"
+        },
+        {
+          "ground": "23 x 126",
+          "offset": "922 x 781",
+          "size": "40 x 130"
+        },
+        {
+          "ground": "23 x 126",
+          "offset": "962 x 781",
+          "size": "39 x 131"
+        },
+        {
+          "ground": "24 x 125",
+          "offset": "1001 x 781",
+          "size": "40 x 131"
+        },
+        {
+          "ground": "25 x 126",
+          "offset": "1041 x 781",
+          "size": "42 x 132"
+        },
+        {
+          "ground": "26 x 125",
+          "offset": "1083 x 781",
+          "size": "43 x 132"
+        },
+        {
+          "ground": "27 x 126",
+          "offset": "1126 x 781",
+          "size": "45 x 133"
+        },
+        {
+          "ground": "28 x 126",
+          "offset": "1171 x 781",
+          "size": "46 x 133"
+        },
+        {
+          "ground": "28 x 126",
+          "offset": "1217 x 781",
+          "size": "47 x 134"
+        },
+        {
+          "ground": "29 x 126",
+          "offset": "1264 x 781",
+          "size": "48 x 134"
+        },
+        {
+          "ground": "29 x 125",
+          "offset": "1312 x 781",
+          "size": "49 x 135"
+        },
+        {
+          "ground": "30 x 125",
+          "offset": "1361 x 781",
+          "size": "50 x 136"
+        },
+        {
+          "ground": "30 x 125",
+          "offset": "1411 x 781",
+          "size": "51 x 136"
+        },
+        {
+          "ground": "30 x 125",
+          "offset": "1462 x 781",
+          "size": "52 x 136"
+        },
+        {
+          "ground": "31 x 126",
+          "offset": "1514 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "31 x 126",
+          "offset": "1567 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "31 x 125",
+          "offset": "1620 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "31 x 124",
+          "offset": "1673 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "32 x 125",
+          "offset": "1726 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "32 x 125",
+          "offset": "1779 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "32 x 126",
+          "offset": "1832 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "33 x 126",
+          "offset": "1885 x 781",
+          "size": "53 x 136"
+        },
+        {
+          "ground": "32 x 126",
+          "offset": "1938 x 781",
+          "size": "52 x 136"
+        },
+        {
+          "ground": "33 x 127",
+          "offset": "1990 x 781",
+          "size": "52 x 135"
+        },
+        {
+          "ground": "33 x 126",
+          "offset": "2042 x 781",
+          "size": "51 x 135"
+        },
+        {
+          "ground": "33 x 127",
+          "offset": "2093 x 781",
+          "size": "51 x 134"
+        },
+        {
+          "ground": "32 x 126",
+          "offset": "2144 x 781",
+          "size": "50 x 134"
+        },
+        {
+          "ground": "32 x 126",
+          "offset": "2194 x 781",
+          "size": "49 x 134"
+        },
+        {
+          "ground": "31 x 126",
+          "offset": "2243 x 781",
+          "size": "48 x 133"
+        },
+        {
+          "ground": "31 x 126",
+          "offset": "2291 x 781",
+          "size": "47 x 133"
+        },
+        {
+          "ground": "30 x 126",
+          "offset": "2338 x 781",
+          "size": "46 x 132"
+        },
+        {
+          "ground": "30 x 127",
+          "offset": "2384 x 781",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "29 x 128",
+          "offset": "2429 x 781",
+          "size": "44 x 130"
+        },
+        {
+          "ground": "27 x 126",
+          "offset": "2473 x 781",
+          "size": "42 x 130"
+        },
+        {
+          "ground": "26 x 125",
+          "offset": "2515 x 781",
+          "size": "41 x 130"
+        },
+        {
+          "ground": "26 x 126",
+          "offset": "2556 x 781",
+          "size": "42 x 131"
+        },
+        {
+          "ground": "27 x 126",
+          "offset": "2598 x 781",
+          "size": "44 x 131"
+        },
+        {
+          "ground": "27 x 125",
+          "offset": "2642 x 781",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "27 x 125",
+          "offset": "2687 x 781",
+          "size": "47 x 131"
+        },
+        {
+          "ground": "27 x 125",
+          "offset": "2734 x 781",
+          "size": "49 x 132"
+        },
+        {
+          "ground": "30 x 126",
+          "offset": "2783 x 781",
+          "size": "53 x 132"
+        },
+        {
+          "ground": "31 x 125",
+          "offset": "2836 x 781",
+          "size": "55 x 132"
+        },
+        {
+          "ground": "32 x 124",
+          "offset": "2891 x 781",
+          "size": "56 x 131"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "w"
+    },
+    {
+      "frames": [
+        {
+          "ground": "24 x 128",
+          "offset": "0 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "24 x 128",
+          "offset": "45 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "23 x 126",
+          "offset": "90 x 917",
+          "size": "44 x 139"
+        },
+        {
+          "ground": "23 x 126",
+          "offset": "134 x 917",
+          "size": "44 x 139"
+        },
+        {
+          "ground": "23 x 127",
+          "offset": "178 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "23 x 127",
+          "offset": "222 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "23 x 127",
+          "offset": "266 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "310 x 917",
+          "size": "44 x 137"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "354 x 917",
+          "size": "44 x 137"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "398 x 917",
+          "size": "44 x 137"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "442 x 917",
+          "size": "44 x 136"
+        },
+        {
+          "ground": "23 x 127",
+          "offset": "486 x 917",
+          "size": "44 x 135"
+        },
+        {
+          "ground": "23 x 129",
+          "offset": "530 x 917",
+          "size": "45 x 135"
+        },
+        {
+          "ground": "22 x 127",
+          "offset": "575 x 917",
+          "size": "44 x 134"
+        },
+        {
+          "ground": "23 x 129",
+          "offset": "619 x 917",
+          "size": "45 x 133"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "664 x 917",
+          "size": "45 x 132"
+        },
+        {
+          "ground": "22 x 129",
+          "offset": "709 x 917",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "754 x 917",
+          "size": "45 x 132"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "799 x 917",
+          "size": "45 x 133"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "844 x 917",
+          "size": "45 x 134"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "889 x 917",
+          "size": "45 x 134"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "934 x 917",
+          "size": "45 x 135"
+        },
+        {
+          "ground": "21 x 128",
+          "offset": "979 x 917",
+          "size": "45 x 136"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1024 x 917",
+          "size": "45 x 137"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1069 x 917",
+          "size": "45 x 137"
+        },
+        {
+          "ground": "21 x 128",
+          "offset": "1114 x 917",
+          "size": "45 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1159 x 917",
+          "size": "45 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1204 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1249 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "21 x 128",
+          "offset": "1294 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "21 x 126",
+          "offset": "1339 x 917",
+          "size": "44 x 139"
+        },
+        {
+          "ground": "21 x 126",
+          "offset": "1383 x 917",
+          "size": "44 x 139"
+        },
+        {
+          "ground": "21 x 126",
+          "offset": "1427 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1471 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1515 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1559 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1603 x 917",
+          "size": "44 x 138"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1647 x 917",
+          "size": "44 x 137"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1691 x 917",
+          "size": "44 x 137"
+        },
+        {
+          "ground": "21 x 128",
+          "offset": "1735 x 917",
+          "size": "44 x 136"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1779 x 917",
+          "size": "44 x 136"
+        },
+        {
+          "ground": "21 x 127",
+          "offset": "1823 x 917",
+          "size": "44 x 135"
+        },
+        {
+          "ground": "22 x 129",
+          "offset": "1867 x 917",
+          "size": "45 x 135"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "1912 x 917",
+          "size": "45 x 134"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "1957 x 917",
+          "size": "45 x 133"
+        },
+        {
+          "ground": "22 x 128",
+          "offset": "2002 x 917",
+          "size": "45 x 132"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "2047 x 917",
+          "size": "45 x 131"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "2092 x 917",
+          "size": "45 x 132"
+        },
+        {
+          "ground": "23 x 130",
+          "offset": "2137 x 917",
+          "size": "46 x 133"
+        },
+        {
+          "ground": "23 x 128",
+          "offset": "2183 x 917",
+          "size": "45 x 134"
+        },
+        {
+          "ground": "24 x 129",
+          "offset": "2228 x 917",
+          "size": "46 x 134"
+        },
+        {
+          "ground": "23 x 127",
+          "offset": "2274 x 917",
+          "size": "45 x 135"
+        },
+        {
+          "ground": "24 x 129",
+          "offset": "2319 x 917",
+          "size": "46 x 136"
+        },
+        {
+          "ground": "24 x 127",
+          "offset": "2365 x 917",
+          "size": "45 x 137"
+        },
+        {
+          "ground": "24 x 127",
+          "offset": "2410 x 917",
+          "size": "45 x 137"
+        },
+        {
+          "ground": "24 x 127",
+          "offset": "2455 x 917",
+          "size": "45 x 138"
+        },
+        {
+          "ground": "24 x 126",
+          "offset": "2500 x 917",
+          "size": "45 x 138"
+        },
+        {
+          "ground": "24 x 128",
+          "offset": "2545 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "24 x 128",
+          "offset": "2590 x 917",
+          "size": "45 x 139"
+        },
+        {
+          "ground": "24 x 128",
+          "offset": "2635 x 917",
+          "size": "45 x 139"
+        }
+      ],
+      "ground": "960 x 540",
+      "name": "nw"
+    }
+  ],
+  "nframes": 60,
+  "object_name": "npc",
+  "pixel_size": "3405 x 1056",
+  "scale": [
+    "factor",
+    0.30000001192092896
+  ]
+}
