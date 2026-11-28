@@ -62,6 +62,7 @@ constexpr int fixed_noreplace_flags = 0;
 #endif
 
 // Every guard_page_memory_resource object takes its addresses from this one sequence.
+// TODO: seed it per process.
 alignas(8) constinit volatile Random::splitmix64 splitmix64_state;
 
 usize round_up(usize x, usize alignment) { return (x + alignment - 1) & ~(alignment - 1); }
