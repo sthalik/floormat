@@ -39,7 +39,8 @@ struct tunables
     bool is_slab_of_last_deallocation_cached = true;
     slab::buffer_source buffer_source = fm_ASAN ? slab::buffer_source::operator_new : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
-    // When true, pools give back every empty slab but one. Otherwise the arena takes them back before it grows.
+    // When true, a pool gives back each empty slab but one as soon as it empties. The arena takes back the rest
+    // before it grows.
     bool is_empty_slab_given_back = false;
 };
 
@@ -75,6 +76,8 @@ struct arena
     static constexpr u32 free_extent_marker = (1u << (32 - num_extent_start_bits)) - 1;
     static constexpr u32 array_extent_marker = free_extent_marker - 1;
     static constexpr u32 extent_commit_marker = free_extent_marker - 2;
+    // The slab index of the first unit starting inside a freed array, until its extent is reused or coalesced.
+    static constexpr u32 freed_array_extent_marker = free_extent_marker - 3;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
@@ -109,7 +112,7 @@ struct arena
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
-    // 1 when a pool may hold an empty slab. Pools set it without a.lock.
+    // 1 when a pool may hold an empty slab or a slab to merge. Pools set it without a.lock.
     u8 needs_empty_slab_check = 0;
     // The list of array extents waiting for the next allocate_extent() to free them starts here, in 16-byte units
     // from base, or is empty when this is (u32)-1.

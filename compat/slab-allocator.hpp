@@ -81,7 +81,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     constexpr u64 max_arena_bytes = (u64{1} << 36) - 16;
     const u64 arena_bytes = tunables.arena_reservation_bytes < max_arena_bytes ? tunables.arena_reservation_bytes : max_arena_bytes;
     max_slabs = to_u32(arena_bytes / slab_bytes);
-    fm_assert(max_slabs > 0 && max_slabs <= arena::extent_commit_marker);
+    fm_assert(max_slabs > 0 && max_slabs <= arena::freed_array_extent_marker);
 
     u64 level_words[max_nonfull_slab_bitmap_levels] = {};
     u64 words = tunables.arena_reservation_bytes / arena::bytes_per_pagemap_entry;
@@ -308,6 +308,7 @@ class memory_resource final
     // Serves every request when Tunables.buffer_source is guard_pages.
     guard_page_memory_resource _guard_page_resource;
     u32 _num_committed_pool_per_type_pointers = 0;
+    u32 _num_allocated_large_buffers = 0;
 
 public:
     static_assert(Tunables.arena_reservation_bytes <= u64{64} << 30 &&
@@ -356,6 +357,7 @@ public:
     // Each is exact only while no deallocate() is running.
     template<usize Size, usize Align, typename T = void> u32 num_allocated_buffers() noexcept;
     template<usize Size, usize Align, typename T = void> u32 num_committed_slabs() noexcept requires (has_slabs);
+    u32 num_allocated_large_buffers() const noexcept;
     const detail::arena& arena() const noexcept;
     template<usize Size, usize Align, typename T = void> const detail::pool_state* pool_state() const noexcept;
 };

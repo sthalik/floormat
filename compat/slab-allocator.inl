@@ -46,6 +46,9 @@ void push_slab_to_merge(pool_state& s, slab_deallocation_bitmap<NumWords>& d, u3
     do
         d.next_slab_to_merge = top;
     while (!atomic_compare_exchange_weak(&s.first_slab_to_merge, top, slab, memory_order::release));
+    // A pool that stops allocating merges only in give_back_empty_slabs_of_pools().
+    if (top == (u32)-1 && !atomic_load(&s.arena->needs_empty_slab_check, memory_order::relaxed))
+        (void)atomic_exchange(&s.arena->needs_empty_slab_check, u8{1}, memory_order::release);
 }
 
 template<u32 NumWords>
@@ -222,7 +225,7 @@ namespace floormat::slab {
 template<typename Tag, tunables Tunables>
 memory_resource<Tag, Tunables>::~memory_resource() noexcept
 {
-    fm_assert(_arena.num_allocated_array_extents == 0);
+    fm_assert(_arena.num_allocated_array_extents == 0 && _num_allocated_large_buffers == 0);
     auto* const table = reinterpret_cast<uptr*>(_pools);
     if (table)
         for (u32 i = 0; i < num_size_classes + _num_committed_pool_per_type_pointers; i++)
@@ -288,12 +291,17 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
     for (u32 i = 0; i < num_pools; i++)
     {
         pool_type* const pool = r.find_pool(i);
-        if (!pool || !atomic_load(&pool->s.needs_empty_slab_check, memory_order::relaxed))
+        if (!pool || !atomic_load(&pool->s.needs_empty_slab_check, memory_order::relaxed) &&
+                     atomic_load(&pool->s.first_slab_to_merge, memory_order::relaxed) == (u32)-1)
             continue;
         else if (!pool->mutex.try_lock())
             (void)atomic_exchange(&r._arena.needs_empty_slab_check, u8{1}, memory_order::release);
         else
         {
+            if constexpr (Tunables.thread_model != thread_model::single_threaded)
+                detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
+                    detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
+                });
             atomic_store(&pool->s.needs_empty_slab_check, u8{0}, memory_order::relaxed);
             detail::give_back_empty_slabs(pool->P, pool->s);
             pool->mutex.unlock();
@@ -526,7 +534,13 @@ template<usize Align>
     else if constexpr (!has_slabs)
         return assume_aligned<align>(allocate_without_slabs(bytes, align));
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
+    {
+        if constexpr (Tunables.thread_model == thread_model::single_threaded)
+            _num_allocated_large_buffers++;
+        else
+            atomic_fetch_add(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
         return assume_aligned<Align>(detail::allocate_large_buffer(bytes, Align));
+    }
     else
     {
         constexpr u32 bytes_per_pagemap_entry = detail::arena::bytes_per_pagemap_entry;
@@ -573,7 +587,15 @@ template<usize Align>
     else if constexpr (!has_slabs)
         deallocate_without_slabs(p, bytes, align);
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
+    {
+        u32 old;
+        if constexpr (Tunables.thread_model == thread_model::single_threaded)
+            old = _num_allocated_large_buffers--;
+        else
+            old = atomic_fetch_sub(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
+        fm_assert(old > 0);
         detail::deallocate_large_buffer(p, bytes);
+    }
     else
     {
         constexpr u32 bytes_per_pagemap_entry = detail::arena::bytes_per_pagemap_entry;
@@ -631,6 +653,12 @@ u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has
         pool->mutex.unlock();
         return ret;
     }
+}
+
+template<typename Tag, tunables Tunables>
+u32 memory_resource<Tag, Tunables>::num_allocated_large_buffers() const noexcept
+{
+    return atomic_load(&_num_allocated_large_buffers, memory_order::relaxed);
 }
 
 template<typename Tag, tunables Tunables>

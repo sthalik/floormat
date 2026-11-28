@@ -263,7 +263,10 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     const u32 kept = s.kept_empty_slab;
     if (kept == (u32)-1 || kept == slab || !is_slab_empty<NumWords>(P, F[kept]))
+    {
         s.kept_empty_slab = slab;
+        set_needs_empty_slab_check(s);
+    }
     else
         give_back_slab<NumWords>(P, s, slab);
 }

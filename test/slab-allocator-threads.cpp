@@ -28,6 +28,7 @@ struct tag_guard_pages_with_deallocating_threads;
 struct tag_slab_given_back_in_merge;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
+struct tag_array_freed_during_give_back;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 
@@ -469,6 +470,43 @@ void test_array_extents_freed_by_other_thread()
     a.deallocate(p[0], 2 * bytes);
 }
 
+constexpr u32 array_freed_during_give_back_bytes = 2 << 20;
+void* array_freed_during_give_back = nullptr;
+void (*original_give_back_empty_slabs)(void* resource) noexcept = nullptr;
+
+template<typename R>
+void free_array_then_give_back_empty_slabs(void* resource) noexcept
+{
+    run_threads<1>([resource](u32) {
+        static_cast<R*>(resource)->template deallocate_array<16>(array_freed_during_give_back,
+                                                                 array_freed_during_give_back_bytes);
+    });
+    original_give_back_empty_slabs(resource);
+}
+
+// Another thread frees the array while allocate_extent() runs arena::give_back_empty_slabs.
+template<slab::thread_model Model>
+void test_array_freed_during_give_back()
+{
+    using R = slab::memory_resource<tag_array_freed_during_give_back, without_guard_pages(Model)>;
+    constexpr u32 bytes = array_freed_during_give_back_bytes;
+    R r;
+    void* const object = r.template allocate<64, 8>();
+    array_freed_during_give_back = r.template allocate_array<16>(bytes);
+    r.template deallocate<64, 8>(object);
+    fm_assert(r.template num_allocated_buffers<64, 8>() == 0);
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs = arena.give_back_empty_slabs;
+    arena.give_back_empty_slabs = &free_array_then_give_back_empty_slabs<R>;
+    const u32 bump_offset = arena.bump_offset;
+    char* const p = static_cast<char*>(r.template allocate_array<16>(bytes));
+    arena.give_back_empty_slabs = original_give_back_empty_slabs;
+    fm_assert(arena.bump_offset == bump_offset);
+    write_pattern(p, bytes, 1);
+    fm_assert(has_pattern(p, bytes, 1));
+    r.template deallocate_array<16>(p, bytes);
+}
+
 template<u32... I>
 void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
 {
@@ -515,6 +553,8 @@ void Test::test_slab_allocator_threads()
     test_slab_given_back_in_merge<multi_threaded>();
     test_array_extents_freed_by_other_thread<single_allocating_thread>();
     test_array_extents_freed_by_other_thread<multi_threaded>();
+    test_array_freed_during_give_back<single_allocating_thread>();
+    test_array_freed_during_give_back<multi_threaded>();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
 }
 
