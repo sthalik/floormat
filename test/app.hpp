@@ -18,6 +18,7 @@ Array<char> write_old_savegame(world& w, ArrayView<const StringView> scenery_nam
 bool has_gl_context();
 ScopeGuard silence_gl_debug_output();
 
+void test_alloc_trace_replay();
 void test_astar();
 void test_astar_pool();
 void test_atomic();
