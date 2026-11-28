@@ -12,6 +12,10 @@ constexpr u32 page_bytes = 4096;
 
 constinit u32 num_pool_per_type_indexes = 0;
 
+#ifndef FM_NO_DEBUG3
+thread_local char per_thread_byte;
+#endif
+
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
 
 u64 mask_trailing_ones(u32 n) { return n ? ~u64{0} >> (64 - n) : 0; }
@@ -344,6 +348,26 @@ void deallocate_large_buffer(void* p, usize bytes) noexcept
     unpoison_memory_region(p, round_up(bytes, virtual_memory::page_size()));
     virtual_memory::unmap_pages(static_cast<char*>(p), bytes);
 }
+
+#ifndef FM_NO_DEBUG3
+thread_collision_check::thread_collision_check(uptr& thread_id) noexcept
+{
+    uptr expected = 0;
+    const uptr id = (uptr)&per_thread_byte;
+    if (atomic_compare_exchange(&thread_id, expected, id, memory_order::relaxed))
+        _thread_id_to_reset = &thread_id;
+    else if (expected == id)
+        _thread_id_to_reset = nullptr;
+    else
+        fm_abort("slab::memory_resource: two threads inside it at once, which its thread_model forbids");
+}
+
+thread_collision_check::~thread_collision_check() noexcept
+{
+    if (_thread_id_to_reset)
+        atomic_store(_thread_id_to_reset, uptr{0}, memory_order::relaxed);
+}
+#endif
 
 u32 find_or_assign_pool_per_type_index(u32& index) noexcept
 {
