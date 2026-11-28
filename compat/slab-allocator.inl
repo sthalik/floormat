@@ -425,12 +425,28 @@ void memory_resource<Tag, Tunables>::deallocate_without_slabs(void* p, usize byt
 }
 
 template<typename Tag, tunables Tunables>
+template<bool IsAllocating>
+auto memory_resource<Tag, Tunables>::check_thread_collision() noexcept
+{
+#ifdef FM_NO_DEBUG3
+    return detail::no_thread_collision_check{};
+#else
+    if constexpr (Tunables.thread_model == thread_model::single_threaded ||
+                  Tunables.thread_model == thread_model::single_allocating_thread && IsAllocating)
+        return detail::thread_collision_check{_calling_thread_id};
+    else
+        return detail::no_thread_collision_check{};
+#endif
+}
+
+template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 [[fm_always_inline]] inline void* memory_resource<Tag, Tunables>::allocate() noexcept
     requires (Align <= max_alignment)
 {
     if constexpr (!std::is_void_v<T>)
         static_assert(Size == sizeof(T) && Align == alignof(T));
+    [[maybe_unused]] const auto collision_check = check_thread_collision<true>();
     constexpr u32 index = size_class_index(Size, Align);
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         return allocate<Size, Align, void>();
@@ -473,6 +489,7 @@ template<usize Size, usize Align, typename T>
 {
     if constexpr (!std::is_void_v<T>)
         static_assert(Size == sizeof(T) && Align == alignof(T));
+    [[maybe_unused]] const auto collision_check = check_thread_collision<false>();
     constexpr u32 index = size_class_index(Size, Align);
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         deallocate<Size, Align, void>(p);
@@ -507,6 +524,7 @@ template<usize Align>
 {
     constexpr usize align = Align < 16 ? 16 : Align;
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
+    [[maybe_unused]] const auto collision_check = check_thread_collision<true>();
     if (bytes <= detail::max_array_size_class_bytes)
     {
         const u32 index = array_size_class_index<Align>(bytes);
@@ -564,6 +582,7 @@ template<usize Align>
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
     constexpr bool is_slab_of_last_deallocation_cached =
         !is_deallocation_lock_free && Tunables.is_slab_of_last_deallocation_cached;
+    [[maybe_unused]] const auto collision_check = check_thread_collision<false>();
     if (bytes <= detail::max_array_size_class_bytes)
     {
         pool_type* const pool = find_pool(array_size_class_index<Align>(bytes));

@@ -264,6 +264,23 @@ template<LockC Mutex> void destroy_pool(pool<Mutex>* pool) noexcept;
 [[nodiscard]] void* allocate_large_buffer(usize bytes, usize alignment) noexcept;
 void deallocate_large_buffer(void* p, usize bytes) noexcept;
 
+#ifndef FM_NO_DEBUG3
+// Sets thread_id to the calling thread's while it lives, and asserts that no other thread's check has set it.
+// A thread may nest checks, as with Chromium's ThreadCollisionWarner::ScopedRecursiveCheck.
+class thread_collision_check
+{
+    // Null when an enclosing check on the same thread set the thread id.
+    uptr* _thread_id_to_reset;
+
+public:
+    explicit thread_collision_check(uptr& thread_id) noexcept;
+    ~thread_collision_check() noexcept;
+    thread_collision_check(const thread_collision_check&) = delete;
+    thread_collision_check& operator=(const thread_collision_check&) = delete;
+};
+#endif
+struct no_thread_collision_check {};
+
 constexpr inline u32 max_pool_per_type_indexes = 1 << 16;
 template<typename T> constinit inline u32 pool_per_type_index = (u32)-1;
 u32 find_or_assign_pool_per_type_index(u32& index) noexcept;
@@ -299,6 +316,9 @@ class memory_resource final
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
+    // Outside multi_threaded and only in Debug, asserts while the result lives that no other thread is inside
+    // allocate() or allocate_array(), or under single_threaded deallocate() or deallocate_array().
+    template<bool IsAllocating> auto check_thread_collision() noexcept;
 
     detail::arena _arena{Tunables};
     // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
@@ -309,6 +329,9 @@ class memory_resource final
     guard_page_memory_resource _guard_page_resource;
     u32 _num_committed_pool_per_type_pointers = 0;
     u32 _num_allocated_large_buffers = 0;
+#ifndef FM_NO_DEBUG3
+    uptr _calling_thread_id = 0;
+#endif
 
 public:
     static_assert(Tunables.arena_reservation_bytes <= u64{64} << 30 &&

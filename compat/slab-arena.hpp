@@ -11,7 +11,7 @@ namespace floormat::slab {
 enum class thread_model : u8
 {
     single_threaded,
-    // One thread allocates from all of the resource's pools, and any thread deallocates.
+    // One thread at a time allocates from all of the resource's pools, and any thread deallocates.
     single_allocating_thread,
     multi_threaded,
 };
