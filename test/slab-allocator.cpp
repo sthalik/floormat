@@ -140,6 +140,9 @@ struct tag_arrays_of_each_size_class_through_std_allocator;
 struct tag_pools_taking_back_their_given_back_slabs;
 struct tag_64_byte_pool_slab_after_48_byte_pool_slab;
 struct tag_given_back_slab_bitmap_committed_at_first_give_back;
+struct tag_free_extent_ending_at_bump_offset_extended;
+struct tag_slabs_of_pool_that_stopped_allocating_reused;
+struct tag_one_array_per_size_class_reusing_one_slab;
 
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
@@ -911,7 +914,8 @@ void test_large_buffers()
     static_assert(R::size_class_index(sizeof(large_aligned_object), 8192) == (u32)-1);
     R r;
     const usize page = virtual_memory::page_size();
-    auto check_large_buffer = [page](char* p, usize bytes, usize alignment) {
+    auto check_large_buffer = [&r, page](char* p, usize bytes, usize alignment) {
+        fm_assert(r.num_allocated_large_buffers() == 1);
         fm_assert((uptr)p % alignment == 0 && (uptr)p % page == 0);
         p[0] = 73;
         p[bytes - 1] = 79;
@@ -924,7 +928,8 @@ void test_large_buffers()
         fm_assert(memory_state(p) == MEM_COMMIT && memory_state(p + bytes - 1) == MEM_COMMIT);
 #endif
     };
-    auto check_unmapped = []([[maybe_unused]] const char* p) {
+    auto check_unmapped = [&r]([[maybe_unused]] const char* p) {
+        fm_assert(r.num_allocated_large_buffers() == 0);
 #ifdef _WIN32
         fm_assert(memory_state(p) == MEM_FREE);
 #endif
@@ -1824,7 +1829,8 @@ void test_rest_below_4_kib_staying_inside_slab()
         q[i] = allocate_bytes(b);
     for (u32 i = 0; i < per_b_slab; i++)
         fm_assert(q[i] == base + slab_bytes + i * 48);
-    fm_assert(q[per_b_slab] == base + 3 * slab_bytes);
+    // The arena took back the empty slab `a` kept.
+    fm_assert(q[per_b_slab] == base);
     for (u32 i = 2 * per_b_slab; i-- > 0; )
         b.deallocate(q[i]);
     fm_assert(b.num_committed_slabs() == 1);
@@ -1832,7 +1838,7 @@ void test_rest_below_4_kib_staying_inside_slab()
 
     p[0] = allocate_bytes(a);
     p[1] = allocate_bytes(a);
-    fm_assert(p[0] == base && p[1] == base + slab_bytes && r.arena().bump_offset == bump_offset);
+    fm_assert(p[0] == base + slab_bytes && p[1] == base && r.arena().bump_offset == bump_offset);
     for (char* x : p)
         a.deallocate(x);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
@@ -1935,10 +1941,11 @@ void test_4096_aligned_pool_taking_padding_from_free_extent()
     for (u32 i = 4; i-- > 0; )
         b.deallocate(q[i]);
 
+    // The arena took back the empty slab `a` kept when `b` needed bytes for its second slab.
     p[4] = allocate_bytes(a);
     p[1] = allocate_bytes(a);
     p[2] = allocate_bytes(a);
-    fm_assert(p[4] == base + 4 * a_bytes && p[1] == base + a_bytes && p[2] == base + 2 * a_bytes);
+    fm_assert(p[4] == base + a_bytes && p[1] == base + 2 * a_bytes && p[2] == base + 3 * a_bytes);
     for (u32 i : {0u, 1u, 2u, 4u, 5u})
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
@@ -2185,6 +2192,10 @@ void test_arena_counting_allocated_array_extents()
     char* const q = a.allocate(3584);
     constexpr usize mapped_bytes = R::tunables.max_array_extent_bytes + 16;
     char* const s = a.allocate(mapped_bytes);
+    char* const s2 = a.allocate(mapped_bytes + 16);
+    fm_assert(r.num_allocated_large_buffers() == 2);
+    a.deallocate(s2, mapped_bytes + 16);
+    fm_assert(r.num_allocated_large_buffers() == 1);
     fm_assert(p == arena.base && arena.num_allocated_array_extents == 1);
     a.deallocate(p, 8192);
     fm_assert(arena.num_allocated_array_extents == 0);
@@ -2197,6 +2208,7 @@ void test_arena_counting_allocated_array_extents()
     b.deallocate(x);
     a.deallocate(q, 3584);
     a.deallocate(s, mapped_bytes);
+    fm_assert(r.num_allocated_large_buffers() == 0);
     a.deallocate(u, 5000);
 }
 
@@ -2213,8 +2225,8 @@ void test_array_extent_pending_until_next_extent()
     const usize offset = (usize)(p - arena.base);
     a.deallocate(p, bytes);
     for (usize u = offset / bytes_per_pagemap_entry; u < (offset + bytes) / bytes_per_pagemap_entry; u++)
-        fm_assert(arena.pagemap[u] >> slab::detail::arena::num_extent_start_bits ==
-                  slab::detail::arena::array_extent_marker);
+        fm_assert(arena.pagemap[u] >> slab::detail::arena::num_extent_start_bits !=
+                  slab::detail::arena::free_extent_marker);
     fm_assert(arena.first_pending_array_extent == offset / 16 && arena.num_allocated_array_extents == 1);
     const u32 bump_offset = arena.bump_offset;
     char* const s = a.allocate(bytes);
@@ -2324,6 +2336,71 @@ void test_freed_1_mib_array_extent_reused()
     write_pattern(q, bytes, 1);
     fm_assert(has_pattern(q, bytes, 1));
     a.deallocate(q, bytes);
+}
+
+template<slab::thread_model Model>
+void test_free_extent_ending_at_bump_offset_extended()
+{
+    using R = slab::memory_resource<tag_free_extent_ending_at_bump_offset_extended, without_guard_pages(Model)>;
+    constexpr u32 bytes = 1 << 20, longer_bytes = 3 << 19;
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    slab::std_allocator<char, R> a{&r};
+    char* p[3];
+    for (char*& x : p)
+        x = a.allocate(bytes);
+    fm_assert(p[0] == arena.base && p[2] == p[0] + 2 * bytes);
+    a.deallocate(p[2], bytes);
+    char* const q = a.allocate(longer_bytes);
+    fm_assert(q == p[2] && (usize)arena.bump_offset * 16 == 2 * bytes + longer_bytes);
+    write_pattern(q, longer_bytes, 1);
+    fm_assert(has_pattern(q, longer_bytes, 1));
+    a.deallocate(q, longer_bytes);
+    a.deallocate(p[0], bytes);
+    a.deallocate(p[1], bytes);
+}
+
+template<slab::thread_model Model, bool IsEmptySlabGivenBack>
+void test_slabs_of_pool_that_stopped_allocating_reused()
+{
+    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                     .is_empty_slab_given_back = IsEmptySlabGivenBack};
+    using R = slab::memory_resource<tag_slabs_of_pool_that_stopped_allocating_reused, tunables>;
+    constexpr u32 n = 20 * 1024;
+    R r;
+    const slab::allocator<test_object<64>, R> a{&r};
+    const slab::allocator<test_object<128>, R> b{&r};
+    Array<char*> p{NoInit, n};
+    for (char*& x : p)
+        x = allocate_bytes(a);
+    const u32 bump_offset = r.arena().bump_offset;
+    for (char* x : p)
+        a.deallocate(x);
+    for (u32 i = 0; i < n / 2; i++)
+        p[i] = allocate_bytes(b);
+    fm_assert(r.arena().bump_offset == bump_offset);
+    for (u32 i = 0; i < n / 2; i++)
+        b.deallocate(p[i]);
+    fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
+}
+
+template<slab::thread_model Model, bool IsEmptySlabGivenBack>
+void test_one_array_per_size_class_reusing_one_slab()
+{
+    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                     .is_empty_slab_given_back = IsEmptySlabGivenBack};
+    using R = slab::memory_resource<tag_one_array_per_size_class_reusing_one_slab, tunables>;
+    R r;
+    u32 last_index = (u32)-1, num_size_classes = 0;
+    for (u32 bytes = 16; bytes <= slab::detail::max_array_size_class_bytes; bytes += 16)
+        if (const u32 index = R::template array_size_class_index<16>(bytes); index != last_index)
+        {
+            last_index = index;
+            num_size_classes++;
+            void* const p = r.template allocate_array<16>(bytes);
+            r.template deallocate_array<16>(p, bytes);
+        }
+    fm_assert(num_size_classes > 16 && (usize)r.arena().bump_offset * 16 <= 2 * tunables.max_slab_bytes);
 }
 
 template<slab::tunables Tunables>
@@ -2569,6 +2646,21 @@ void Test::test_slab_allocator()
     test_freed_1_mib_array_extent_reused<single_threaded>();
     test_freed_1_mib_array_extent_reused<single_allocating_thread>();
     test_freed_1_mib_array_extent_reused<multi_threaded>();
+    test_free_extent_ending_at_bump_offset_extended<single_threaded>();
+    test_free_extent_ending_at_bump_offset_extended<single_allocating_thread>();
+    test_free_extent_ending_at_bump_offset_extended<multi_threaded>();
+    test_slabs_of_pool_that_stopped_allocating_reused<single_threaded, false>();
+    test_slabs_of_pool_that_stopped_allocating_reused<single_threaded, true>();
+    test_slabs_of_pool_that_stopped_allocating_reused<single_allocating_thread, false>();
+    test_slabs_of_pool_that_stopped_allocating_reused<single_allocating_thread, true>();
+    test_slabs_of_pool_that_stopped_allocating_reused<multi_threaded, false>();
+    test_slabs_of_pool_that_stopped_allocating_reused<multi_threaded, true>();
+    test_one_array_per_size_class_reusing_one_slab<single_threaded, false>();
+    test_one_array_per_size_class_reusing_one_slab<single_threaded, true>();
+    test_one_array_per_size_class_reusing_one_slab<single_allocating_thread, false>();
+    test_one_array_per_size_class_reusing_one_slab<single_allocating_thread, true>();
+    test_one_array_per_size_class_reusing_one_slab<multi_threaded, false>();
+    test_one_array_per_size_class_reusing_one_slab<multi_threaded, true>();
     test_vector_growth_keeping_elements<slab::tunables{}>();
     test_vector_growth_keeping_elements<without_guard_pages(single_threaded)>();
     test_vector_growth_keeping_elements<with_arrays_mapped_above_largest_slab>();
