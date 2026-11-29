@@ -212,7 +212,7 @@ Array<u32> shuffled_indices(u32 n, std::mt19937_64& rng)
     return indices;
 }
 
-// Each case makes its own resource, since a merge's cost grows with the slabs its pool ever took.
+// Each case makes its own resource, since give_back_empty_slabs() walks every slab its pool ever created.
 template<typename Resource>
 void Slab_Pairs(benchmark::State& state)
 {
