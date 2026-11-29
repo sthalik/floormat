@@ -144,7 +144,7 @@ void virtual_memory::decommit(usize offset, usize bytes)
 
 char* virtual_memory::map_pages(usize bytes, usize alignment)
 {
-    fm_assert(bytes > 0 && (alignment & (alignment - 1)) == 0);
+    fm_assert(bytes > 0 && alignment > 0 && (alignment & (alignment - 1)) == 0);
     const auto size = round_up(bytes, page_size());
 #ifdef _WIN32
     static const usize granularity = [] {

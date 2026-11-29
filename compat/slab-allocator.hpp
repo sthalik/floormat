@@ -42,7 +42,8 @@ struct pool_constants
     u32 nonfull_slab_bitmap_level_offset[max_nonfull_slab_bitmap_levels] = {};
     u32 given_back_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 free_bitmap_bytes = 0, deallocation_bitmap_bytes = 0;
-    u32 free_bitmaps_offset = 0, deallocation_bitmaps_offset = 0, header_reservation_bytes = 0;
+    u32 free_bitmaps_offset = 0, deallocation_bitmaps_offset = 0;
+    usize header_reservation_bytes = 0;
     slab::thread_model thread_model = slab::thread_model::single_threaded;
     bool is_slab_of_last_deallocation_cached = true;
     bool is_empty_slab_given_back = false;
@@ -127,7 +128,8 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
         deallocation_bitmaps_offset = to_u32(offset);
         offset += round_up(u64{max_slabs} * deallocation_bitmap_bytes, page_bytes);
     }
-    header_reservation_bytes = to_u32(offset);
+    fm_assert(offset <= (usize)-1);
+    header_reservation_bytes = (usize)offset;
 }
 
 constexpr bool pool_constants::is_deallocation_lock_free() const
