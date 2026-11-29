@@ -14,6 +14,8 @@
 
 namespace floormat::slab::detail {
 
+template<typename Tag> struct is_slab_allocator_inl_included<Tag, void> : std::true_type {};
+
 inline void null_mutex::lock() noexcept {}
 inline bool null_mutex::try_lock() noexcept { return true; }
 inline void null_mutex::unlock() noexcept {}
