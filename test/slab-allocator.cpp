@@ -152,6 +152,8 @@ struct tag_slabs_of_pool_that_stopped_allocating_reused;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_array_extent_freed_twice;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
+struct tag_pool_pointer_pages_committed_as_size_classes_get_used;
+struct tag_pools_without_slabs_reserving_no_memory;
 
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
@@ -2070,6 +2072,67 @@ static_assert(has_array_size_class_indexes<default_resource, 16>());
 static_assert(has_array_size_class_indexes<slab::memory_resource<tag_size_classes, with_8_kib_slabs>, 1>());
 static_assert(has_array_size_class_indexes<slab::memory_resource<tag_size_classes, with_8_kib_slabs>, 16>());
 
+#ifdef _WIN32
+usize commit_charge()
+{
+    PROCESS_MEMORY_COUNTERS_EX counters = {};
+    fm_assert(GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                                   sizeof counters));
+    return counters.PrivateUsage;
+}
+
+// Counts the regions of the address space that VirtualAlloc() and similar calls reserved, each as one allocation.
+u32 num_allocations()
+{
+    u32 n = 0;
+    MEMORY_BASIC_INFORMATION info;
+    for (uptr address = 0; VirtualQuery((const void*)address, &info, sizeof info) == sizeof info;
+         address = (uptr)info.BaseAddress + info.RegionSize)
+        n += info.State != MEM_FREE && info.BaseAddress == info.AllocationBase;
+    return n;
+}
+
+void test_pool_pointer_pages_committed_as_size_classes_get_used()
+{
+    constexpr slab::tunables tunables{.max_slab_bytes = 2 << 20, .buffer_source = slab::buffer_source::guard_pages,
+                                      .has_pool_per_type = false};
+    using R = slab::memory_resource<tag_pool_pointer_pages_committed_as_size_classes_get_used, tunables>;
+    static_assert(R::num_size_classes * sizeof(uptr) > (2 << 20) - 4096);
+    constexpr u32 n = 16;
+    const auto r = std::make_unique<R[]>(n);
+    void* p[n];
+    const usize charge = commit_charge();
+    for (u32 i = 0; i < n; i++)
+        p[i] = r[i].allocate<16, 16>();
+    fm_assert(commit_charge() < charge + n * (512 << 10));
+    for (u32 i = 0; i < n; i++)
+        r[i].deallocate<16, 16>(p[i]);
+}
+
+void test_pools_without_slabs_reserving_no_memory()
+{
+    using R = slab::memory_resource<tag_pools_without_slabs_reserving_no_memory,
+                                   slab::tunables{.buffer_source = slab::buffer_source::guard_pages}>;
+    R r;
+    u32 num_pools = 0, last_index = (u32)-1;
+    const u32 num_allocations_before = num_allocations();
+    // Pools of each alignment have indexes of their own, which grow with the bytes.
+    [&]<usize... I>(std::index_sequence<I...>) {
+        ([&] {
+            constexpr usize align = usize{16} << I;
+            for (u32 bytes : array_size_classes)
+            {
+                const u32 index = R::array_size_class_index<align>(bytes);
+                num_pools += index != last_index;
+                last_index = index;
+                r.deallocate_array<align>(r.allocate_array<align>(bytes), bytes);
+            }
+        }(), ...);
+    }(std::make_index_sequence<10>{});
+    fm_assert(num_pools >= 64 && num_allocations() < num_allocations_before + num_pools / 4);
+}
+#endif
+
 void test_arrays_at_size_class_boundaries()
 {
     using R = slab::memory_resource<tag_arrays_at_size_class_boundaries, without_guard_pages(single_threaded)>;
@@ -2689,6 +2752,10 @@ void Test::test_slab_allocator()
     test_64_byte_alignment<with_arrays_mapped_above_largest_slab>();
     test_guard_pages_in_slab_allocator();
     test_operator_new_in_slab_allocator();
+#ifdef _WIN32
+    test_pool_pointer_pages_committed_as_size_classes_get_used();
+    test_pools_without_slabs_reserving_no_memory();
+#endif
     test_slab_given_back_to_pool_of_other_size();
     test_freed_extent_merging_with_both_neighbours();
     test_slab_index_reused_with_other_extent<true>();

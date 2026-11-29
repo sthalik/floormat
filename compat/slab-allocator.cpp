@@ -301,14 +301,21 @@ template<LockC Mutex>
 pool<Mutex>* create_pool(const pool_constants& P, arena* arena)
 {
     static_assert(sizeof(pool<Mutex>) <= pool_constants::pool_object_bytes);
-    virtual_memory header_memory;
-    header_memory.reserve(arena ? P.header_reservation_bytes : pool_constants::pool_object_bytes);
-    header_memory.commit(0, page_bytes);
-    char* const base = header_memory.data();
-    auto* const pool = construct_at(reinterpret_cast<detail::pool<Mutex>*>(base), P);
-    pool_state& s = pool->s;
-    if (arena)
+    if (!arena)
     {
+        auto* const pool = new (std::nothrow) detail::pool<Mutex>{P};
+        if (!pool) [[unlikely]]
+            fm_abort("slab::memory_resource: operator new of a %zu-byte pool failed", sizeof(detail::pool<Mutex>));
+        return pool;
+    }
+    else
+    {
+        virtual_memory header_memory;
+        header_memory.reserve(P.header_reservation_bytes);
+        header_memory.commit(0, page_bytes);
+        char* const base = header_memory.data();
+        auto* const pool = construct_at(reinterpret_cast<detail::pool<Mutex>*>(base), P);
+        pool_state& s = pool->s;
         s.arena = arena;
         s.arena_base = arena->base;
         s.pagemap = arena->pagemap;
@@ -323,9 +330,9 @@ pool<Mutex>* create_pool(const pool_constants& P, arena* arena)
         s.free_bitmaps = base + P.free_bitmaps_offset;
         if (P.is_deallocation_lock_free())
             s.deallocation_bitmaps = base + P.deallocation_bitmaps_offset;
+        s.header_memory = move(header_memory);
+        return pool;
     }
-    s.header_memory = move(header_memory);
-    return pool;
 }
 
 template<LockC Mutex>
@@ -338,8 +345,13 @@ void destroy_pool(pool<Mutex>* pool) noexcept
             merge_deallocated_bits<decltype(num_words)::value>(P, s);
         });
     fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);
-    virtual_memory header_memory = move(s.header_memory);
-    destroy_at(pool);
+    if (!s.arena)
+        delete pool;
+    else
+    {
+        virtual_memory header_memory = move(s.header_memory);
+        destroy_at(pool);
+    }
 }
 
 void* allocate_large_buffer(usize bytes, usize alignment) noexcept
