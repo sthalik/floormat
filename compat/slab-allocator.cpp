@@ -13,7 +13,12 @@ constexpr u32 page_bytes = 4096;
 constinit u32 num_pool_per_type_indexes = 0;
 
 #ifndef FM_NO_DEBUG3
-thread_local char per_thread_byte;
+// Unique among running threads. A new thread may get an exited thread's id.
+uptr current_thread_id() noexcept
+{
+    thread_local char c;
+    return (uptr)&c;
+}
 #endif
 
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
@@ -350,22 +355,23 @@ void deallocate_large_buffer(void* p, usize bytes) noexcept
 }
 
 #ifndef FM_NO_DEBUG3
-thread_collision_check::thread_collision_check(uptr& thread_id) noexcept
+thread_collision_check::thread_collision_check(uptr& calling_thread_id) noexcept:
+    _calling_thread_id{calling_thread_id}
 {
     uptr expected = 0;
-    const uptr id = (uptr)&per_thread_byte;
-    if (atomic_compare_exchange(&thread_id, expected, id, memory_order::relaxed))
-        _thread_id_to_reset = &thread_id;
+    const uptr id = current_thread_id();
+    if (atomic_compare_exchange(&_calling_thread_id, expected, id, memory_order::relaxed))
+        _is_nested = false;
     else if (expected == id)
-        _thread_id_to_reset = nullptr;
+        _is_nested = true;
     else
         fm_abort("slab::memory_resource: two threads inside it at once, which its thread_model forbids");
 }
 
 thread_collision_check::~thread_collision_check() noexcept
 {
-    if (_thread_id_to_reset)
-        atomic_store(_thread_id_to_reset, uptr{0}, memory_order::relaxed);
+    if (!_is_nested)
+        atomic_store(&_calling_thread_id, uptr{0}, memory_order::relaxed);
 }
 #endif
 
