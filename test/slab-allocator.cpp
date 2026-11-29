@@ -55,6 +55,13 @@ DWORD memory_state(const void* p)
     fm_assert(VirtualQuery(p, &info, sizeof info) == sizeof info);
     return info.State;
 }
+
+// slab::memory_resource uses superpages only with VirtualAlloc2, which Windows 10 has since version 1803.
+bool has_VirtualAlloc2()
+{
+    const HMODULE dll = GetModuleHandleA("kernelbase.dll");
+    return dll && GetProcAddress(dll, "VirtualAlloc2");
+}
 #endif
 
 #if defined _WIN32 || defined __linux__
@@ -143,6 +150,7 @@ struct tag_given_back_slab_bitmap_committed_at_first_give_back;
 struct tag_free_extent_ending_at_bump_offset_extended;
 struct tag_slabs_of_pool_that_stopped_allocating_reused;
 struct tag_one_array_per_size_class_reusing_one_slab;
+struct tag_array_extent_freed_twice;
 
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
@@ -1084,7 +1092,8 @@ void test_commits_past_bytes_until_superpages()
 #ifdef _WIN32
     constexpr u32 superpage_bytes = 2 << 20;
     if constexpr (Tunables.bytes_until_superpages != slab::tunables::no_superpages)
-        fm_assert(has_superpages == (sizeof(void*) == 8 && windows_enable_large_pages().page == superpage_bytes));
+        fm_assert(has_superpages == (sizeof(void*) == 8 && windows_enable_large_pages().page == superpage_bytes &&
+                                     has_VirtualAlloc2()));
     fm_assert(memory_state(past) == MEM_COMMIT && memory_state(past + bytes - 1) == MEM_COMMIT);
     const DWORD expected_state = has_superpages ? MEM_COMMIT : MEM_RESERVE;
     fm_assert(memory_state(past + bytes) == expected_state);
@@ -1294,7 +1303,7 @@ bool is_large_page(const void* p)
 void test_superpages_without_lock_memory_privilege()
 {
     constexpr u32 superpage_bytes = 2 << 20, bytes = 65536, n = (1 << 20) / bytes + superpage_bytes / bytes + 1;
-    if (sizeof(void*) != 8 || windows_enable_large_pages().page != superpage_bytes)
+    if (sizeof(void*) != 8 || windows_enable_large_pages().page != superpage_bytes || !has_VirtualAlloc2())
         return;
     using R = slab::memory_resource<tag_superpages_without_lock_memory_privilege,
                                    without_guard_pages(single_threaded)>;
@@ -2540,6 +2549,16 @@ void test_buffer_index_from_multiplier()
     }
 }
 
+template<slab::thread_model Model>
+[[maybe_unused]] void test_array_extent_freed_twice()
+{
+    using R = slab::memory_resource<tag_array_extent_freed_twice, without_guard_pages(Model)>;
+    R r;
+    void* const p = r.template allocate_array<16>(8192);
+    r.template deallocate_array<16>(p, 8192);
+    r.template deallocate_array<16>(p, 8192);
+}
+
 } // namespace
 
 void Test::test_slab_allocator()
@@ -2674,6 +2693,8 @@ void Test::test_slab_allocator()
     test_buffer_index_from_multiplier<slab::tunables{}>();
     test_buffer_index_from_multiplier<slab::tunables{.max_slab_bytes = 2 << 20}>();
     test_slab_global_std_allocator();
+    //test_array_extent_freed_twice<single_threaded>(); // expected to abort
+    //test_array_extent_freed_twice<multi_threaded>(); // expected to abort
 }
 
 } // namespace floormat
