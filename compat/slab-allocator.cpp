@@ -11,6 +11,7 @@ namespace {
 constexpr u32 page_bytes = 4096;
 
 constinit u32 num_pool_per_type_indexes = 0;
+constinit Spinlock pool_per_type_index_lock;
 
 #ifndef FM_NO_DEBUG3
 // Unique among running threads. A new thread may get an exited thread's id.
@@ -378,15 +379,22 @@ thread_collision_check::~thread_collision_check() noexcept
 
 u32 find_or_assign_pool_per_type_index(u32& index) noexcept
 {
-    u32 expected = atomic_load(&index, memory_order::relaxed);
-    if (expected != (u32)-1)
-        return expected;
-    const u32 next = atomic_fetch_add(&num_pool_per_type_indexes, 1u, memory_order::relaxed);
-    fm_assert(next < max_pool_per_type_indexes);
-    if (atomic_compare_exchange(&index, expected, next, memory_order::relaxed))
-        return next;
+    const u32 i = atomic_load(&index, memory_order::relaxed);
+    if (i != (u32)-1)
+        return i;
     else
-        return expected;
+    {
+        pool_per_type_index_lock.lock();
+        u32 ret = atomic_load(&index, memory_order::relaxed);
+        if (ret == (u32)-1)
+        {
+            fm_assert(num_pool_per_type_indexes < max_pool_per_type_indexes);
+            ret = num_pool_per_type_indexes++;
+            atomic_store(&index, ret, memory_order::relaxed);
+        }
+        pool_per_type_index_lock.unlock();
+        return ret;
+    }
 }
 
 template u32 find_or_create_nonfull_slab<1>(const pool_constants& P, pool_state& s);
