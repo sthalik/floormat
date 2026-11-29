@@ -6,7 +6,7 @@
 namespace floormat {
 
 // Maps each buffer at a random address. Each buffer ends less than its alignment before its pages' end.
-// On Windows an inaccessible page follows them. allocate() and deallocate() may run on any thread at once.
+// An inaccessible page follows them. allocate() and deallocate() may run on any thread at once.
 class guard_page_memory_resource final
 {
     struct impl;
