@@ -37,8 +37,11 @@ template<slab::tunables Tunables>
 struct slab_json_types
 {
     template<typename T> using allocator = slab::global_std_allocator<T, &json_slab_resource<Tunables>.value>;
-    using json = nlohmann::basic_json<std::map, std::vector, std::string, bool, std_json::number_integer_t,
-                                      std_json::number_unsigned_t, std_json::number_float_t, allocator>;
+    using string = std::basic_string<char, std::char_traits<char>, allocator<char>>;
+    using binary = std::vector<u8, allocator<u8>>;
+    using json = nlohmann::basic_json<std::map, std::vector, string, bool, std_json::number_integer_t,
+                                      std_json::number_unsigned_t, std_json::number_float_t, allocator,
+                                      nlohmann::adl_serializer, binary>;
 };
 
 using slab_json = slab_json_types<json_tunables>::json;
@@ -194,7 +197,7 @@ void Json_Dump(benchmark::State& state)
         for (auto _ : state)
             for (const Json& value : values)
             {
-                std::string text = value.dump();
+                auto text = value.dump();
                 benchmark::DoNotOptimize(text);
             }
         state.SetBytesProcessed(state.iterations() * (i64)total_bytes(texts));
