@@ -11,10 +11,11 @@
 #include <version>
 #include "guard-page-memory-resource.hpp"
 
-// Include slab-allocator.inl before naming a specialization, or Clang 24 and GCC 16 drop attributes it defines.
-// https://github.com/llvm/llvm-project/issues/20160
-
 namespace floormat::slab::detail {
+
+// Clang 24 and GCC 16 drop the attributes slab-allocator.inl puts on memory_resource members if the class is
+// instantiated first. The .inl specializes this as true. https://github.com/llvm/llvm-project/issues/20160
+template<typename Tag, typename = void> struct is_slab_allocator_inl_included : std::false_type {};
 
 struct null_mutex
 {
@@ -348,6 +349,8 @@ public:
     static_assert(Tunables.bytes_until_superpages == slab::tunables::no_superpages ||
                   Tunables.bytes_until_superpages % (64 << 10) == 0);
     static_assert(LockC<mutex_type>);
+    static_assert(detail::is_slab_allocator_inl_included<Tag>::value,
+                  "include compat/slab-allocator.inl before instantiating slab::memory_resource");
 
     static constexpr slab::tunables tunables = Tunables;
     // MSVC 19.53 rejects alignments above 8192 in alignas and __builtin_assume_aligned() (C2345).
