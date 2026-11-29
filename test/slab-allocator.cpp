@@ -1348,6 +1348,13 @@ void test_superpages_without_lock_memory_privilege()
     }
     for (char* x : regions)
         fm_assert(memory_state(x) == MEM_FREE);
+    {
+        R r;
+        const slab::allocator<test_object<bytes>, R> a{&r};
+        char* const p = allocate_bytes(a);
+        fm_assert(r.arena().bytes_until_superpages == slab::tunables::no_superpages);
+        a.deallocate(p);
+    }
 }
 #endif
 
