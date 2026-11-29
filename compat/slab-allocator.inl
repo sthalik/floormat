@@ -228,29 +228,61 @@ template<typename Tag, tunables Tunables>
 memory_resource<Tag, Tunables>::~memory_resource() noexcept
 {
     fm_assert(_arena.num_allocated_array_extents == 0 && _num_allocated_large_buffers == 0);
-    auto* const table = reinterpret_cast<uptr*>(_pools);
-    if (table)
-        for (u32 i = 0; i < num_size_classes + _num_committed_pool_per_type_pointers; i++)
-            if (table[i])
-                detail::destroy_pool(reinterpret_cast<pool_type*>(table[i]));
+    for_each_pool([](pool_type* pool) { detail::destroy_pool(pool); });
+}
+
+template<typename Tag, tunables Tunables>
+u64 memory_resource<Tag, Tunables>::load_committed_pool_pointer_pages(u32 word) const noexcept
+{
+    if constexpr (Tunables.thread_model == thread_model::single_threaded)
+        return _committed_pool_pointer_pages[word];
+    else
+        return atomic_load(&_committed_pool_pointer_pages[word],
+                           is_multi_threaded ? memory_order::acquire : memory_order::relaxed);
 }
 
 template<typename Tag, tunables Tunables>
 auto memory_resource<Tag, Tunables>::find_pool(u32 index) const noexcept -> pool_type*
 {
-    if constexpr (is_multi_threaded)
+    // Pointers past the size classes are read only below _num_committed_pool_per_type_pointers.
+    const u32 page = index / pool_pointers_per_page;
+    if (index < num_size_classes && !(load_committed_pool_pointer_pages(page / 64) & u64{1} << (page % 64)))
+        return nullptr;
+    else if constexpr (is_multi_threaded)
     {
         const uptr table = atomic_load(&_pools, memory_order::acquire);
-        if (!table)
-            return nullptr;
-        else
-            return reinterpret_cast<pool_type*>(atomic_load(reinterpret_cast<uptr*>(table) + index,
-                                                            memory_order::acquire));
+        return reinterpret_cast<pool_type*>(atomic_load(reinterpret_cast<uptr*>(table) + index,
+                                                        memory_order::acquire));
     }
-    else if (!_pools)
-        return nullptr;
     else
         return reinterpret_cast<pool_type*>(reinterpret_cast<uptr*>(_pools)[index]);
+}
+
+template<typename Tag, tunables Tunables>
+template<typename F>
+void memory_resource<Tag, Tunables>::for_each_pool(F&& f) const noexcept
+{
+    for (u32 word = 0; word < std::size(_committed_pool_pointer_pages); word++)
+        for (u64 pages = load_committed_pool_pointer_pages(word); pages; pages &= pages - 1)
+        {
+            const u32 first = (word * 64 + (u32)std::countr_zero(pages)) * pool_pointers_per_page;
+            const u32 end = first + pool_pointers_per_page < num_size_classes ? first + pool_pointers_per_page
+                                                                              : num_size_classes;
+            for (u32 i = first; i < end; i++)
+                if (pool_type* const pool = find_pool(i))
+                    f(pool);
+        }
+    if constexpr (Tunables.has_pool_per_type)
+    {
+        u32 num_committed;
+        if constexpr (Tunables.thread_model == thread_model::single_threaded)
+            num_committed = _num_committed_pool_per_type_pointers;
+        else
+            num_committed = atomic_load(&_num_committed_pool_per_type_pointers, memory_order::acquire);
+        for (u32 i = 0; i < num_committed; i++)
+            if (pool_type* const pool = find_pool(num_size_classes + i))
+                f(pool);
+    }
 }
 
 template<typename Tag, tunables Tunables>
@@ -282,20 +314,10 @@ template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resource) noexcept
 {
     auto& r = *static_cast<memory_resource*>(resource);
-    u32 num_pools = num_size_classes;
-    if constexpr (Tunables.has_pool_per_type)
-    {
-        if constexpr (Tunables.thread_model == thread_model::single_threaded)
-            num_pools += r._num_committed_pool_per_type_pointers;
-        else
-            num_pools += atomic_load(&r._num_committed_pool_per_type_pointers, memory_order::acquire);
-    }
-    for (u32 i = 0; i < num_pools; i++)
-    {
-        pool_type* const pool = r.find_pool(i);
-        if (!pool || !atomic_load(&pool->s.needs_empty_slab_check, memory_order::relaxed) &&
-                     atomic_load(&pool->s.first_slab_to_merge, memory_order::relaxed) == (u32)-1)
-            continue;
+    r.for_each_pool([&r](pool_type* pool) {
+        if (!atomic_load(&pool->s.needs_empty_slab_check, memory_order::relaxed) &&
+            atomic_load(&pool->s.first_slab_to_merge, memory_order::relaxed) == (u32)-1)
+            return;
         else if (!pool->mutex.try_lock())
             (void)atomic_exchange(&r._arena.needs_empty_slab_check, u8{1}, memory_order::release);
         else
@@ -308,7 +330,7 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
             detail::give_back_empty_slabs(pool->P, pool->s);
             pool->mutex.unlock();
         }
-    }
+    });
 }
 
 template<typename Tag, tunables Tunables>
@@ -329,15 +351,11 @@ uptr* memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
 {
     if (!_pools)
     {
-        // Committed whole, since find_pool() reads the entries of pools not created yet.
-        constexpr usize bytes = num_size_classes * sizeof(uptr);
         _pool_pointer_memory.reserve(num_pool_pointers * sizeof(uptr));
-        _pool_pointer_memory.commit(0, bytes);
-        uptr* const table = start_lifetime_as_array<uptr>(_pool_pointer_memory.data(), num_size_classes);
         if constexpr (is_multi_threaded)
-            atomic_store(&_pools, (uptr)table, memory_order::release);
+            atomic_store(&_pools, (uptr)_pool_pointer_memory.data(), memory_order::release);
         else
-            _pools = (uptr)table;
+            _pools = (uptr)_pool_pointer_memory.data();
     }
     return reinterpret_cast<uptr*>(_pools);
 }
@@ -351,7 +369,26 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
     if constexpr (is_multi_threaded)
         _arena.lock.lock();
     uptr* const table = reserve_pool_pointers();
-    if constexpr (Tunables.has_pool_per_type)
+    if (index < num_size_classes)
+    {
+        const u32 page = index / pool_pointers_per_page;
+        u64& committed = _committed_pool_pointer_pages[page / 64];
+        const u64 mask = u64{1} << (page % 64);
+        if (!(committed & mask))
+        {
+            const u32 first = page * pool_pointers_per_page;
+            const u32 end = first + pool_pointers_per_page < num_size_classes ? first + pool_pointers_per_page
+                                                                              : num_size_classes;
+            // Other threads may be reading per-type pointers on the same page, so the range leaves them out.
+            _pool_pointer_memory.commit((usize)first * sizeof(uptr), (usize)(end - first) * sizeof(uptr));
+            start_lifetime_as_array<uptr>(table + first, end - first);
+            if constexpr (Tunables.thread_model == thread_model::single_threaded)
+                committed |= mask;
+            else
+                atomic_store(&committed, committed | mask, memory_order::release);
+        }
+    }
+    else if constexpr (Tunables.has_pool_per_type)
     {
         const u32 num_committed = _num_committed_pool_per_type_pointers;
         if (index >= num_size_classes + num_committed)

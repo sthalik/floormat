@@ -236,7 +236,8 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 first_buffer_offset_of_last_deallocation = (u32)-1;
     // Bit i is set when page i of header_memory is committed. Covers the pages of both slab bitmaps.
     u64 committed_slab_bitmap_pages[(pool_constants::max_given_back_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
-    // Holds the pool object, the nonfull and given-back slab bitmaps, and the free and deallocation bitmaps.
+    // With an arena, holds the pool object, the nonfull and given-back slab bitmaps, and the free and
+    // deallocation bitmaps.
     virtual_memory header_memory;
 };
 
@@ -258,7 +259,8 @@ template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, 
 void give_back_empty_slabs(const pool_constants& P, pool_state& s);
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab, u32 unit);
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 unit);
-// With a null arena the pool holds no slab, and callers change s.num_allocated_buffers atomically.
+// With a null arena the pool holds no slab and comes from operator new, and callers change s.num_allocated_buffers
+// atomically.
 template<LockC Mutex> pool<Mutex>* create_pool(const pool_constants& P, arena* arena);
 // Every buffer of the pool must be deallocated.
 template<LockC Mutex> void destroy_pool(pool<Mutex>* pool) noexcept;
@@ -308,6 +310,7 @@ class memory_resource final
     using pool_type = detail::pool<mutex_type>;
 
     static constexpr u32 first_size_class_index(u32 alignment_shift);
+    static constexpr u32 pool_pointers_per_page = 4096 / (u32)sizeof(uptr);
 
     pool_type* find_pool(u32 index) const noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_pool() const noexcept;
@@ -316,6 +319,9 @@ class memory_resource final
     // Returns the pool pointers, reserving them at the first call.
     // Under multi_threaded, the caller holds _arena.lock.
     uptr* reserve_pool_pointers() noexcept;
+    u64 load_committed_pool_pointer_pages(u32 word) const noexcept;
+    // Calls f with each pool created, reading only committed pages of _pool_pointer_memory.
+    template<typename F> void for_each_pool(F&& f) const noexcept;
     // Stored in arena::give_back_empty_slabs. Pools whose mutex is held keep their empty slabs.
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
@@ -326,9 +332,12 @@ class memory_resource final
 
     detail::arena _arena{Tunables};
     // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
-    // one per pool_per_type_index value. Each is 0 before its pool's creation.
+    // one per pool_per_type_index value. Each is 0 before its pool's creation, once its page is committed.
     uptr _pools = 0;
     virtual_memory _pool_pointer_memory;
+    // Bit i is set when page i of _pool_pointer_memory is committed. Covers the pages of the size-class pointers.
+    u64 _committed_pool_pointer_pages[(first_size_class_index(14) + pool_pointers_per_page * 64 - 1) /
+                                      (pool_pointers_per_page * 64)] = {};
     // Serves every request when Tunables.buffer_source is guard_pages.
     guard_page_memory_resource _guard_page_resource;
     u32 _num_committed_pool_per_type_pointers = 0;
