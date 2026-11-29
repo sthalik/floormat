@@ -41,6 +41,18 @@ target_link_libraries(${self}-slab-large-heap PRIVATE
     ${libs} floormat-serialize floormat-draw floormat floormat-hash floormat-random)
 fm_win32_app_manifest(${self}-slab-large-heap)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(${self}-alloc-trace-shim SHARED EXCLUDE_FROM_ALL alloc-trace-shim/alloc-trace-shim.cpp)
+    # Hidden visibility, the project default, would stop malloc and operator new from interposing.
+    # The project's compile options force-include prelude.hpp, which includes Corrade.
+    set_target_properties(${self}-alloc-trace-shim PROPERTIES
+        CXX_VISIBILITY_PRESET default
+        VISIBILITY_INLINES_HIDDEN OFF
+        COMPILE_OPTIONS ""
+        LINK_OPTIONS "")
+    target_link_libraries(${self}-alloc-trace-shim PRIVATE Threads::Threads)
+endif()
+
 file(GLOB files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/save/*.dat")
 foreach(file ${files})
     install(FILES "${file}" DESTINATION "${CMAKE_BINARY_DIR}/bench/save")
