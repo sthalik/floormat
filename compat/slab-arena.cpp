@@ -781,4 +781,11 @@ void push_pending_array_extent(arena& a, u32 first, u32 bytes)
     while (!atomic_compare_exchange_weak(&a.first_pending_array_extent, h.next, first, memory_order::release));
 }
 
+#ifdef _WIN32
+void reenable_large_pages()
+{
+    atomic_store(&large_pages_enabled, u8{1}, memory_order::relaxed);
+}
+#endif
+
 } // namespace floormat::slab::detail
