@@ -83,6 +83,9 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
     fm_assert(VirtualQuery(p, &info, sizeof info) == sizeof info);
     fm_assert(info.State == MEM_COMMIT && (char*)info.BaseAddress + info.RegionSize == pages_end);
     fm_assert((uptr)info.AllocationBase % 65536 == 0 && (char*)info.AllocationBase <= pages_start);
+    void* const allocation_base = info.AllocationBase;
+    fm_assert(VirtualQuery(pages_end, &info, sizeof info) == sizeof info);
+    fm_assert(info.State == MEM_RESERVE && info.AllocationBase == allocation_base && info.RegionSize >= page);
 #endif
 #if fm_ASAN
     fm_assert(!__asan_region_is_poisoned(p, size));
@@ -98,6 +101,9 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
         fm_assert(p[i] == (char)(i * 31 + alignment));
     r.deallocate(p, size, alignment);
     fm_assert(is_unmapped(p) && is_unmapped(end - 1));
+#ifdef _WIN32
+    fm_assert(is_unmapped(pages_end));
+#endif
 #if fm_ASAN
     fm_assert(!__asan_region_is_poisoned(pages_start, (usize)(pages_end - pages_start)));
 #endif
@@ -236,6 +242,13 @@ void test_allocating_threads()
     r.deallocate(p, 4196, 16);
 }
 
+[[maybe_unused]] void test_writing_past_buffer_end()
+{
+    guard_page_memory_resource r;
+    auto* const p = static_cast<volatile char*>(r.allocate(100, 4));
+    p[100] = 1;
+}
+
 } // namespace
 
 void Test::test_guard_page_memory_resource()
@@ -247,6 +260,7 @@ void Test::test_guard_page_memory_resource()
     test_allocating_threads();
     //test_deallocating_twice_after_address_reuse(); // expected to abort
     //test_deallocating_with_wrong_size(); // expected to abort
+    //test_writing_past_buffer_end(); // expected to abort
 }
 
 } // namespace floormat
