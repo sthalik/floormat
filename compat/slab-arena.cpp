@@ -447,26 +447,38 @@ void push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
     a.num_uncoalesced_array_extents++;
 }
 
-// Returns the offset in 16-byte units of bytes at a multiple of alignment, in the first uncoalesced array extent
-// on the list for bytes, taken off it, or (u32)-1 when that extent can't hold them.
+// Each test reads the header of another freed array, likely a cache miss.
+constexpr u32 max_uncoalesced_array_extents_tested = 8;
+
+// Returns the offset in 16-byte units of bytes at a multiple of alignment, in an uncoalesced array extent on
+// the list for bytes, taken off it, or (u32)-1 when none of its first max_uncoalesced_array_extents_tested fits.
 u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment)
 {
     const auto [fl, sl] = free_list_of_size(bytes / 16);
-    u32& head = a.first_uncoalesced_array_extents[fl][sl];
-    if (head == (u32)-1)
-        return (u32)-1;
-    else
+    u32 previous = (u32)-1, current = a.first_uncoalesced_array_extents[fl][sl];
+    for (u32 i = 0; i < max_uncoalesced_array_extents_tested && current != (u32)-1; i++)
     {
-        const u64 freed_first_byte = (u64)head * 16;
+        const u64 freed_first_byte = (u64)current * 16;
         const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + freed_first_byte);
         const u64 start = (u64)h.start * 16, end = (u64)h.end * 16;
         const u64 first = (start + alignment - 1) / alignment * alignment, last = first + bytes;
         // find_extent() must find the same bounds from the new first and bytes.
         if (first - start >= bytes_per_pagemap_entry || last > end || end - last >= bytes_per_pagemap_entry)
-            return (u32)-1;
+        {
+            previous = current;
+            current = h.next;
+        }
         else
         {
-            head = h.next;
+            if (previous == (u32)-1)
+                a.first_uncoalesced_array_extents[fl][sl] = h.next;
+            else
+            {
+                char* const p = a.base + (usize)previous * 16;
+                auto previous_header = load_from_free_extent<uncoalesced_array_extent_header>(p);
+                previous_header.next = h.next;
+                store_into_free_extent(p, previous_header);
+            }
             a.num_uncoalesced_array_extents--;
             const u64 unit = (freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
             const u32 old_slab = exchange_slab_index(a, unit, arena::array_extent_marker);
@@ -474,6 +486,7 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment)
             return (u32)(first / 16);
         }
     }
+    return (u32)-1;
 }
 
 void coalesce_array_extents(arena& a)
