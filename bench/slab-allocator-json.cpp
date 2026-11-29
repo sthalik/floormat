@@ -7,10 +7,13 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <cr/Algorithms.h>
 #include <cr/Array.h>
+#include <cr/GrowableArray.h>
 #include <cr/Optional.h>
 #include <cr/Path.h>
 #include <cr/String.h>
+#include <cr/StringView.h>
 #include <nlohmann/json.hpp>
 #include <benchmark/benchmark.h>
 
@@ -49,15 +52,37 @@ using slab_json_with_superpages_from_arena_base = slab_json_types<json_tunables_
 using slab_json_without_superpages = slab_json_types<json_tunables_without_superpages>::json;
 using slab_json_without_pool_per_type = slab_json_types<json_tunables_without_pool_per_type>::json;
 
-#ifdef __clang__
-#pragma clang diagnostic push
-// Clang 23.1.5 treats emplace_back() as invalidating the vector parameter itself.
-// https://github.com/llvm/llvm-project/issues/222537
-#if __has_warning("-Wlifetime-safety-invalidation")
-#pragma clang diagnostic ignored "-Wlifetime-safety-invalidation"
-#endif
-#endif
-void append_json_files(std::vector<std::string>& texts, StringView dir)
+// Each text views into a file, whose characters must not move with it.
+// A short String keeps its characters inside itself, so files are Array<char>.
+struct json_documents
+{
+    Array<Array<char>> files;
+    Array<StringView> texts;
+
+    json_documents();
+    StringView add_file(Array<char>&& contents);
+};
+
+json_documents::json_documents()
+{
+    arrayReserve(files, 16);
+    arrayReserve(texts, 16);
+}
+
+StringView json_documents::add_file(Array<char>&& contents)
+{
+    arrayAppend(files, std::move(contents));
+    return files.back();
+}
+
+Array<char> read_file(StringView path)
+{
+    auto data = Path::read(path);
+    fm_assert(data);
+    return std::move(*data);
+}
+
+void append_json_files(json_documents& docs, StringView dir)
 {
     const auto names = Path::list(dir, Path::ListFlag::SkipDotAndDotDot | Path::ListFlag::SortAscending);
     fm_assert(names);
@@ -65,35 +90,28 @@ void append_json_files(std::vector<std::string>& texts, StringView dir)
     {
         const String path = Path::join(dir, name);
         if (Path::isDirectory(path))
-            append_json_files(texts, path);
+            append_json_files(docs, path);
         else if (name.hasSuffix(".json"_s))
-        {
-            const auto text = Path::readString(path);
-            fm_assert(text);
-            texts.emplace_back(text->data(), text->size());
-        }
+            arrayAppend(docs.texts, docs.add_file(read_file(path)));
     }
 }
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
 
-std::vector<std::string> read_floormat_json_files()
+json_documents read_floormat_json_files()
 {
-    std::vector<std::string> texts;
+    json_documents docs;
     if (Path::exists("art/scenery/scenery.json"_s))
         for (StringView dir : {"art/anim"_s, "art/ground"_s, "art/scenery"_s, "art/vobj"_s, "art/walls"_s})
-            append_json_files(texts, dir);
-    return texts;
+            append_json_files(docs, dir);
+    return docs;
 }
 
-const std::vector<std::string>& floormat_json_files()
+const json_documents& floormat_json_files()
 {
-    static const std::vector<std::string> texts = read_floormat_json_files();
-    return texts;
+    static const json_documents docs = read_floormat_json_files();
+    return docs;
 }
 
-std::vector<std::string> make_generated_document()
+json_documents make_generated_document()
 {
     std::mt19937_64 rng{0x9e3779b97f4a7c15};
     std_json frames = std_json::array();
@@ -108,61 +126,65 @@ std::vector<std::string> make_generated_document()
         frame["tags"] = {"walk", "north", "loop"};
         frames.push_back(std::move(frame));
     }
-    return {std_json{{"frames", std::move(frames)}}.dump()};
+    const std::string text = std_json{{"frames", std::move(frames)}}.dump();
+    Array<char> data{NoInit, text.size()};
+    Utility::copy(ArrayView<const char>{text.data(), text.size()}, data);
+    json_documents docs;
+    arrayAppend(docs.texts, docs.add_file(std::move(data)));
+    return docs;
 }
 
-const std::vector<std::string>& generated_document()
+const json_documents& generated_document()
 {
-    static const std::vector<std::string> texts = make_generated_document();
-    return texts;
+    static const json_documents docs = make_generated_document();
+    return docs;
 }
 
-std::vector<std::string> read_external_documents()
+json_documents read_external_documents()
 {
-    std::vector<std::string> texts;
+    json_documents docs;
     const char* const dir = std::getenv("FLOORMAT_JSON_BENCH_DIR");
     if (!dir || !*dir)
-        return texts;
+        return docs;
     const auto names = Path::list(dir, Path::ListFlag::SkipDirectories | Path::ListFlag::SkipDotAndDotDot |
                                            Path::ListFlag::SortAscending);
     fm_assert(names);
     for (const String& name : *names)
     {
-        const auto text = Path::readString(Path::join(dir, name));
-        fm_assert(text);
         if (name.hasSuffix(".jsonl"_s))
         {
-            for (StringView line : text->splitWithoutEmptyParts('\n'))
-                texts.emplace_back(line.data(), line.size());
+            const StringView lines = docs.add_file(read_file(Path::join(dir, name)));
+            for (StringView line : lines.splitWithoutEmptyParts('\n'))
+                arrayAppend(docs.texts, line);
         }
         else if (name.hasSuffix(".json"_s))
-            texts.emplace_back(text->data(), text->size());
+            arrayAppend(docs.texts, docs.add_file(read_file(Path::join(dir, name))));
     }
-    return texts;
+    return docs;
 }
 
-const std::vector<std::string>& external_documents()
+const json_documents& external_documents()
 {
-    static const std::vector<std::string> texts = read_external_documents();
-    return texts;
+    static const json_documents docs = read_external_documents();
+    return docs;
 }
 
-using json_texts = const std::vector<std::string>& (*)();
+using json_texts = const json_documents& (*)();
 
-usize total_bytes(const std::vector<std::string>& texts)
+usize total_bytes(const json_documents& docs)
 {
     usize bytes = 0;
-    for (const std::string& text : texts)
+    for (StringView text : docs.texts)
         bytes += text.size();
     return bytes;
 }
 
 template<typename Json>
-std::vector<Json> parse_all(const std::vector<std::string>& texts)
+std::vector<Json> parse_all(const json_documents& docs)
 {
     std::vector<Json> values;
-    values.reserve(texts.size());
-    for (const std::string& text : texts)
+    values.reserve(docs.texts.size());
+    for (StringView text : docs.texts)
         values.push_back(Json::parse(text));
     return values;
 }
@@ -170,56 +192,56 @@ std::vector<Json> parse_all(const std::vector<std::string>& texts)
 template<typename Json, json_texts Texts>
 void Json_Parse(benchmark::State& state)
 {
-    const std::vector<std::string>& texts = Texts();
-    if (texts.empty())
+    const json_documents& docs = Texts();
+    if (docs.texts.isEmpty())
         state.SkipWithError("JSON files not installed");
     else
     {
         for (auto _ : state)
-            for (const std::string& text : texts)
+            for (StringView text : docs.texts)
             {
                 Json value = Json::parse(text);
                 benchmark::DoNotOptimize(value);
             }
-        state.SetBytesProcessed(state.iterations() * (i64)total_bytes(texts));
+        state.SetBytesProcessed(state.iterations() * (i64)total_bytes(docs));
     }
 }
 
 template<typename Json, json_texts Texts>
 void Json_Dump(benchmark::State& state)
 {
-    const std::vector<std::string>& texts = Texts();
-    if (texts.empty())
+    const json_documents& docs = Texts();
+    if (docs.texts.isEmpty())
         state.SkipWithError("JSON files not installed");
     else
     {
-        const std::vector<Json> values = parse_all<Json>(texts);
+        const std::vector<Json> values = parse_all<Json>(docs);
         for (auto _ : state)
             for (const Json& value : values)
             {
                 auto text = value.dump();
                 benchmark::DoNotOptimize(text);
             }
-        state.SetBytesProcessed(state.iterations() * (i64)total_bytes(texts));
+        state.SetBytesProcessed(state.iterations() * (i64)total_bytes(docs));
     }
 }
 
 template<typename Json, json_texts Texts>
 void Json_Copy(benchmark::State& state)
 {
-    const std::vector<std::string>& texts = Texts();
-    if (texts.empty())
+    const json_documents& docs = Texts();
+    if (docs.texts.isEmpty())
         state.SkipWithError("JSON files not installed");
     else
     {
-        const std::vector<Json> values = parse_all<Json>(texts);
+        const std::vector<Json> values = parse_all<Json>(docs);
         for (auto _ : state)
             for (const Json& value : values)
             {
                 Json copy = value;
                 benchmark::DoNotOptimize(copy);
             }
-        state.SetBytesProcessed(state.iterations() * (i64)total_bytes(texts));
+        state.SetBytesProcessed(state.iterations() * (i64)total_bytes(docs));
     }
 }
 
