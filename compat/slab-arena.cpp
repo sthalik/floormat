@@ -66,7 +66,8 @@ volatile u8 large_pages_enabled = 1;
 bool superpages_enabled()
 {
 #ifdef _WIN32
-    return sizeof(void*) == 8 && windows_enable_large_pages().page == superpage_bytes && find_VirtualAlloc2();
+    return sizeof(void*) == 8 && atomic_load(&large_pages_enabled, memory_order::relaxed) &&
+           windows_enable_large_pages().page == superpage_bytes && find_VirtualAlloc2();
 #elif defined __linux__
     const superpage_mode mode = linux_superpage_mode();
     return sizeof(void*) == 8 && (mode == superpage_mode::always || mode == superpage_mode::madvise);
@@ -83,7 +84,13 @@ void commit_superpage(arena& a, u32 i)
     if (!atomic_load(&large_pages_enabled, memory_order::relaxed) ||
         !find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags | MEM_LARGE_PAGES, PAGE_READWRITE, nullptr, 0))
     {
-        atomic_store(&large_pages_enabled, 0, memory_order::relaxed);
+        if (atomic_exchange(&large_pages_enabled, u8{0}, memory_order::relaxed))
+        {
+            char buf[128];
+            const auto err = (u32)GetLastError();
+            fm_warn_once("slab::memory_resource: MEM_LARGE_PAGES commit failed, using small pages from now on: "
+                         "%s (GetLastError 0x%08x)", get_win32_error_string(buf, err).data(), (unsigned)err);
+        }
         if (!find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags, PAGE_READWRITE, nullptr, 0))
             abort_with_win32_error("commit", superpage_bytes);
     }
