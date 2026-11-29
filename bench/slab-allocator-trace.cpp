@@ -394,8 +394,8 @@ void Slab_RecordTrace(benchmark::State& state, const char* workload, MakeWorkloa
     const auto start = reinterpret_cast<trace_start_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_start"));
     const auto stop = reinterpret_cast<trace_stop_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_stop"));
     if (!dir || !*dir || !start || !stop)
-        state.SkipWithError("needs FLOORMAT_ALLOC_TRACE_DIR and LD_PRELOAD of alloc-trace-shim.so, built with "
-                            "clang++ -O2 -std=c++20 -shared -fPIC -o alloc-trace-shim.so alloc-trace-shim.cpp");
+        state.SkipWithError("needs FLOORMAT_ALLOC_TRACE_DIR and LD_PRELOAD of the library that the "
+                            "floormat-benchmark-alloc-trace-shim target builds");
     else
     {
         const String path = Path::join(StringView{dir}, StringView{workload} + ".trace"_s);
