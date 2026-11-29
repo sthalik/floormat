@@ -535,6 +535,38 @@ void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
     fm_assert(((r.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
 }
 
+void test_pool_per_type_indexes_assigned_by_racing_threads()
+{
+    constexpr u32 num_racing_threads = 7, num_types = 256;
+    u32 indexes[num_types], indexes_found[num_racing_threads][num_types];
+    for (u32& x : indexes)
+        x = (u32)-1;
+    volatile u32 num_types_released = 1, num_indexes_found = 0;
+    run_threads<num_racing_threads + 1>([&](u32 t) {
+        if (t == 0)
+            for (u32 k = 1; k < num_types; k++)
+            {
+                while (atomic_load(&num_indexes_found, memory_order::acquire) < k * num_racing_threads)
+                    cpu_relax();
+                atomic_store(&num_types_released, k + 1, memory_order::release);
+            }
+        else
+            for (u32 k = 0; k < num_types; k++)
+            {
+                while (atomic_load(&num_types_released, memory_order::acquire) <= k)
+                    cpu_relax();
+                indexes_found[t - 1][k] = slab::detail::find_or_assign_pool_per_type_index(indexes[k]);
+                atomic_fetch_add(&num_indexes_found, 1u, memory_order::release);
+            }
+    });
+    for (u32 k = 0; k < num_types; k++)
+    {
+        fm_assert(indexes[k] == indexes[0] + k);
+        for (u32 t = 0; t < num_racing_threads; t++)
+            fm_assert(indexes_found[t][k] == indexes[k]);
+    }
+}
+
 template<slab::thread_model Model>
 [[maybe_unused]] void test_two_threads_allocating_at_once()
 {
@@ -576,6 +608,7 @@ void Test::test_slab_allocator_threads()
     test_array_freed_during_give_back<single_allocating_thread>();
     test_array_freed_during_give_back<multi_threaded>();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
+    test_pool_per_type_indexes_assigned_by_racing_threads();
     //test_two_threads_allocating_at_once<single_threaded>(); // expected to abort in Debug
     //test_two_threads_allocating_at_once<single_allocating_thread>(); // expected to abort in Debug
 }
