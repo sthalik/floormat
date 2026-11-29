@@ -265,15 +265,16 @@ template<LockC Mutex> void destroy_pool(pool<Mutex>* pool) noexcept;
 void deallocate_large_buffer(void* p, usize bytes) noexcept;
 
 #ifndef FM_NO_DEBUG3
-// Sets thread_id to the calling thread's while it lives, and asserts that no other thread's check has set it.
+// Sets calling_thread_id to the calling thread's id while it lives, and aborts when another thread's check set it.
 // A thread may nest checks, as with Chromium's ThreadCollisionWarner::ScopedRecursiveCheck.
 class thread_collision_check
 {
-    // Null when an enclosing check on the same thread set the thread id.
-    uptr* _thread_id_to_reset;
+    uptr& _calling_thread_id;
+    // True inside another check on the same thread, which resets the id instead.
+    bool _is_nested;
 
 public:
-    explicit thread_collision_check(uptr& thread_id) noexcept;
+    explicit thread_collision_check(uptr& calling_thread_id) noexcept;
     ~thread_collision_check() noexcept;
     thread_collision_check(const thread_collision_check&) = delete;
     thread_collision_check& operator=(const thread_collision_check&) = delete;

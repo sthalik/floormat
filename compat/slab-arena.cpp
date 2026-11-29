@@ -403,8 +403,8 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
     }
 }
 
-// Returns {0, 0} when no free extent ends at bump_offset.
-extent_bounds take_free_extent_ending_at_bump_offset(arena& a)
+// The last extent ends at bump_offset. Returns {0, 0} when it is in use or there is none.
+extent_bounds take_last_extent_if_free(arena& a)
 {
     const u64 bump = (u64)a.bump_offset * 16;
     if (!bump || slab_index(load_pagemap_entry(a, (bump - 1) / bytes_per_pagemap_entry))
@@ -651,7 +651,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab)
     // The bump path below starts at a free extent ending at bump_offset. That extent may hold the bytes, since
     // take_fitting_free_extent() can skip one that does.
     if (!f.end)
-        f = take_free_extent_ending_at_bump_offset(a);
+        f = take_last_extent_if_free(a);
     if (f.end)
     {
         const u64 first = (f.start + alignment - 1) / alignment * alignment, last = first + bytes;
