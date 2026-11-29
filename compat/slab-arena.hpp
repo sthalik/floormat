@@ -140,5 +140,9 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab);
 // Puts the array extent that allocate_extent() returned first for on the list that the next allocate_extent()
 // frees. Any thread may call it, under the thread models with lock-free deallocation.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes);
+#ifdef _WIN32
+// Makes arenas reserved after the call try large pages again, which a failed MEM_LARGE_PAGES commit stops.
+void reenable_large_pages();
+#endif
 
 } // namespace floormat::slab::detail

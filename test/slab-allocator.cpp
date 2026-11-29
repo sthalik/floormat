@@ -1073,6 +1073,10 @@ void test_commits_past_bytes_until_superpages()
 {
     using R = slab::memory_resource<tag_commits_past_bytes_until_superpages, Tunables>;
     constexpr u32 bytes = 65536, n = (1 << 20) / bytes + 1;
+#ifdef _WIN32
+    // A failed MEM_LARGE_PAGES commit in an earlier test would make this arena skip superpages.
+    slab::detail::reenable_large_pages();
+#endif
     R r;
     const slab::allocator<test_object<bytes>, R> a{&r};
     char* p[n];
@@ -1308,6 +1312,7 @@ void test_superpages_without_lock_memory_privilege()
     using R = slab::memory_resource<tag_superpages_without_lock_memory_privilege,
                                    without_guard_pages(single_threaded)>;
     char* regions[4];
+    slab::detail::reenable_large_pages();
     {
         R r;
         const slab::allocator<test_object<bytes>, R> a{&r};
@@ -1353,6 +1358,14 @@ void test_superpages_without_lock_memory_privilege()
         const slab::allocator<test_object<bytes>, R> a{&r};
         char* const p = allocate_bytes(a);
         fm_assert(r.arena().bytes_until_superpages == slab::tunables::no_superpages);
+        a.deallocate(p);
+    }
+    slab::detail::reenable_large_pages();
+    {
+        R r;
+        const slab::allocator<test_object<bytes>, R> a{&r};
+        char* const p = allocate_bytes(a);
+        fm_assert(r.arena().bytes_until_superpages == 1 << 20);
         a.deallocate(p);
     }
 }
