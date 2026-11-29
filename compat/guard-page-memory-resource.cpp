@@ -67,7 +67,8 @@ struct mapping_layout
 {
     mapping_layout(usize bytes, usize alignment);
 
-    usize mapping_bytes, start_alignment, buffer_offset;
+    // The mapping's first read_write_bytes hold the buffer. The rest of its mapping_bytes is inaccessible.
+    usize mapping_bytes, read_write_bytes, start_alignment, buffer_offset;
 };
 
 mapping_layout::mapping_layout(usize bytes, usize alignment)
@@ -77,13 +78,15 @@ mapping_layout::mapping_layout(usize bytes, usize alignment)
     const usize page = virtual_memory::page_size();
     const usize page_bytes = alignment > page ? alignment : page;
     bytes += !bytes;
-    mapping_bytes = round_up(bytes, page_bytes);
+    read_write_bytes = round_up(bytes, page_bytes);
 #ifdef _WIN32
+    mapping_bytes = read_write_bytes + page;
     start_alignment = page_bytes > allocation_granularity ? page_bytes : allocation_granularity;
 #else
+    mapping_bytes = read_write_bytes;
     start_alignment = page_bytes;
 #endif
-    buffer_offset = mapping_bytes - round_up(bytes, alignment);
+    buffer_offset = read_write_bytes - round_up(bytes, alignment);
 }
 
 [[noreturn]] void abort_with_os_error(const char* what, usize bytes)
@@ -109,19 +112,36 @@ uptr random_address_for_mapping(const mapping_layout& L, u64 random_value)
     return first + (uptr)(random_value % num_addresses) * L.start_alignment;
 }
 
+#ifdef _WIN32
+// Returns nullptr when the range at addr is taken. A null addr lets the OS pick the address.
+char* reserve_and_commit(void* addr, const mapping_layout& L)
+{
+    auto* const p = static_cast<char*>(VirtualAlloc(addr, L.mapping_bytes, MEM_RESERVE, PAGE_NOACCESS));
+    if (!p)
+    {
+        if (addr && GetLastError() == ERROR_INVALID_ADDRESS)
+            return nullptr;
+        else
+            abort_with_os_error("reserve", L.mapping_bytes);
+    }
+    else
+    {
+        fm_assert(!addr || p == addr);
+        if (!VirtualAlloc(p, L.read_write_bytes, MEM_COMMIT, PAGE_READWRITE))
+            abort_with_os_error("commit", L.read_write_bytes);
+        return p;
+    }
+}
+#endif
+
 template<typename F> char* map_at_random_address(const mapping_layout& L, F&& next_random_value)
 {
     for (u32 i = 0; i < max_mapping_attempts; i++)
     {
         void* const addr = (void*)random_address_for_mapping(L, next_random_value());
 #ifdef _WIN32
-        if (void* const p = VirtualAlloc(addr, L.mapping_bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))
-        {
-            fm_assert(p == addr);
-            return static_cast<char*>(p);
-        }
-        else if (GetLastError() != ERROR_INVALID_ADDRESS)
-            abort_with_os_error("VirtualAlloc", L.mapping_bytes);
+        if (char* const p = reserve_and_commit(addr, L))
+            return p;
 #else
         void* const p = mmap(addr, L.mapping_bytes, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS | fixed_noreplace_flags, -1, 0);
@@ -147,7 +167,12 @@ template<typename F> char* map_at_random_address(const mapping_layout& L, F&& ne
 #endif
     }
     // On 32-bit the range can fill up. An address the OS picks may lie next to another mapping.
+#ifdef _WIN32
+    static_assert(guard_page_memory_resource::max_alignment <= allocation_granularity);
+    return reserve_and_commit(nullptr, L);
+#else
     return virtual_memory::map_pages(L.mapping_bytes, L.start_alignment);
+#endif
 }
 
 struct buffer_layout { usize bytes, alignment; };
@@ -188,7 +213,7 @@ void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcep
     });
     char* const p = start + L.buffer_offset;
 #if fm_ASAN
-    __asan_poison_memory_region(start, L.mapping_bytes);
+    __asan_poison_memory_region(start, L.read_write_bytes);
     __asan_unpoison_memory_region(p, bytes);
 #endif
     _lock.lock();
@@ -222,7 +247,7 @@ void guard_page_memory_resource::deallocate(void* p, usize bytes, usize alignmen
 #ifdef _WIN32
 #if fm_ASAN
     // ASan on Windows doesn't intercept VirtualFree, so the pages would stay poisoned after their release.
-    __asan_unpoison_memory_region(start, L.mapping_bytes);
+    __asan_unpoison_memory_region(start, L.read_write_bytes);
 #endif
     if (!VirtualFree(start, 0, MEM_RELEASE))
         abort_with_os_error("VirtualFree", L.mapping_bytes);
