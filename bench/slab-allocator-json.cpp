@@ -78,8 +78,8 @@ void append_json_files(std::vector<std::string>& texts, StringView dir)
 std::vector<std::string> read_floormat_json_files()
 {
     std::vector<std::string> texts;
-    if (Path::exists("scenery/scenery.json"_s))
-        for (StringView dir : {"anim"_s, "ground"_s, "scenery"_s, "vobj"_s, "walls"_s})
+    if (Path::exists("art/scenery/scenery.json"_s))
+        for (StringView dir : {"art/anim"_s, "art/ground"_s, "art/scenery"_s, "art/vobj"_s, "art/walls"_s})
             append_json_files(texts, dir);
     return texts;
 }
