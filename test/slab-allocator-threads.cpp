@@ -29,6 +29,7 @@ struct tag_slab_given_back_in_merge;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
+struct tag_two_threads_allocating_at_once;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 
@@ -350,17 +351,19 @@ void test_multi_threaded()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-constexpr slab::tunables with_8_kib_slabs(slab::thread_model thread_model)
+constexpr slab::tunables with_8_kib_slabs(slab::thread_model thread_model, bool is_empty_slab_given_back)
 {
     slab::tunables tunables = without_guard_pages(thread_model);
     tunables.max_slab_bytes = 8 << 10;
+    tunables.is_empty_slab_given_back = is_empty_slab_given_back;
     return tunables;
 }
 
-template<slab::thread_model Model>
+template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_deallocating_while_allocating()
 {
-    using R = slab::memory_resource<tag_deallocating_while_allocating, with_8_kib_slabs(Model)>;
+    using R = slab::memory_resource<tag_deallocating_while_allocating,
+                                    with_8_kib_slabs(Model, IsEmptySlabGivenBack)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     constexpr u32 num_deallocating_threads = 3, per_thread = 4096, count = num_deallocating_threads * per_thread;
@@ -532,6 +535,21 @@ void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
     fm_assert(((r.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
 }
 
+template<slab::thread_model Model>
+[[maybe_unused]] void test_two_threads_allocating_at_once()
+{
+    using R = slab::memory_resource<tag_two_threads_allocating_at_once, without_guard_pages(Model)>;
+    constexpr u32 per_thread = 1 << 16;
+    R r;
+    Array<void*> p{NoInit, 2 * per_thread};
+    run_threads<2>([&](u32 t) {
+        for (u32 i = 0; i < per_thread; i++)
+            p[t * per_thread + i] = r.template allocate<16, 16>();
+    });
+    for (void* x : p)
+        r.template deallocate<16, 16>(x);
+}
+
 } // namespace
 
 void Test::test_slab_allocator_threads()
@@ -546,8 +564,10 @@ void Test::test_slab_allocator_threads()
     test_live_bytes_with_deallocating_threads();
     test_one_allocating_thread();
     test_multi_threaded();
-    test_deallocating_while_allocating<single_allocating_thread>();
-    test_deallocating_while_allocating<multi_threaded>();
+    test_deallocating_while_allocating<single_allocating_thread, true>();
+    test_deallocating_while_allocating<single_allocating_thread, false>();
+    test_deallocating_while_allocating<multi_threaded, true>();
+    test_deallocating_while_allocating<multi_threaded, false>();
     test_guard_pages_with_deallocating_threads();
     test_slab_given_back_in_merge<single_allocating_thread>();
     test_slab_given_back_in_merge<multi_threaded>();
@@ -556,6 +576,8 @@ void Test::test_slab_allocator_threads()
     test_array_freed_during_give_back<single_allocating_thread>();
     test_array_freed_during_give_back<multi_threaded>();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
+    //test_two_threads_allocating_at_once<single_threaded>(); // expected to abort in Debug
+    //test_two_threads_allocating_at_once<single_allocating_thread>(); // expected to abort in Debug
 }
 
 } // namespace floormat
