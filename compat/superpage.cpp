@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #  ifdef __linux__
+#    include <array>
 #    include <cstdlib>
 #    include <cstring>
 #    include <fcntl.h>
@@ -248,19 +249,19 @@ large_pages windows_enable_large_pages() noexcept
 #ifdef __linux__
 namespace {
 
-bool read_text_file(const char* path, char (&buf)[64])
+// Returns the file's first 63 bytes, or an empty string when it can't be read.
+std::array<char, 64> read_text_file(const char* path)
 {
+    std::array<char, 64> buf;
     buf[0] = '\0';
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    else
+    if (fd >= 0)
     {
-        const auto n = read(fd, buf, sizeof buf - 1);
+        const auto n = read(fd, buf.data(), buf.size() - 1);
         close(fd);
         buf[n > 0 ? n : 0] = '\0';
-        return n > 0;
     }
+    return buf;
 }
 
 } // namespace
@@ -268,21 +269,20 @@ bool read_text_file(const char* path, char (&buf)[64])
 superpage_mode linux_superpage_mode() noexcept
 {
     static const superpage_mode result = [] {
-        char buf[64];
-        if (!read_text_file("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size", buf) ||
-            std::strtoull(buf, nullptr, 10) != 2u << 20)
+        const auto pmd_size = read_text_file("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size");
+        if (std::strtoull(pmd_size.data(), nullptr, 10) != 2u << 20)
             return superpage_mode::not_supported;
         else
         {
             // The per-size file overrides the top-level one unless it reads inherit. Older kernels lack it.
-            if (!read_text_file("/sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled", buf) ||
-                std::strstr(buf, "[inherit]"))
-                (void)read_text_file("/sys/kernel/mm/transparent_hugepage/enabled", buf);
-            if (std::strstr(buf, "[always]"))
+            auto enabled = read_text_file("/sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled");
+            if (!enabled[0] || std::strstr(enabled.data(), "[inherit]"))
+                enabled = read_text_file("/sys/kernel/mm/transparent_hugepage/enabled");
+            if (std::strstr(enabled.data(), "[always]"))
                 return superpage_mode::always;
-            else if (std::strstr(buf, "[madvise]"))
+            else if (std::strstr(enabled.data(), "[madvise]"))
                 return superpage_mode::madvise;
-            else if (std::strstr(buf, "[never]"))
+            else if (std::strstr(enabled.data(), "[never]"))
                 return superpage_mode::never;
             else
                 return superpage_mode::not_supported;
