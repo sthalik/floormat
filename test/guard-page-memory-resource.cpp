@@ -17,6 +17,7 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <unistd.h>
 #include <sys/mman.h>
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -67,6 +68,19 @@ bool is_unmapped(const void* p)
 #endif
 }
 
+#ifndef _WIN32
+bool is_readable(const void* p)
+{
+    int fds[2];
+    fm_assert(pipe(fds) == 0);
+    const auto num_written = write(fds[1], p, 1);
+    fm_assert(num_written == 1 || errno == EFAULT);
+    close(fds[0]);
+    close(fds[1]);
+    return num_written == 1;
+}
+#endif
+
 void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alignment)
 {
     const usize page = virtual_memory::page_size();
@@ -86,6 +100,8 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
     void* const allocation_base = info.AllocationBase;
     fm_assert(VirtualQuery(pages_end, &info, sizeof info) == sizeof info);
     fm_assert(info.State == MEM_RESERVE && info.AllocationBase == allocation_base && info.RegionSize >= page);
+#else
+    fm_assert(!is_unmapped(pages_end) && !is_readable(pages_end));
 #endif
 #if fm_ASAN
     fm_assert(!__asan_region_is_poisoned(p, size));
@@ -100,10 +116,7 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
     for (usize i = 0; i < size; i++)
         fm_assert(p[i] == (char)(i * 31 + alignment));
     r.deallocate(p, size, alignment);
-    fm_assert(is_unmapped(p) && is_unmapped(end - 1));
-#ifdef _WIN32
-    fm_assert(is_unmapped(pages_end));
-#endif
+    fm_assert(is_unmapped(p) && is_unmapped(end - 1) && is_unmapped(pages_end));
 #if fm_ASAN
     fm_assert(!__asan_region_is_poisoned(pages_start, (usize)(pages_end - pages_start)));
 #endif

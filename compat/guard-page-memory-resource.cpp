@@ -79,11 +79,10 @@ mapping_layout::mapping_layout(usize bytes, usize alignment)
     const usize page_bytes = alignment > page ? alignment : page;
     bytes += !bytes;
     read_write_bytes = round_up(bytes, page_bytes);
-#ifdef _WIN32
     mapping_bytes = read_write_bytes + page;
+#ifdef _WIN32
     start_alignment = page_bytes > allocation_granularity ? page_bytes : allocation_granularity;
 #else
-    mapping_bytes = read_write_bytes;
     start_alignment = page_bytes;
 #endif
     buffer_offset = read_write_bytes - round_up(bytes, alignment);
@@ -97,6 +96,11 @@ mapping_layout::mapping_layout(usize bytes, usize alignment)
     fm_abort("guard_page_memory_resource: %s of %zu bytes failed: %s (GetLastError 0x%08x)",
              what, bytes, get_win32_error_string(buf, err).data(), (unsigned)err);
 #else
+#ifdef __linux__
+    if (errno == ENOMEM)
+        fm_abort("guard_page_memory_resource: %s of %zu bytes failed with ENOMEM. Each buffer takes two mappings, "
+                 "and vm.max_map_count limits their number", what, bytes);
+#endif
     fm_abort("guard_page_memory_resource: %s of %zu bytes failed: %s",
              what, bytes, get_error_string(buf, errno).data());
 #endif
@@ -132,6 +136,12 @@ char* reserve_and_commit(void* addr, const mapping_layout& L)
         return p;
     }
 }
+#else
+void make_guard_page_inaccessible(char* start, const mapping_layout& L)
+{
+    if (mprotect(start + L.read_write_bytes, L.mapping_bytes - L.read_write_bytes, PROT_NONE) != 0)
+        abort_with_os_error("mprotect", L.mapping_bytes - L.read_write_bytes);
+}
 #endif
 
 template<typename F> char* map_at_random_address(const mapping_layout& L, F&& next_random_value)
@@ -146,7 +156,10 @@ template<typename F> char* map_at_random_address(const mapping_layout& L, F&& ne
         void* const p = mmap(addr, L.mapping_bytes, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS | fixed_noreplace_flags, -1, 0);
         if (p == addr)
+        {
+            make_guard_page_inaccessible(static_cast<char*>(p), L);
             return static_cast<char*>(p);
+        }
         else if (p != MAP_FAILED)
         {
             const int ret = munmap(p, L.mapping_bytes);
@@ -156,11 +169,6 @@ template<typename F> char* map_at_random_address(const mapping_layout& L, F&& ne
         // FreeBSD's MAP_EXCL fails with ENOMEM when the range is taken.
         else if (errno != EEXIST && errno != EINVAL && errno != ENOMEM)
 #else
-#ifdef __linux__
-        else if (errno == ENOMEM)
-            fm_abort("guard_page_memory_resource: mmap of %zu bytes failed with ENOMEM. Each buffer is a mapping, "
-                     "and vm.max_map_count limits their number", L.mapping_bytes);
-#endif
         else if (errno != EEXIST && errno != EINVAL)
 #endif
             abort_with_os_error("mmap", L.mapping_bytes);
@@ -171,7 +179,9 @@ template<typename F> char* map_at_random_address(const mapping_layout& L, F&& ne
     static_assert(guard_page_memory_resource::max_alignment <= allocation_granularity);
     return reserve_and_commit(nullptr, L);
 #else
-    return virtual_memory::map_pages(L.mapping_bytes, L.start_alignment);
+    char* const p = virtual_memory::map_pages(L.mapping_bytes, L.start_alignment);
+    make_guard_page_inaccessible(p, L);
+    return p;
 #endif
 }
 
