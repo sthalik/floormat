@@ -151,6 +151,7 @@ struct tag_free_extent_ending_at_bump_offset_extended;
 struct tag_slabs_of_pool_that_stopped_allocating_reused;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_array_extent_freed_twice;
+struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
@@ -2389,6 +2390,37 @@ void test_free_extent_ending_at_bump_offset_extended()
     a.deallocate(p[1], bytes);
 }
 
+void test_uncoalesced_array_extents_fitting_behind_list_head()
+{
+    using R = slab::memory_resource<tag_uncoalesced_array_extents_fitting_behind_list_head,
+                                   without_guard_pages(single_threaded)>;
+    // All on one uncoalesced list, and over 4096 bytes apart, so each extent fits only its own size.
+    constexpr u32 sizes[] = {1005000, 1000000, 1010000};
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    slab::std_allocator<char, R> a{&r};
+    char* p[std::size(sizes)];
+    for (u32 i = 0; i < std::size(sizes); i++)
+        p[i] = a.allocate(sizes[i]);
+    for (u32 i = 0; i < std::size(sizes); i++)
+        a.deallocate(p[i], sizes[i]);
+    const u32 bump_offset = arena.bump_offset;
+    char* q[std::size(sizes)];
+    q[1] = a.allocate(sizes[1]);
+    fm_assert(q[1] == p[1] && arena.num_uncoalesced_array_extents == 2);
+    q[0] = a.allocate(sizes[0]);
+    fm_assert(q[0] == p[0] && arena.num_uncoalesced_array_extents == 1);
+    q[2] = a.allocate(sizes[2]);
+    fm_assert(q[2] == p[2] && arena.num_uncoalesced_array_extents == 0 && arena.bump_offset == bump_offset);
+    for (u32 i = 0; i < std::size(sizes); i++)
+        write_pattern(q[i], sizes[i], i + 1);
+    for (u32 i = 0; i < std::size(sizes); i++)
+    {
+        fm_assert(has_pattern(q[i], sizes[i], i + 1));
+        a.deallocate(q[i], sizes[i]);
+    }
+}
+
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_slabs_of_pool_that_stopped_allocating_reused()
 {
@@ -2688,6 +2720,7 @@ void Test::test_slab_allocator()
     test_free_extent_ending_at_bump_offset_extended<single_threaded>();
     test_free_extent_ending_at_bump_offset_extended<single_allocating_thread>();
     test_free_extent_ending_at_bump_offset_extended<multi_threaded>();
+    test_uncoalesced_array_extents_fitting_behind_list_head();
     test_slabs_of_pool_that_stopped_allocating_reused<single_threaded, false>();
     test_slabs_of_pool_that_stopped_allocating_reused<single_threaded, true>();
     test_slabs_of_pool_that_stopped_allocating_reused<single_allocating_thread, false>();
