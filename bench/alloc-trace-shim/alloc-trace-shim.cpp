@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "../alloc-trace-record.hpp"
 
 extern "C" {
 void* __libc_malloc(size_t);
@@ -20,10 +21,7 @@ void* __libc_memalign(size_t, size_t);
 
 namespace {
 
-struct trace_record { uint64_t ptr, old_ptr, bytes; uint32_t align, kind; };
-static_assert(sizeof(trace_record) == 32);
-
-enum : uint32_t { kind_new, kind_delete, kind_malloc, kind_calloc, kind_realloc, kind_free };
+using namespace floormat::alloc_trace;
 
 constexpr size_t max_records = (size_t)1 << 25;
 trace_record* records;

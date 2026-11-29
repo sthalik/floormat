@@ -1,13 +1,8 @@
 #pragma once
+#include "alloc-trace-record.hpp"
 #include <cr/Array.h>
 
 namespace floormat::alloc_trace {
-
-// Must match trace_record in bench/alloc-trace-shim/alloc-trace-shim.cpp.
-struct trace_record { u64 ptr, old_ptr, bytes; u32 align, kind; };
-static_assert(sizeof(trace_record) == 32);
-
-enum : u32 { kind_new, kind_delete, kind_malloc, kind_calloc, kind_realloc, kind_free };
 
 enum class replay_op : u8 { new_object, delete_object, malloc_bytes, calloc_bytes, realloc_bytes, free_bytes };
 
