@@ -27,6 +27,7 @@
 #include <new>
 #include <string>
 #include <utility>
+#include <cr/Algorithms.h>
 #include <cr/Array.h>
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
@@ -53,7 +54,7 @@ Optional<replay_trace> read_replay_trace(const char* workload)
     if (!data || data->size() % sizeof(trace_record))
         return {};
     Array<trace_record> records{NoInit, data->size() / sizeof(trace_record)};
-    std::memcpy(records.data(), data->data(), data->size());
+    Utility::copy(*data, arrayCast<char>(records));
     return convert_trace(records);
 }
 
@@ -418,6 +419,10 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
 #endif
 
 [[maybe_unused]] const int registered = [] {
+    // Without a trace directory every case would only report an error.
+    const char* const dir = std::getenv("FLOORMAT_ALLOC_TRACE_DIR");
+    if (!dir || !*dir)
+        return 0;
 #ifdef __linux__
     register_record_case("world_load_proto_31", [] {
         return make_world_load_workload(path_in_temp_dir("bench/save/proto-31-quicksave.dat"_s));
