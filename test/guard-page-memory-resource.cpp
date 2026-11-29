@@ -182,7 +182,7 @@ void test_two_objects_in_turn()
         r2.deallocate(b, 64, 16);
         num_same_address += a == b;
     }
-    // On 32-bit, the shared sequence repeats an address by chance. A sequence per object would repeat each one.
+    // On 32-bit, both objects get one address by chance. Generators seeded alike would give it every time.
     fm_assert(num_same_address < count / 2);
     fm_assert(r1.num_allocated_buffers() == 0 && r2.num_allocated_buffers() == 0);
 }

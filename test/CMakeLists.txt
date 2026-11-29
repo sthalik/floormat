@@ -35,7 +35,7 @@ foreach(target ${self}-atomic ${self}-atomic-delays)
         ../compat/valgrind.cpp ../compat/abort-behavior.cpp ../compat/thread-pool.cpp ../compat/arch.cpp
         ../compat/slab-allocator.cpp ../compat/slab-arena.cpp ../compat/guard-page-memory-resource.cpp
         ../compat/virtual-memory.cpp ../compat/spinlock.cpp ../compat/superpage.cpp ../compat/strerror.cpp
-        ../compat/format.cpp ../random/random.cpp
+        ../compat/format.cpp ../random/random.cpp ../random/os-seed.cpp ../random/chacha.cpp
         ../compat/timer.cpp
     )
     target_include_directories(${target} SYSTEM PRIVATE
@@ -43,10 +43,10 @@ foreach(target ${self}-atomic ${self}-atomic-delays)
         $<TARGET_PROPERTY:Magnum::Magnum,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:floormat-common,INTERFACE_INCLUDE_DIRECTORIES>
     )
-    target_link_libraries(${target} Threads::Threads Corrade::Utility fmt::fmt)
+    target_link_libraries(${target} Threads::Threads Corrade::Utility fmt::fmt floormat-hwy)
     set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH OFF)
     if(WIN32)
-        target_link_libraries(${target} synchronization)
+        target_link_libraries(${target} synchronization bcrypt)
     endif()
 endforeach()
 target_compile_definitions(${self}-atomic-delays PRIVATE FM_ATOMIC_RANDOM_DELAYS)

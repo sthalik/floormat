@@ -2,7 +2,7 @@
 #include "assert.hpp"
 #include "strerror.hpp"
 #include "virtual-memory.hpp"
-#include "random/random.hpp"
+#include "random/chacha.hpp"
 #include <cr/StringView.h>
 #include <bit>
 #include <gtl/phmap.hpp>
@@ -61,10 +61,6 @@ constexpr int fixed_noreplace_flags = MAP_FIXED | MAP_EXCL;
 constexpr int fixed_noreplace_flags = 0;
 #endif
 
-// Every guard_page_memory_resource object takes its addresses from this one sequence.
-// TODO: seed it per process.
-alignas(8) constinit volatile Random::splitmix64 splitmix64_state;
-
 usize round_up(usize x, usize alignment) { return (x + alignment - 1) & ~(alignment - 1); }
 
 struct mapping_layout
@@ -103,21 +99,21 @@ mapping_layout::mapping_layout(usize bytes, usize alignment)
 #endif
 }
 
-uptr random_address_for_mapping(const mapping_layout& L)
+uptr random_address_for_mapping(const mapping_layout& L, u64 random_value)
 {
     const uptr first = round_up(min_mapping_address, L.start_alignment);
     if (L.mapping_bytes > max_mapping_address - first) [[unlikely]]
         fm_abort("guard_page_memory_resource: %zu bytes don't fit below %p", L.mapping_bytes,
                  (void*)max_mapping_address);
     const uptr num_addresses = (max_mapping_address + 1 - L.mapping_bytes - first) / L.start_alignment + 1;
-    return first + (uptr)(Random::next_atomic(splitmix64_state) % num_addresses) * L.start_alignment;
+    return first + (uptr)(random_value % num_addresses) * L.start_alignment;
 }
 
-char* map_at_random_address(const mapping_layout& L)
+template<typename F> char* map_at_random_address(const mapping_layout& L, F&& next_random_value)
 {
     for (u32 i = 0; i < max_mapping_attempts; i++)
     {
-        void* const addr = (void*)random_address_for_mapping(L);
+        void* const addr = (void*)random_address_for_mapping(L, next_random_value());
 #ifdef _WIN32
         if (void* const p = VirtualAlloc(addr, L.mapping_bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))
         {
@@ -158,21 +154,23 @@ struct buffer_layout { usize bytes, alignment; };
 
 } // namespace
 
-struct guard_page_memory_resource::live_buffer_map
+struct guard_page_memory_resource::impl
 {
-    gtl::flat_hash_map<uptr, buffer_layout> map;
+    gtl::flat_hash_map<uptr, buffer_layout> live_buffers;
+    // Seeded from the OS, so addresses differ between processes.
+    Random::ChaCha::csprng rng;
 };
 
 guard_page_memory_resource::~guard_page_memory_resource() noexcept
 {
-    fm_assert(!_live_buffers || _live_buffers->map.empty());
-    delete _live_buffers;
+    fm_assert(!_impl || _impl->live_buffers.empty());
+    delete _impl;
 }
 
 u32 guard_page_memory_resource::num_allocated_buffers() const noexcept
 {
     _lock.lock();
-    const u32 num = _live_buffers ? (u32)_live_buffers->map.size() : 0;
+    const u32 num = _impl ? (u32)_impl->live_buffers.size() : 0;
     _lock.unlock();
     return num;
 }
@@ -180,16 +178,21 @@ u32 guard_page_memory_resource::num_allocated_buffers() const noexcept
 void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcept
 {
     const mapping_layout L{bytes, alignment};
-    char* const start = map_at_random_address(L);
+    char* const start = map_at_random_address(L, [this] {
+        _lock.lock();
+        if (!_impl)
+            _impl = new impl;
+        const u64 value = _impl->rng.next();
+        _lock.unlock();
+        return value;
+    });
     char* const p = start + L.buffer_offset;
 #if fm_ASAN
     __asan_poison_memory_region(start, L.mapping_bytes);
     __asan_unpoison_memory_region(p, bytes);
 #endif
     _lock.lock();
-    if (!_live_buffers)
-        _live_buffers = new live_buffer_map;
-    const bool is_inserted = _live_buffers->map.try_emplace((uptr)p, buffer_layout{bytes, alignment}).second;
+    const bool is_inserted = _impl->live_buffers.try_emplace((uptr)p, buffer_layout{bytes, alignment}).second;
     _lock.unlock();
     fm_assert(is_inserted);
     return p;
@@ -200,12 +203,12 @@ void guard_page_memory_resource::deallocate(void* p, usize bytes, usize alignmen
     // A deallocated buffer's address may belong to another mapping by now, so only this map tells it apart.
     buffer_layout allocated{0, 0};
     _lock.lock();
-    if (_live_buffers)
+    if (_impl)
     {
-        if (const auto it = _live_buffers->map.find((uptr)p); it != _live_buffers->map.end())
+        if (const auto it = _impl->live_buffers.find((uptr)p); it != _impl->live_buffers.end())
         {
             allocated = it->second;
-            _live_buffers->map.erase(it);
+            _impl->live_buffers.erase(it);
         }
     }
     _lock.unlock();
