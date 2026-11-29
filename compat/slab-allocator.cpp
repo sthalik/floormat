@@ -129,7 +129,8 @@ void create_slab(const pool_constants& P, pool_state& s)
     else
     {
         k = s.num_slabs_created;
-        fm_assert(k < P.max_slabs);
+        if (k == P.max_slabs) [[unlikely]]
+            fm_abort("slab::memory_resource: %zu-byte reservation used up", s.arena->arena_reservation_bytes);
         commit_pages_holding_bitmap(s, P.free_bitmaps_offset, P.free_bitmap_bytes, k);
         if (P.is_deallocation_lock_free())
             commit_pages_holding_bitmap(s, P.deallocation_bitmaps_offset, P.deallocation_bitmap_bytes, k);
