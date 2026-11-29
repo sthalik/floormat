@@ -48,7 +48,7 @@ replay_trace convert_trace(ArrayView<const trace_record> records)
         live_bytes -= b.bytes;
     };
     // The trace misses other threads' frees, so an address allocated again may still be live here.
-    const auto remove_buffer_at_reused_address = [&](u64 ptr) {
+    const auto remove_stale_buffer = [&](u64 ptr) {
         if (const auto it = live.find(ptr); it != live.end())
         {
             remove_buffer(it->second);
@@ -59,7 +59,7 @@ replay_trace convert_trace(ArrayView<const trace_record> records)
         const u8 align_log2 = align_log2_of(align);
         if (op == replay_op::malloc_bytes && align_log2 > 4)
             op = replay_op::new_object;
-        remove_buffer_at_reused_address(ptr);
+        remove_stale_buffer(ptr);
         const u32 slot = take_slot();
         live.insert_or_assign(ptr, live_buffer{slot, (u32)bytes, align_log2, op == replay_op::new_object});
         arrayAppend(t.events, replay_event{(u32)bytes, 0, slot, 0, op, align_log2});
@@ -128,7 +128,7 @@ replay_trace convert_trace(ArrayView<const trace_record> records)
             {
                 const live_buffer old = it->second;
                 live.erase(it);
-                remove_buffer_at_reused_address(r.ptr);
+                remove_stale_buffer(r.ptr);
                 const u32 slot = take_slot();
                 arrayAppend(t.events, replay_event{(u32)r.bytes, old.bytes, slot, old.slot, replay_op::realloc_bytes, 4});
                 arrayAppend(free_slots, old.slot);
