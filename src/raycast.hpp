@@ -3,7 +3,6 @@
 #include "collision.hpp"
 #include "point.hpp"
 #include "search-pred.hpp"
-#include <mg/Range.h>
 
 namespace floormat {
 
