@@ -148,7 +148,7 @@ constexpr bool pool_constants::is_deallocation_lock_free() const
     return thread_model != slab::thread_model::single_threaded;
 }
 
-constexpr inline u32 max_array_size_class_bytes = 3584;
+constexpr inline u32 max_array_size_class_bytes = 32 << 10;
 
 // Returns the smallest of jemalloc's size classes holding bytes, rounded up to a multiple of alignment and of 16.
 constexpr usize array_size_class_bytes(usize bytes, usize alignment)
@@ -162,14 +162,14 @@ constexpr usize array_size_class_bytes(usize bytes, usize alignment)
     return (class_bytes + align - 1) / align * align;
 }
 
-// Entry (bytes + 15) / 16 is size_class_index(array_size_class_bytes(bytes, 16), 16), under any tunables.
-constexpr inline std::array<u8, max_array_size_class_bytes / 16 + 1> array_size_class_indexes = [] {
-    std::array<u8, max_array_size_class_bytes / 16 + 1> ret = {};
+// Entry (bytes + 15) / 16 is array_size_class_bytes(bytes, 16) / 16 - 1.
+constexpr inline std::array<u16, max_array_size_class_bytes / 16 + 1> array_size_class_indexes = [] {
+    std::array<u16, max_array_size_class_bytes / 16 + 1> ret = {};
     for (u32 i = 0; i < ret.size(); i++)
     {
         const usize index = array_size_class_bytes(i * 16, 16) / 16 - 1;
-        fm_assert(index <= (u8)-1);
-        ret[i] = (u8)index;
+        fm_assert(index <= (u16)-1);
+        ret[i] = (u16)index;
     }
     return ret;
 }();
@@ -243,6 +243,7 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 lowest_nonfull_slab = (u32)-1;
     // lowest_nonfull_slab's bit in nonfull_slab_bitmap.
     u32 lowest_nonfull_slab_unit = 0;
+    u32 is_slab_creation_in_progress = 0;
     u32 num_allocated_buffers = 0;
     u32 num_given_back_slabs = 0;
     // The slab the pool kept when all its buffers were last free, or (u32)-1. It may have lost a buffer since.
@@ -270,7 +271,8 @@ struct pool
     explicit pool(const pool_constants& P) noexcept;
 };
 
-template<u32 NumWords> u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s);
+// The caller holds mutex when nonnull. Slow memory operations temporarily release it.
+template<u32 NumWords> u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s, Spinlock* mutex);
 template<u32 NumWords> void merge_deallocated_bits(const pool_constants& P, pool_state& s);
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);
@@ -341,7 +343,6 @@ class memory_resource final
     pool_type* find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_or_create_pool() noexcept;
     // Returns the pool pointers, reserving them at the first call.
-    // Under multi_threaded, the caller holds _arena.lock.
     uptr* reserve_pool_pointers() noexcept;
     u64 load_committed_pool_pointer_pages(u32 word) const noexcept;
     // Calls f with each pool created, reading only committed pages of _pool_pointer_memory.
@@ -358,6 +359,7 @@ class memory_resource final
     // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
     // one per pool_per_type_index value. Each is 0 before its pool's creation, once its page is committed.
     uptr _pools = 0;
+    u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
     // Bit i is set when page i of _pool_pointer_memory is committed. Covers the pages of the size-class pointers.
     u64 _committed_pool_pointer_pages[(first_size_class_index(14) + pool_pointers_per_page * 64 - 1) /
@@ -401,7 +403,7 @@ public:
     // Rounds the size up to a multiple of the alignment, which is at least 16.
     template<usize Size, usize Align> static constexpr detail::pool_constants pool_constants{Size, Align, Tunables};
 
-    constexpr memory_resource() noexcept = default;
+    constexpr memory_resource() noexcept;
     // Every buffer must be deallocated before destruction.
     ~memory_resource() noexcept;
     fm_DISABLE_MOVE_COPY(memory_resource);
@@ -414,6 +416,10 @@ public:
         requires (Align <= max_alignment);
     template<usize Align> void deallocate_array(void* p, usize bytes) noexcept
         requires (Align <= max_alignment);
+
+    // Returns unused arena pages to the OS.
+    // Under single_allocating_thread, this must not run concurrently with allocation.
+    void release_unused_memory() noexcept;
 
     // Under single_allocating_thread, these must not run concurrently with allocate() or allocate_array().
     // Each is exact only while no deallocate() is running.
@@ -454,8 +460,12 @@ template<typename Tag, tunables Tunables>
 template<usize Align>
 constexpr u32 memory_resource<Tag, Tunables>::array_size_class_index(usize bytes)
 {
+    fm_assert(bytes <= detail::max_array_size_class_bytes);
     if constexpr (Align <= 16)
-        return detail::array_size_class_indexes[(bytes + 15) / 16];
+    {
+        const u32 index = detail::array_size_class_indexes[(bytes + 15) / 16];
+        return index < Tunables.max_slab_bytes / 16 ? index : (u32)-1;
+    }
     else
         return size_class_index(detail::array_size_class_bytes(bytes, Align), Align);
 }

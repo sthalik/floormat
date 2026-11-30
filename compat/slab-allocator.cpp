@@ -39,7 +39,8 @@ void commit_pages_holding_bitmap(pool_state& s, u32 region_offset, u32 element_b
 bool is_slab_bitmap_page_committed(const pool_state& s, const u64* word)
 {
     const u32 page = (u32)((uptr)word - (uptr)s.header_memory.data()) / page_bytes;
-    return (s.committed_slab_bitmap_pages[page / 64] & u64{1} << (page % 64)) != 0;
+    return (atomic_load(&s.committed_slab_bitmap_pages[page / 64], memory_order::acquire) &
+            u64{1} << (page % 64)) != 0;
 }
 
 void commit_slab_bitmap_page(pool_state& s, const u64* word)
@@ -49,7 +50,7 @@ void commit_slab_bitmap_page(pool_state& s, const u64* word)
         const u32 page = (u32)((uptr)word - (uptr)s.header_memory.data()) / page_bytes;
         s.header_memory.commit((usize)page * page_bytes, page_bytes);
         (void)start_lifetime_as_array<u64>(s.header_memory.data() + (usize)page * page_bytes, page_bytes / 8);
-        s.committed_slab_bitmap_pages[page / 64] |= u64{1} << (page % 64);
+        atomic_fetch_or(&s.committed_slab_bitmap_pages[page / 64], u64{1} << (page % 64), memory_order::release);
     }
 }
 
@@ -59,7 +60,7 @@ void set_bit_with_summaries(pool_state& s, u64* const* levels, u32 num_levels, u
     for (u32 level = 0; level < num_levels; level++, i /= 64)
     {
         u64* const word = &levels[level][i / 64];
-        commit_slab_bitmap_page(s, word);
+        fm_assert(is_slab_bitmap_page_committed(s, word));
         const u64 old = *word;
         *word = old | u64{1} << (i % 64);
         if (old)
@@ -118,8 +119,14 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
     s.num_given_back_slabs++;
 }
 
+void commit_bitmap_pages(pool_state& s, u64* const* levels, u32 num_levels, u32 i)
+{
+    for (u32 level = 0; level < num_levels; level++, i /= 64)
+        commit_slab_bitmap_page(s, &levels[level][i / 64]);
+}
+
 template<u32 NumWords>
-void create_slab(const pool_constants& P, pool_state& s)
+void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
 {
     u32 k;
     const bool all_slab_indexes_in_use = !s.num_given_back_slabs;
@@ -134,6 +141,14 @@ void create_slab(const pool_constants& P, pool_state& s)
         k = s.num_slabs_created;
         if (k == P.max_slabs) [[unlikely]]
             fm_abort("slab::memory_resource: %zu-byte reservation used up", s.arena->arena_reservation_bytes);
+    }
+    if (mutex)
+    {
+        atomic_store(&s.is_slab_creation_in_progress, 1u, memory_order::relaxed);
+        mutex->unlock();
+    }
+    if (all_slab_indexes_in_use)
+    {
         commit_pages_holding_bitmap(s, P.free_bitmaps_offset, P.free_bitmap_bytes, k);
         if (P.is_deallocation_lock_free())
             commit_pages_holding_bitmap(s, P.deallocation_bitmaps_offset, P.deallocation_bitmap_bytes, k);
@@ -146,6 +161,12 @@ void create_slab(const pool_constants& P, pool_state& s)
         alignment = P.buffer_align;
     const u32 first = allocate_extent(*s.arena, P.slab_bytes, alignment, k);
     poison_memory_region(s.arena_base + (usize)first * 16, P.slab_bytes);
+    commit_bitmap_pages(s, s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels,
+                        nonfull_slab_bitmap_index(first));
+    commit_bitmap_pages(s, s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels, k);
+    commit_bitmap_pages(s, s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, k);
+    if (mutex)
+        mutex->lock();
 
     auto* const f = construct_at(static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k);
     f->first_buffer_offset = first;
@@ -168,17 +189,35 @@ void create_slab(const pool_constants& P, pool_state& s)
     else if (all_slab_indexes_in_use)
         s.num_slabs_created = k + 1;
     add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(first));
+    if (mutex)
+    {
+        atomic_store(&s.is_slab_creation_in_progress, 0u, memory_order::release);
+        mutex->unlock();
+        atomic_notify_all(&s.is_slab_creation_in_progress);
+        mutex->lock();
+    }
 }
 
 } // namespace
 
 template<u32 NumWords>
-u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s)
+u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
 {
-    if (P.is_deallocation_lock_free())
-        merge_deallocated_bits<NumWords>(P, s);
-    if (s.lowest_nonfull_slab == (u32)-1)
-        create_slab<NumWords>(P, s);
+    while (s.lowest_nonfull_slab == (u32)-1)
+    {
+        if (P.is_deallocation_lock_free())
+            merge_deallocated_bits<NumWords>(P, s);
+        if (s.lowest_nonfull_slab != (u32)-1)
+            break;
+        else if (mutex && atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
+        {
+            mutex->unlock();
+            atomic_wait(&s.is_slab_creation_in_progress, 1u, memory_order::relaxed);
+            mutex->lock();
+        }
+        else
+            create_slab<NumWords>(P, s, mutex);
+    }
     return s.lowest_nonfull_slab;
 }
 
@@ -427,13 +466,13 @@ u32 find_or_assign_pool_per_type_index(u32& index) noexcept
     }
 }
 
-template u32 find_or_create_nonfull_slab<1>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<2>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<4>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<8>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<16>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<32>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<64>(const pool_constants& P, pool_state& s);
+template u32 find_or_create_nonfull_slab<1>(const pool_constants& P, pool_state& s, Spinlock* mutex);
+template u32 find_or_create_nonfull_slab<2>(const pool_constants& P, pool_state& s, Spinlock* mutex);
+template u32 find_or_create_nonfull_slab<4>(const pool_constants& P, pool_state& s, Spinlock* mutex);
+template u32 find_or_create_nonfull_slab<8>(const pool_constants& P, pool_state& s, Spinlock* mutex);
+template u32 find_or_create_nonfull_slab<16>(const pool_constants& P, pool_state& s, Spinlock* mutex);
+template u32 find_or_create_nonfull_slab<32>(const pool_constants& P, pool_state& s, Spinlock* mutex);
+template u32 find_or_create_nonfull_slab<64>(const pool_constants& P, pool_state& s, Spinlock* mutex);
 template void merge_deallocated_bits<1>(const pool_constants& P, pool_state& s);
 template void merge_deallocated_bits<2>(const pool_constants& P, pool_state& s);
 template void merge_deallocated_bits<4>(const pool_constants& P, pool_state& s);
