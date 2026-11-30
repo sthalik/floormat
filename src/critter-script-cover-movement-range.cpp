@@ -152,7 +152,7 @@ ArrayView<const point> movement_range::border(World& w,
             return pools.pass_pool(params);
     }();
     const auto div = (int)pool.params().div_size();
-    const auto diag = (int)(div*Math::sqrt(2.) + .5);
+    const auto diag = (int)std::lrint(div*Math::sqrt(2.));
     // In open ground a cell's Dijkstra distance is at most max_ratio times its straight-line distance.
     const auto max_ratio = Math::sqrt(1 + Math::pow((diag - div)/(double)div, 2.));
     fm_debug_assert(max_ratio < 9./8);
@@ -400,7 +400,7 @@ Vector2i movement_range::compute_dijkstra_map(World& w,
             dist[i] = (u16)-1;
         }
 
-    const auto diag = (int)(div*Math::sqrt(2.) + .5);
+    const auto diag = (int)std::lrint(div*Math::sqrt(2.));
     const auto open = [&](int x, int y) {
         return x >= 0 && y >= 0 && x < side && y < side && passable[y*side + x];
     };
