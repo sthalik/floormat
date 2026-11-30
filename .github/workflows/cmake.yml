@@ -199,7 +199,7 @@ jobs:
       if: ${{ !cancelled() && runner.os == 'Windows' }}
 
     # floormat-test --no-gl runs these tests in the default build. These are the builds it never gets: sanitizers on macOS, and the mutex/condvar fallback of atomic_wait.
-    - name: Test atomics and the work-stealing deque
+    - name: Test atomics, the work-stealing deque and the slab allocator
       run: |
         llvm=$(brew --prefix llvm)/bin
         sh .github/test-atomic.sh $llvm/clang $llvm/clang++ -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
@@ -209,7 +209,7 @@ jobs:
       timeout-minutes: 60
       if: ${{ !cancelled() && runner.os == 'macOS' }}
 
-    - name: Test the mutex/condvar fallback of atomic_wait
+    - name: Test the atomic_wait fallback and the slab allocator
       run: |
         sh .github/test-atomic.sh gcc-16 g++-16 -O2 -DFM_NO_PLATFORM_ATOMIC_WAIT
         sh .github/test-atomic.sh gcc-16 g++-16 -O1 -fsanitize=thread -DFM_NO_PLATFORM_ATOMIC_WAIT
@@ -397,7 +397,7 @@ jobs:
       timeout-minutes: 60
       if: ${{ !cancelled() }}
 
-    - name: Test atomics and the work-stealing deque with TSan
+    - name: Test atomics, the work-stealing deque and the slab allocator with TSan
       shell: freebsd {0}
       run: sh .github/test-atomic.sh clang23 clang++23 -O1 -fsanitize=thread
       timeout-minutes: 60
