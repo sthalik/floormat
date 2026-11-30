@@ -14,6 +14,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "strerror.hpp"
+#include "format.inl"
+#include <cr/Debug.h>
 #include <cr/StringView.h>
 #include <windows.h>
 #ifndef MEM_REPLACE_PLACEHOLDER
@@ -110,10 +112,12 @@ void commit_superpage(arena& a, u32 i)
     {
         if (atomic_exchange(&large_pages_enabled, u8{0}, memory_order::relaxed))
         {
-            char buf[128];
+            char buf[128], message[320];
             const auto err = (u32)GetLastError();
-            fm_warn_once("slab::memory_resource: MEM_LARGE_PAGES commit failed, using small pages from now on: "
-                         "%s (GetLastError 0x%08x)", get_win32_error_string(buf, err).data(), (unsigned)err);
+            snformat(message, "warning: slab::memory_resource: MEM_LARGE_PAGES commit failed, "
+                              "using small pages from now on: {} (GetLastError 0x{:08x})",
+                     get_win32_error_string(buf, err), err);
+            WARN << message;
         }
         if (!find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags, PAGE_READWRITE, nullptr, 0))
             abort_with_win32_error("commit", superpage_bytes);
