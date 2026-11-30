@@ -78,7 +78,7 @@ u8 object_flags(const object& e, u8 subtype_bits)
 u16 encode_delta(u32 delta)
 {
     const auto decode = [](u32 x) { return object::ns_to_delta(object::fraction_to_ns(x * 65536u)); };
-    const auto approx = u32(double(delta) * 65536 / 1e9 + .5);
+    const auto approx = u32(std::lrint(double(delta) * 65536 / 1e9));
     for (auto x = approx > 0 ? approx - 1 : 0; x <= approx + 1 && x <= 0xffff; x++)
         if (decode(x) == delta)
             return (u16)x;
