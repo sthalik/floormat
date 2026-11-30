@@ -31,6 +31,7 @@ struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
 struct tag_slab_emptied_after_give_back;
 struct tag_two_threads_allocating_at_once;
+struct tag_concurrent_reclamation;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 
@@ -590,6 +591,98 @@ void test_threads_creating_and_reclaiming_slabs()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+void test_concurrent_reclamation()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 128 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_concurrent_reclamation, tunables>;
+    constexpr u32 num_allocating_threads = 2, buffers_per_thread = 97, num_trimming_threads = 2;
+    constexpr u32 object_bytes = 40960, small_bytes = 64, array_bytes = 65584;
+    struct test_buffers
+    {
+        char* object;
+        char* small;
+        char* array;
+        u32 serial;
+    };
+    R r;
+    auto allocate_buffers = [&](u32 serial) {
+        test_buffers b{static_cast<char*>(r.allocate<object_bytes, 16>()),
+                       static_cast<char*>(r.allocate<small_bytes, 16>()),
+                       static_cast<char*>(r.allocate_array<4096>(array_bytes)), serial};
+        write_pattern(b.object, object_bytes, serial);
+        write_pattern(b.small, small_bytes, serial + 17);
+        write_pattern(b.array, array_bytes, serial + 37);
+        return b;
+    };
+    auto check_buffers = [](const test_buffers& b) {
+        fm_assert(has_pattern(b.object, object_bytes, b.serial));
+        fm_assert(has_pattern(b.small, small_bytes, b.serial + 17));
+        fm_assert(has_pattern(b.array, array_bytes, b.serial + 37));
+    };
+    auto deallocate_buffers = [&](const test_buffers& b) {
+        check_buffers(b);
+        r.deallocate<object_bytes, 16>(b.object);
+        r.deallocate<small_bytes, 16>(b.small);
+        r.deallocate_array<4096>(b.array, array_bytes);
+    };
+    const std::array retained_buffers{allocate_buffers(1009), allocate_buffers(2003)};
+    std::array<test_buffers, num_allocating_threads * buffers_per_thread> old_buffers, new_buffers;
+    for (u32 i = 0; i < old_buffers.size(); i++)
+        old_buffers[i] = allocate_buffers(i);
+    for (u32 round = 0; round < 3; round++)
+    {
+        std::latch first_half_done{2 * num_allocating_threads + num_trimming_threads};
+        run_threads<2 * num_allocating_threads + num_trimming_threads>([&](u32 t) {
+            for (u32 half = 0; half < 2; half++)
+            {
+                if (t < 2 * num_allocating_threads)
+                {
+                    const u32 first = (t % num_allocating_threads) * buffers_per_thread;
+                    const u32 from = first + (half ? buffers_per_thread / 2 : 0);
+                    const u32 to = first + (half ? buffers_per_thread : buffers_per_thread / 2);
+                    for (u32 i = from; i < to; i++)
+                        if (t < num_allocating_threads)
+                            new_buffers[i] = allocate_buffers((round + 1) * (u32)old_buffers.size() + i);
+                        else
+                            deallocate_buffers(old_buffers[i]);
+                }
+                else
+                    for (u32 i = 0; i < 16; i++)
+                    {
+                        r.release_unused_memory();
+                        for (const auto& b : retained_buffers)
+                            check_buffers(b);
+                        std::this_thread::yield();
+                    }
+                if (!half)
+                    first_half_done.arrive_and_wait();
+            }
+        });
+        for (const auto& b : retained_buffers)
+            check_buffers(b);
+        for (const auto& b : new_buffers)
+            check_buffers(b);
+        old_buffers = new_buffers;
+    }
+    for (const auto& b : old_buffers)
+        deallocate_buffers(b);
+    r.release_unused_memory();
+    for (const auto& b : retained_buffers)
+        check_buffers(b);
+    for (u32 i = 0; i < old_buffers.size(); i++)
+        old_buffers[i] = allocate_buffers(3001 + i);
+    for (const auto& b : old_buffers)
+        deallocate_buffers(b);
+    for (const auto& b : retained_buffers)
+        deallocate_buffers(b);
+    r.release_unused_memory();
+    fm_assert(r.num_allocated_buffers<object_bytes, 16>() == 0);
+    fm_assert(r.num_allocated_buffers<small_bytes, 16>() == 0);
+}
+
 template<u32... I>
 void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
 {
@@ -679,6 +772,7 @@ void Test::test_slab_allocator_threads()
     test_one_allocating_thread();
     test_multi_threaded();
     test_threads_creating_and_reclaiming_slabs();
+    test_concurrent_reclamation();
     test_deallocating_while_allocating<single_allocating_thread, true>();
     test_deallocating_while_allocating<single_allocating_thread, false>();
     test_deallocating_while_allocating<multi_threaded, true>();

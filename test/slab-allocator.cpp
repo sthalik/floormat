@@ -136,6 +136,7 @@ struct tag_destroying_after_lock_free_deallocation;
 struct tag_aligned_8_kib;
 struct tag_guard_pages;
 struct tag_operator_new;
+struct tag_operator_new_large_buffers;
 struct tag_64_byte_alignment;
 struct tag_slab_given_back_to_pool_of_other_size;
 struct tag_freed_extent_merging_with_both_neighbours;
@@ -1700,6 +1701,54 @@ void test_operator_new_in_slab_allocator()
     fm_assert(r.num_allocated_buffers<8192, 8192>() == 0 && !r.arena().base);
 }
 
+template<slab::thread_model Model, usize Align>
+void test_operator_new_large_buffers()
+{
+    constexpr slab::tunables tunables{.max_slab_bytes = 8192, .max_array_extent_bytes = 65536,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::operator_new};
+    using R = slab::memory_resource<tag_operator_new_large_buffers, tunables>;
+    R r;
+    char* const small = static_cast<char*>(r.template allocate<37, 1>());
+    fm_assert((r.template num_allocated_buffers<37, 1>() == 1));
+    fm_assert(r.num_allocated_large_buffers() == 0);
+    char* const object = static_cast<char*>(r.template allocate<9001, Align>());
+    fm_assert(r.num_allocated_large_buffers() == 1);
+    char* const array = static_cast<char*>(r.template allocate_array<Align>(9007));
+    fm_assert(r.num_allocated_large_buffers() == 2);
+    char* const large = static_cast<char*>(r.template allocate_array<Align>(65553));
+    fm_assert(r.num_allocated_large_buffers() == 3);
+    constexpr usize alignment = Align < 16 ? 16 : Align;
+    fm_assert((uptr)object % alignment == 0 && (uptr)array % alignment == 0 && (uptr)large % alignment == 0);
+    write_pattern(small, 37, 193);
+    write_pattern(object, 9001, 197);
+    write_pattern(array, 9007, 199);
+    write_pattern(large, 65553, 211);
+    r.release_unused_memory();
+    fm_assert(r.num_allocated_large_buffers() == 3 && !r.arena().base);
+    fm_assert(has_pattern(small, 37, 193) && has_pattern(object, 9001, 197));
+    fm_assert(has_pattern(array, 9007, 199) && has_pattern(large, 65553, 211));
+    auto deallocate = [&](u32 i) {
+        if (i == 0)
+            r.template deallocate<9001, Align>(object);
+        else if (i == 1)
+            r.template deallocate_array<Align>(array, 9007);
+        else
+            r.template deallocate_array<Align>(large, 65553);
+    };
+    if constexpr (Model == single_threaded)
+        for (u32 i = 0; i < 3; i++)
+        {
+            deallocate(i);
+            fm_assert(r.num_allocated_large_buffers() == 2 - i);
+        }
+    else
+        run_threads<3>(deallocate);
+    fm_assert(r.num_allocated_large_buffers() == 0);
+    fm_assert((r.template num_allocated_buffers<37, 1>() == 1));
+    r.template deallocate<37, 1>(small);
+    fm_assert((r.template num_allocated_buffers<37, 1>() == 0));
+}
+
 constexpr slab::tunables with_8_kib_slabs{.arena_reservation_bytes = usize{1} << 30, .max_slab_bytes = 8192,
                                          .buffer_source = slab::buffer_source::slabs,
                                          .is_empty_slab_given_back = true};
@@ -2883,6 +2932,12 @@ void Test::test_slab_allocator()
     test_64_byte_alignment<with_arrays_mapped_above_largest_slab>();
     test_guard_pages_in_slab_allocator();
     test_operator_new_in_slab_allocator();
+    test_operator_new_large_buffers<single_threaded, 1>();
+    test_operator_new_large_buffers<single_threaded, 8192>();
+    test_operator_new_large_buffers<single_allocating_thread, 1>();
+    test_operator_new_large_buffers<single_allocating_thread, 8192>();
+    test_operator_new_large_buffers<multi_threaded, 1>();
+    test_operator_new_large_buffers<multi_threaded, 8192>();
 #ifdef _WIN32
     test_pool_pointer_pages_committed_as_size_classes_get_used();
     test_pools_without_slabs_reserving_no_memory();
