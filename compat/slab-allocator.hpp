@@ -306,6 +306,10 @@ class memory_resource final
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
+    // Guard pages get the requested alignment, so a buffer ends where its mapping ends. operator new keeps the
+    // 16-byte minimum that slabs give.
+    template<usize Align> static constexpr usize alignment_without_slabs =
+        Tunables.buffer_source == buffer_source::guard_pages || Align >= 16 ? Align : 16;
     using mutex_type = std::conditional_t<is_multi_threaded, Spinlock, detail::null_mutex>;
     using pool_type = detail::pool<mutex_type>;
 
