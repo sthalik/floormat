@@ -23,7 +23,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <numbers>
 #include <type_traits>
 #include <utility>
 #include <cr/GrowableArray.h>
@@ -1357,7 +1356,7 @@ Array<Chunk_RTree_Fanout<8>::Rect> box_rects_on_circle()
     Array<Chunk_RTree_Fanout<8>::Rect> rects{ValueInit, point_count};
     for (u32 i = 0; i < point_count; i++)
     {
-        const auto angle = 2*std::numbers::pi_v<float>*(float)i/(float)point_count;
+        const auto angle = 2*Math::Constants<float>::pi()*(float)i/(float)point_count;
         const auto x = Math::round(center + radius*std::cos(angle)), y = Math::round(center + radius*std::sin(angle));
         rects[i] = {{x - half_box, y - half_box}, {x + half_box, y + half_box}};
     }
