@@ -35,7 +35,7 @@ namespace {
 
 constexpr u32 superpage_bytes = 2 << 20;
 constexpr u32 no_superpages = tunables::no_superpages;
-constexpr u64 min_free_bytes_for_decommit = 16 << 20;
+constexpr u64 min_free_bytes_for_decommit = 64 << 20;
 constexpr u32 min_extent_bytes_for_decommit = 64 << 10;
 
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }

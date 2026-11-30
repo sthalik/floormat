@@ -175,7 +175,7 @@ template<u32 NumWords>
         {
             if (is_empty_slab_given_back)
                 maybe_give_back_empty_slab<NumWords>(P, s, k);
-            else
+            else if (!(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64)))
                 add_to_emptied_slab_bitmap(P, s, k);
         }
     }

@@ -169,6 +169,7 @@ constexpr inline std::array<u16, max_array_size_class_bytes / 16 + 1> array_size
     {
         const usize index = array_size_class_bytes(i * 16, 16) / 16 - 1;
         fm_assert(index <= (u16)-1);
+        fm_assert(index < max_array_size_class_bytes / 16);
         ret[i] = (u16)index;
     }
     return ret;
@@ -464,7 +465,11 @@ constexpr u32 memory_resource<Tag, Tunables>::array_size_class_index(usize bytes
     if constexpr (Align <= 16)
     {
         const u32 index = detail::array_size_class_indexes[(bytes + 15) / 16];
-        return index < Tunables.max_slab_bytes / 16 ? index : (u32)-1;
+        [[assume(index < detail::max_array_size_class_bytes / 16)]];
+        if constexpr (Tunables.max_slab_bytes >= detail::max_array_size_class_bytes)
+            return index;
+        else
+            return index < Tunables.max_slab_bytes / 16 ? index : (u32)-1;
     }
     else
         return size_class_index(detail::array_size_class_bytes(bytes, Align), Align);
