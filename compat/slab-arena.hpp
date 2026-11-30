@@ -112,11 +112,12 @@ struct arena
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
-    // 1 when a pool may hold an empty slab or a slab to merge. Pools set it without a.lock.
-    u8 needs_empty_slab_check = 0;
     // The list of array extents waiting for the next allocate_extent() to free them starts here, in 16-byte units
     // from base, or is empty when this is (u32)-1.
     alignas(hardware_destructive_interference_size) u32 first_pending_array_extent = (u32)-1;
+    // The list of pools whose needs_empty_slab_check is set starts here, as a pool_pointer_index of resource,
+    // or is empty when this is (u32)-1. Pools join it without a.lock.
+    u32 first_pool_needing_empty_slab_check = (u32)-1;
 
     explicit constexpr arena(const tunables& tunables) noexcept;
     ~arena() noexcept;

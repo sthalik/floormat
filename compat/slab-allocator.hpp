@@ -35,13 +35,17 @@ struct pool_constants
     // It is no larger, since a slab spans at least one pagemap unit.
     static constexpr u32 max_given_back_slab_bitmap_end =
         max_nonfull_slab_bitmap_end + ((1 << 18) + (1 << 12) + (1 << 6) + 1) * 8;
+    // The emptied slab bitmap follows the given-back one and has as many levels.
+    static constexpr u32 max_emptied_slab_bitmap_end =
+        max_given_back_slab_bitmap_end + ((1 << 18) + (1 << 12) + (1 << 6) + 1) * 8;
 
     u32 buffer_bytes = 0, buffer_align = 0, num_buffers_per_slab = 0, num_bitmap_words_per_slab = 0;
     u32 buffer_index_multiplier = 0;
     u32 slab_bytes = 0, max_slabs = 0, num_nonfull_slab_bitmap_levels = 0, num_given_back_slab_bitmap_levels = 0;
-    // In u64 words from the start of the pool's reservation. In both bitmaps level 0 lies last.
+    // In u64 words from the start of the pool's reservation. In each bitmap level 0 lies last.
     u32 nonfull_slab_bitmap_level_offset[max_nonfull_slab_bitmap_levels] = {};
     u32 given_back_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
+    u32 emptied_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 free_bitmap_bytes = 0, deallocation_bitmap_bytes = 0;
     u32 free_bitmaps_offset = 0, deallocation_bitmaps_offset = 0;
     usize header_reservation_bytes = 0;
@@ -118,6 +122,12 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
         offset += given_back_level_words[i] * sizeof(u64);
     }
     fm_assert(offset <= max_given_back_slab_bitmap_end);
+    for (u32 i = num_given_back_slab_bitmap_levels; i-- > 0; )
+    {
+        emptied_slab_bitmap_level_offset[i] = to_u32(offset / sizeof(u64));
+        offset += given_back_level_words[i] * sizeof(u64);
+    }
+    fm_assert(offset <= max_emptied_slab_bitmap_end);
 
     constexpr u64 page_bytes = 4096;
     free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 16 + num_bitmap_words_per_slab * 8;
@@ -209,9 +219,15 @@ struct alignas(hardware_destructive_interference_size) pool_state
     detail::arena* arena = nullptr;
     void* deallocation_bitmaps = nullptr;
     u32 num_slabs_created = 0;
+    u32 pool_pointer_index = 0;
 
     // The list of slabs with deallocated bits starts here, or is empty when this is (u32)-1.
     alignas(hardware_destructive_interference_size) u32 first_slab_to_merge = (u32)-1;
+    // 1 from when the pool joins the list at arena::first_pool_needing_empty_slab_check until the empty slab check
+    // that took it off clears it. Changed only by exchanges.
+    u8 needs_empty_slab_check = 0;
+    // Valid while the pool is on the list that starts at arena::first_pool_needing_empty_slab_check.
+    u32 next_pool_needing_empty_slab_check = (u32)-1;
 
     // Written only by the allocating side.
     alignas(hardware_destructive_interference_size) void* free_bitmaps = nullptr;
@@ -220,6 +236,9 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u64* nonfull_slab_bitmap[pool_constants::max_nonfull_slab_bitmap_levels] = {};
     // Bit k of level 0 is set when slab k went back to the arena and index k names no slab.
     u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
+    // Bit k of level 0 is set when slab k became empty after the pool's last empty slab check.
+    // The slab may have lost a buffer or gone back to the arena since.
+    u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     // (u32)-1 when no slab has a free buffer.
     u32 lowest_nonfull_slab = (u32)-1;
     // lowest_nonfull_slab's bit in nonfull_slab_bitmap.
@@ -228,15 +247,15 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 num_given_back_slabs = 0;
     // The slab the pool kept when all its buffers were last free, or (u32)-1. It may have lost a buffer since.
     u32 kept_empty_slab = (u32)-1;
-    // 1 when the pool may hold an empty slab. The arena reads it without the pool's mutex.
-    u8 needs_empty_slab_check = 0;
     // The slab single_threaded deallocate() last freed into, and its first_buffer_offset, which is (u32)-1
     // before the first deallocate() and after that slab went back to the arena.
     u32 slab_of_last_deallocation = (u32)-1;
     u32 first_buffer_offset_of_last_deallocation = (u32)-1;
-    // Bit i is set when page i of header_memory is committed. Covers the pages of both slab bitmaps.
-    u64 committed_slab_bitmap_pages[(pool_constants::max_given_back_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
-    // With an arena, holds the pool object, the nonfull and given-back slab bitmaps, and the free and
+    // Read only by tests. A check is one visit of give_back_empty_slabs_of_pools() to the pool.
+    u32 num_empty_slab_checks = 0, num_slabs_tested_in_empty_slab_checks = 0;
+    // Bit i is set when page i of header_memory is committed. Covers the pages of the slab bitmaps.
+    u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
+    // With an arena, holds the pool object, the nonfull, given-back and emptied slab bitmaps, and the free and
     // deallocation bitmaps.
     virtual_memory header_memory;
 };
@@ -255,10 +274,11 @@ template<u32 NumWords> u32 find_or_create_nonfull_slab(const pool_constants& P, 
 template<u32 NumWords> void merge_deallocated_bits(const pool_constants& P, pool_state& s);
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);
-// The caller holds the pool's mutex.
+// Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's mutex.
 void give_back_empty_slabs(const pool_constants& P, pool_state& s);
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab, u32 unit);
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 unit);
+void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab);
 // With a null arena the pool holds no slab and comes from operator new, and callers change s.num_allocated_buffers
 // atomically.
 template<LockC Mutex> pool<Mutex>* create_pool(const pool_constants& P, arena* arena);
