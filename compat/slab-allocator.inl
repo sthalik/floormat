@@ -518,13 +518,7 @@ template<usize Size, usize Align, typename T>
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         return allocate<Size, Align, void>();
     else if constexpr (index == (u32)-1)
-    {
-        if constexpr (!has_slabs)
-            return assume_aligned<alignment_without_slabs<Align>>(
-                allocate_without_slabs(Size, alignment_without_slabs<Align>));
-        else
-            return assume_aligned<Align>(allocate_array<Align>(Size));
-    }
+        return assume_aligned<has_slabs ? Align : alignment_without_slabs<Align>>(allocate_array<Align>(Size));
     else
     {
         constexpr auto& P = pool_constants<Size, Align>;
@@ -564,12 +558,7 @@ template<usize Size, usize Align, typename T>
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         deallocate<Size, Align, void>(p);
     else if constexpr (index == (u32)-1)
-    {
-        if constexpr (!has_slabs)
-            deallocate_without_slabs(p, Size, alignment_without_slabs<Align>);
-        else
-            deallocate_array<Align>(p, Size);
-    }
+        deallocate_array<Align>(p, Size);
     else
     {
         constexpr auto& P = pool_constants<Size, Align>;
@@ -620,8 +609,14 @@ template<usize Align>
         }
     }
     else if constexpr (!has_slabs)
+    {
+        if constexpr (Tunables.thread_model == thread_model::single_threaded)
+            _num_allocated_large_buffers++;
+        else
+            atomic_fetch_add(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
         return assume_aligned<alignment_without_slabs<Align>>(
             allocate_without_slabs(bytes, alignment_without_slabs<Align>));
+    }
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
@@ -675,7 +670,15 @@ template<usize Align>
         }
     }
     else if constexpr (!has_slabs)
+    {
+        u32 old;
+        if constexpr (Tunables.thread_model == thread_model::single_threaded)
+            old = _num_allocated_large_buffers--;
+        else
+            old = atomic_fetch_sub(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
+        fm_assert(old > 0);
         deallocate_without_slabs(p, bytes, alignment_without_slabs<Align>);
+    }
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
         u32 old;
