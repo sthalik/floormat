@@ -1,9 +1,9 @@
 #pragma once
 #include <version>
 
-#if defined(_LIBCPP_VERSION) && __has_include(<__algorithm/ranges_sort.h>)
+#if defined _LIBCPP_VERSION && __has_include(<__algorithm/ranges_sort.h>)
 #  include <__algorithm/ranges_sort.h>
-#elif defined(__GLIBCXX__) && __has_include(<bits/ranges_algo.h>)
+#elif defined __GLIBCXX__ && __has_include(<bits/ranges_algo.h>)
 #  if _GLIBCXX_RELEASE < 16 && __has_include(<bits/stl_algo.h>)
 // before 16, ranges_algo.h calls std::stable_sort, std::push_heap etc.
 // without including stl_algo.h, and before 15, ranges_algobase.h calls

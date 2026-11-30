@@ -3,7 +3,7 @@
 
 #ifdef __SANITIZE_ADDRESS__
 #define fm_ASAN 1
-#elif defined __has_feature
+#elifdef __has_feature
 #if __has_feature(address_sanitizer)
 #define fm_ASAN 1
 #endif

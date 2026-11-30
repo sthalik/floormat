@@ -1,6 +1,6 @@
 #pragma once
 
-#if !defined(_MSC_VER) && !defined(__GNUG__)
+#if !defined _MSC_VER && !defined __GNUG__
 #include <cstddef>
 #include <cstdint>
 #endif

@@ -22,7 +22,7 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#elif defined __linux__
+#elifdef __linux__
 #include <cstdio>
 #include <cstring>
 #include <sys/mman.h>

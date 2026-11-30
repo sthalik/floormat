@@ -19,7 +19,7 @@ void set_fp_mask() noexcept
     bits |= _MM_DENORMALS_ZERO_ON;
 #   endif
     _mm_setcsr(_mm_getcsr() | bits);
-#elif defined FLOORMAT_FP_CONTROLFP
+#elifdef FLOORMAT_FP_CONTROLFP
     (void)_controlfp(_DN_FLUSH, _MCW_DN);
 // ARM's FZ bit flushes denormal inputs as well as results.
 #elif defined __aarch64__ || defined __arm64__

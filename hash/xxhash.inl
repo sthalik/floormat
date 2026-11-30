@@ -2,7 +2,7 @@
 
 #ifdef __GNUG__
 #pragma GCC system_header
-#elif defined _MSC_VER
+#elifdef _MSC_VER
 #pragma system_header
 #endif
 

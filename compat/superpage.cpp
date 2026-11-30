@@ -182,7 +182,7 @@ raw_alloc alloc_impl(usize bytes) noexcept
     fm_assert(p != MAP_FAILED);
     return { p, sz, false };
 
-#  elif defined __APPLE__
+#  elifdef __APPLE__
     // Intel macOS: VM_FLAGS_SUPERPAGE_SIZE_2MB is defined only on x86_64 SDKs
     // and some macOS releases require an entitlement; circuit-break on failure.
 #    ifdef VM_FLAGS_SUPERPAGE_SIZE_2MB

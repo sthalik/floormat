@@ -10,7 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#elif defined __linux__
+#elifdef __linux__
 #include <sched.h>
 #endif
 
@@ -169,7 +169,7 @@ void test_set_current_thread_affinity()
         is_affinity_set = set_current_thread_affinity(mask);
 #ifdef _WIN32
         cpu = GetCurrentProcessorNumber();
-#elif defined __linux__
+#elifdef __linux__
         cpu = (u32)sched_getcpu();
 #endif
     }};

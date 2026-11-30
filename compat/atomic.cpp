@@ -327,9 +327,9 @@ FM_ATOMIC_FETCH_OP(xor, xor_, to_int(x))
 #endif
 #elif defined __x86_64__ || defined __i386__
     __builtin_ia32_pause();
-#elif defined __aarch64__
+#elifdef __aarch64__
     asm volatile("yield");
-#elif defined __riscv
+#elifdef __riscv
     asm volatile("pause");
 #elif defined __powerpc__ || defined __powerpc64__
     asm volatile("or 27,27,27");
