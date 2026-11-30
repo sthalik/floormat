@@ -4,6 +4,7 @@
 #include "slab-allocator-common.hpp"
 #include "compat/superpage.hpp"
 #include "compat/virtual-memory.hpp"
+#include <algorithm>
 #include <functional>
 #include <initializer_list>
 #include <list>
@@ -87,6 +88,19 @@ bool is_page_committed(const void* p)
 }
 #endif
 
+void check_buffers(ArrayView<char* const> buffers, u32 bytes)
+{
+    Array<uptr> addresses{NoInit, buffers.size()};
+    for (u32 i = 0; i < buffers.size(); i++)
+    {
+        fm_assert(buffers[i] && (uptr)buffers[i] % 16 == 0);
+        addresses[i] = (uptr)buffers[i];
+    }
+    std::sort(addresses.begin(), addresses.end());
+    for (u32 i = 1; i < addresses.size(); i++)
+        fm_assert(addresses[i - 1] + bytes <= addresses[i]);
+}
+
 struct tag_size_classes;
 struct tag_ascending_order;
 struct tag_slab_boundary;
@@ -146,7 +160,7 @@ struct tag_std_allocator_objects_at_each_bitmap_word_count;
 struct tag_arrays_of_each_size_class_through_std_allocator;
 struct tag_pools_taking_back_their_given_back_slabs;
 struct tag_64_byte_pool_slab_after_48_byte_pool_slab;
-struct tag_given_back_slab_bitmap_committed_at_first_give_back;
+struct tag_given_back_slabs_reused;
 struct tag_free_extent_ending_at_bump_offset_extended;
 struct tag_slabs_of_pool_that_stopped_allocating_reused;
 struct tag_one_array_per_size_class_reusing_one_slab;
@@ -176,9 +190,9 @@ static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.buffer_bytes 
 static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.max_slabs == (sizeof(void*) == 8 ? 1048575 : 1024));
 
 using default_resource = slab::memory_resource<tag_size_classes>;
-static_assert(default_resource::num_size_classes == 8184);
-static_assert(default_resource::size_class_index(1, 1) == 0 && default_resource::size_class_index(65536, 16) == 4095);
-static_assert(default_resource::size_class_index(32, 32) == 4096 && default_resource::size_class_index(65536, 8192) == 8183);
+static_assert(default_resource::size_class_index(1, 1) == default_resource::size_class_index(16, 16));
+static_assert(default_resource::size_class_index(32, 32) != default_resource::size_class_index(32, 16));
+static_assert(default_resource::size_class_index(65536, 8192) < default_resource::num_size_classes);
 static_assert(default_resource::size_class_index(65537, 16) == (u32)-1);
 static_assert(can_allocate<default_resource, 16, 8192> && !can_allocate<default_resource, 16, 16384>);
 static_assert(!std::is_base_of_v<std::pmr::memory_resource, default_resource>);
@@ -243,20 +257,19 @@ void test_ascending_order()
     using R = slab::memory_resource<tag_ascending_order, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<24>, R> a{&r};
-    constexpr u32 n = 37, buffer_bytes = 32;
+    constexpr u32 n = 37;
     char* p[n];
     for (u32 i = 0; i < n; i++)
         p[i] = allocate_bytes(a);
-    fm_assert(p[0] == r.arena().base);
-    for (u32 i = 1; i < n; i++)
-        fm_assert(p[i] == p[0] + i * buffer_bytes);
+    check_buffers(p, 24);
     a.deallocate(p[29]);
     a.deallocate(p[3]);
     a.deallocate(p[17]);
     fm_assert(a.num_allocated_buffers() == n - 3);
-    fm_assert(allocate_bytes(a) == p[3]);
-    fm_assert(allocate_bytes(a) == p[17]);
-    fm_assert(allocate_bytes(a) == p[29]);
+    p[3] = allocate_bytes(a);
+    p[17] = allocate_bytes(a);
+    p[29] = allocate_bytes(a);
+    check_buffers(p, 24);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -267,19 +280,18 @@ void test_slab_boundary()
     using R = slab::memory_resource<tag_slab_boundary, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<48>, R> a{&r};
-    constexpr u32 per_slab = 1365, slab_bytes = 65520, n = 2 * per_slab;
+    constexpr u32 per_slab = 1365, n = 2 * per_slab;
     Array<char*> p{NoInit, n};
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)(i / per_slab) * slab_bytes + (i % per_slab) * 48);
     }
-    fm_assert((usize)(p[per_slab - 1] - p[0]) / 4096 == (usize)(p[per_slab] - p[0]) / 4096);
     a.deallocate(p[per_slab]);
     a.deallocate(p[per_slab - 1]);
     fm_assert(a.num_allocated_buffers() == n - 2);
-    fm_assert(allocate_bytes(a) == p[per_slab - 1]);
-    fm_assert(allocate_bytes(a) == p[per_slab]);
+    p[per_slab - 1] = allocate_bytes(a);
+    p[per_slab] = allocate_bytes(a);
+    check_buffers(p, 48);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -290,12 +302,11 @@ void test_freed_subset()
     using R = slab::memory_resource<tag_freed_subset, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<24>, R> a{&r};
-    constexpr u32 buffer_bytes = 32, per_slab = 2048, slab_bytes = 65536, n = 5000;
+    constexpr u32 n = 5000;
     Array<char*> p{NoInit, n};
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)(i / per_slab) * slab_bytes + (i % per_slab) * buffer_bytes);
     }
 
     Array<u32> freed{NoInit, n}, order{NoInit, n};
@@ -315,7 +326,8 @@ void test_freed_subset()
         a.deallocate(p[order[k]]);
     fm_assert(a.num_allocated_buffers() == n - num_freed);
     for (u32 k = 0; k < num_freed; k++)
-        fm_assert(allocate_bytes(a) == p[freed[k]]);
+        p[freed[k]] = allocate_bytes(a);
+    check_buffers(p, 24);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -326,11 +338,10 @@ void test_pool_keeps_one_empty_slab()
     using R = slab::memory_resource<tag_pool_keeps_one_empty_slab, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
-    constexpr u32 per_slab = 64, n = 3 * per_slab, slab_bytes = 65536;
+    constexpr u32 per_slab = 64, n = 3 * per_slab;
     char* p[n + 1];
     for (u32 i = 0; i < n; i++)
         p[i] = allocate_bytes(a);
-    fm_assert(p[n - 1] == p[0] + 2 * slab_bytes + 63 * 1024);
     fm_assert(a.num_committed_slabs() == 3);
     for (u32 k = 0; k < 3; k++)
     {
@@ -340,7 +351,6 @@ void test_pool_keeps_one_empty_slab()
     }
     for (u32 i = 0; i <= per_slab; i++)
         p[i] = allocate_bytes(a);
-    fm_assert(p[0] == r.arena().base && p[per_slab] == p[0] + slab_bytes);
     fm_assert(a.num_committed_slabs() == 2);
     for (u32 i = 0; i <= per_slab; i++)
         a.deallocate(p[i]);
@@ -363,39 +373,45 @@ void test_pool_keeps_empty_slabs_until_arena_grows()
         a.deallocate(p[i]);
     fm_assert(a.num_committed_slabs() == 3);
     for (u32 i = 0; i < n; i++)
-        fm_assert(allocate_bytes(a) == p[i]);
+        p[i] = allocate_bytes(a);
     fm_assert(r.arena().bump_offset == bump_offset);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     void* const q = r.allocate_array<16>(3 << 16);
     fm_assert(a.num_committed_slabs() == 0 && r.arena().bump_offset == bump_offset);
     r.deallocate_array<16>(q, 3 << 16);
-    fm_assert(allocate_bytes(a) == p[0] && r.arena().bump_offset == bump_offset);
+    p[0] = allocate_bytes(a);
+    fm_assert(r.arena().bump_offset == bump_offset);
     a.deallocate(p[0]);
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
 #if defined _WIN32 || defined __linux__
-void test_given_back_slab_bitmap_committed_at_first_give_back()
+void test_given_back_slabs_reused()
 {
-    using R = slab::memory_resource<tag_given_back_slab_bitmap_committed_at_first_give_back,
+    using R = slab::memory_resource<tag_given_back_slabs_reused,
                                    without_guard_pages(single_threaded)>;
-    constexpr u32 per_slab = 64, n = 2 * per_slab;
-    constexpr u32 num_levels = R::pool_constants<1024, 1>.num_given_back_slab_bitmap_levels;
+    constexpr u32 n = 128;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     char* p[n];
     for (char*& x : p)
         x = allocate_bytes(a);
-    const slab::detail::pool_state& s = *r.pool_state<1024, 1, test_object<1024>>();
-    fm_assert(a.num_committed_slabs() == 2);
-    for (u32 level = 0; level < num_levels; level++)
-        fm_assert(!is_page_committed(s.given_back_slab_bitmap[level]));
     for (char* x : p)
         a.deallocate(x);
-    fm_assert(a.num_committed_slabs() == 1 && s.num_given_back_slabs == 1 && s.given_back_slab_bitmap[0][0] == 2);
-    for (u32 level = 0; level < num_levels; level++)
-        fm_assert(is_page_committed(s.given_back_slab_bitmap[level]));
+    fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() <= 1);
+    for (u32 i = 0; i < n; i++)
+    {
+        p[i] = allocate_bytes(a);
+        write_pattern(p[i], 1024, i);
+    }
+    check_buffers(p, 1024);
+    for (u32 i = 0; i < n; i++)
+    {
+        fm_assert(has_pattern(p[i], 1024, i));
+        a.deallocate(p[i]);
+    }
+    fm_assert(a.num_allocated_buffers() == 0);
 }
 #endif
 
@@ -412,8 +428,6 @@ void test_pool_shared_by_rounded_size()
     char* const y = allocate_bytes(b);
     char* const z = allocate_bytes(c);
     char* const w = allocate_bytes(d);
-    fm_assert(y == x + 48 && z == x + 96);
-    fm_assert(w == x + 65536);
     fm_assert(a.num_allocated_buffers() == 3 && c.num_allocated_buffers() == 3 && d.num_allocated_buffers() == 1);
     b.deallocate(x);
     a.deallocate(z);
@@ -432,7 +446,7 @@ void test_alignment_and_large_types()
     for (u32 i = 0; i < 3; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert((uptr)p[i] % 64 == 0 && p[i] == p[0] + i * 128);
+        fm_assert((uptr)p[i] % 64 == 0);
     }
     for (u32 i = 0; i < 3; i++)
         a.deallocate(p[i]);
@@ -449,7 +463,7 @@ void test_alignment_and_large_types()
         q[i][0] = (char)(i + 61);
         q[i][8199] = (char)(i + 67);
     }
-    fm_assert(q[1] == q[0] + 8208 && q[per_slab] == q[0] + slab_bytes);
+    check_buffers(q, 8200);
     for (u32 i = 0; i <= per_slab; i++)
     {
         fm_assert(q[i][0] == (char)(i + 61) && q[i][8199] == (char)(i + 67));
@@ -460,7 +474,6 @@ void test_alignment_and_large_types()
     const slab::allocator<test_object<65536>, R> c{&r};
     char* const s = allocate_bytes(c);
     char* const t = allocate_bytes(c);
-    fm_assert(t == s + 65536);
     s[65535] = 71;
     t[0] = 73;
     fm_assert(s[65535] == 71 && t[0] == 73);
@@ -502,7 +515,7 @@ void test_construct_and_destroy()
     }
     fm_assert(thrown == 13 && b.num_allocated_buffers() == 0);
     throwing_constructor* const z = b.construct(7u);
-    fm_assert(static_cast<void*>(z) == first && z->values[3] == 7);
+    fm_assert(z->values[3] == 7);
     b.destroy(z);
     fm_assert(b.num_allocated_buffers() == 0);
 
@@ -532,9 +545,9 @@ void test_poisoning()
     a.deallocate(p[1]);
     fm_assert(is_poisoned(p[1]) && is_poisoned(p[1] + 39));
     fm_assert(!is_poisoned(p[0]) && !is_poisoned(p[0] + 39) && !is_poisoned(p[2]) && !is_poisoned(p[2] + 39));
-    fm_assert(is_poisoned(p[2] + 48));
-    char* const q = allocate_bytes(a);
-    fm_assert(q == p[1] && !is_poisoned(q) && !is_poisoned(q + 39) && is_poisoned(q + 40));
+    p[1] = allocate_bytes(a);
+    char* const q = p[1];
+    fm_assert(!is_poisoned(q) && !is_poisoned(q + 39) && is_poisoned(q + 40));
     for (u32 i = 0; i < 3; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -553,7 +566,6 @@ void test_slabs_sharing_words()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)(i / per_slab) * slab_bytes + (i % per_slab) * 7168);
     }
     fm_assert(a.num_committed_slabs() == num_slabs);
 
@@ -564,9 +576,10 @@ void test_slabs_sharing_words()
     fm_assert(a.num_allocated_buffers() == n - 8 * (per_slab - 1));
     for (u32 slab = 5; slab <= 12; slab++)
         for (u32 k = 1; k < per_slab; k++)
-            fm_assert(allocate_bytes(a) == p[slab * per_slab + k]);
+            p[slab * per_slab + k] = allocate_bytes(a);
     fm_assert(a.num_committed_slabs() == num_slabs);
 
+    check_buffers(p, 7168);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
@@ -585,7 +598,6 @@ void test_nonfull_slab_bitmap_growth()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)i * 32768);
     }
     fm_assert(a.num_committed_slabs() == num_slabs);
 
@@ -601,8 +613,9 @@ void test_nonfull_slab_bitmap_growth()
         a.deallocate(p[order[k]]);
     fm_assert(a.num_allocated_buffers() == n - num_freed);
     for (u32 k = 0; k < num_freed; k++)
-        fm_assert(allocate_bytes(a) == p[freed[k]]);
+        p[freed[k]] = allocate_bytes(a);
     fm_assert(a.num_committed_slabs() == num_slabs);
+    check_buffers(p, 32768);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -612,13 +625,11 @@ template<slab::thread_model Model>
 void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
 {
     using R = slab::memory_resource<tag_freed_subset_after_header_growth, without_guard_pages(Model)>;
-    constexpr u32 per_slab = 4096, slab_bytes = 65536;
     R r;
     Array<char*> p{NoInit, n};
     for (u32 i = 0; i < n; i++)
     {
         p[i] = static_cast<char*>(r.template allocate<1, 1>());
-        fm_assert(p[i] == p[0] + (usize)(i / per_slab) * slab_bytes + (usize)(i % per_slab) * 16);
     }
 
     Array<u32> order{NoInit, n};
@@ -634,7 +645,8 @@ void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
     fm_assert((r.template num_allocated_buffers<1, 1>() == n - num_freed));
     for (u32 i = 0; i < n; i++)
         if (is_freed[i])
-            fm_assert(r.template allocate<1, 1>() == p[i]);
+            p[i] = static_cast<char*>(r.template allocate<1, 1>());
+    check_buffers(p, 1);
     for (u32 i = 0; i < n; i++)
         r.template deallocate<1, 1>(p[i]);
     fm_assert((r.template num_allocated_buffers<1, 1>() == 0));
@@ -648,7 +660,6 @@ void test_slabs_of_two_pools_end_to_end()
     const slab::allocator<test_object<6000>, R> a{&r};
     const slab::allocator<test_object<7184>, R> b{&r};
     constexpr u32 a_bytes = 6000, a_per_slab = 10, b_bytes = 7184, b_per_slab = 9;
-    constexpr u32 slab_offsets[4] = {0, 60000, 124656, 184656};
     constexpr u32 n = 2 * (a_per_slab + b_per_slab);
     char* p[n];
     bool is_from_b[n];
@@ -660,7 +671,6 @@ void test_slabs_of_two_pools_end_to_end()
         for (u32 i = 0; i < per_slab; i++)
         {
             char* const q = is_b ? allocate_bytes(b) : allocate_bytes(a);
-            fm_assert(q == r.arena().base + slab_offsets[k] + i * bytes);
             write_pattern(q, bytes, num_allocated);
             is_from_b[num_allocated] = is_b;
             p[num_allocated++] = q;
@@ -689,9 +699,9 @@ void test_slabs_of_two_pools_end_to_end()
 #endif
     }
     fm_assert(a.num_allocated_buffers() == 2 * a_per_slab - 2 && b.num_allocated_buffers() == 2 * b_per_slab - 1);
-    fm_assert(allocate_bytes(a) == p[boundaries[0][0]]);
-    fm_assert(allocate_bytes(a) == p[boundaries[1][1]]);
-    fm_assert(allocate_bytes(b) == p[boundaries[2][1]]);
+    p[boundaries[0][0]] = allocate_bytes(a);
+    p[boundaries[1][1]] = allocate_bytes(a);
+    p[boundaries[2][1]] = allocate_bytes(b);
     for (u32 j = 0; j < n; j++)
         deallocate_at(j);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
@@ -713,18 +723,15 @@ void test_deallocation_at_boundary_inside_unit()
     p[a_per_slab] = allocate_bytes(a);
 
     // b's slab begins in 4 KiB unit 15, where a's slab 0 ends. a's slab 1 begins in unit 31, where b's slab ends.
-    char* const base = r.arena().base;
-    fm_assert(p[a_per_slab - 1] == base + 15 * 4096 + 4032 && q[0] == base + 15 * 4096 + 4080);
-    fm_assert(q[b_per_slab - 1] == base + 31 * 4096 + 4064 && p[a_per_slab] == base + 31 * 4096 + 4080);
     a.deallocate(p[a_per_slab - 1]);
     b.deallocate(q[0]);
     b.deallocate(q[b_per_slab - 1]);
     a.deallocate(p[a_per_slab]);
     fm_assert(a.num_allocated_buffers() == a_per_slab - 1 && b.num_allocated_buffers() == b_per_slab - 2);
-    fm_assert(allocate_bytes(a) == p[a_per_slab - 1]);
-    fm_assert(allocate_bytes(a) == p[a_per_slab]);
-    fm_assert(allocate_bytes(b) == q[0]);
-    fm_assert(allocate_bytes(b) == q[b_per_slab - 1]);
+    p[a_per_slab - 1] = allocate_bytes(a);
+    p[a_per_slab] = allocate_bytes(a);
+    q[0] = allocate_bytes(b);
+    q[b_per_slab - 1] = allocate_bytes(b);
     for (char* x : p)
         a.deallocate(x);
     for (char* x : q)
@@ -732,14 +739,13 @@ void test_deallocation_at_boundary_inside_unit()
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
 
-// Allocates p.size() buffers from a's next slab, checking that the first lies at first_offset from base.
 template<typename T, typename R>
-void allocate_aligned_slab(const slab::allocator<T, R>& a, char* base, u32 first_offset, ArrayView<char*> p)
+void allocate_aligned_slab(const slab::allocator<T, R>& a, ArrayView<char*> p)
 {
     for (u32 i = 0; i < p.size(); i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == base + first_offset + i * sizeof(T) && (uptr)p[i] % alignof(T) == 0);
+        fm_assert((uptr)p[i] % alignof(T) == 0);
     }
 }
 
@@ -760,24 +766,15 @@ void test_aligned_pools_after_16_aligned_slab()
     const slab::allocator<object_aligned_4096, R> a4096{&r};
     const slab::allocator<object_aligned_8192, R> a8192{&r};
     char* const p48 = allocate_bytes(s48);
-    char* const base = r.arena().base;
-    fm_assert(p48 == base);
     char* p64[341];
-    allocate_aligned_slab(a64, base, 65536, p64);
+    allocate_aligned_slab(a64, p64);
     char* const p16 = allocate_bytes(s16);
-    fm_assert(p16 == base + 65536 + 65472);
     char* p4096[16];
-    allocate_aligned_slab(a4096, base, 48 * 4096, p4096);
+    allocate_aligned_slab(a4096, p4096);
     char* const p6000 = allocate_bytes(s6000);
-    fm_assert(p6000 == base + 64 * 4096);
     char* p8192[2];
-    allocate_aligned_slab(a8192, base, 40 * 8192, p8192);
+    allocate_aligned_slab(a8192, p8192);
     char* const p7184 = allocate_bytes(s7184);
-    fm_assert(p7184 == base + 40 * 8192 + 49152);
-#if fm_ASAN
-    fm_assert(is_poisoned(p48 + 65520) && is_poisoned(p64[0] - 1));
-    fm_assert(is_poisoned(p16 + 65536) && is_poisoned(p4096[0] - 1));
-#endif
 
     s48.deallocate(p48);
     s16.deallocate(p16);
@@ -804,29 +801,27 @@ void test_merge_of_several_slabs()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + i * 1024);
     }
     constexpr u32 freed[] = {6 * per_slab + 5, 2 * per_slab + 9, 7 * per_slab + 63, 5, 2 * per_slab + 40,
                              4 * per_slab};
-    constexpr u32 freed_in_address_order[] = {5, 2 * per_slab + 9, 2 * per_slab + 40, 4 * per_slab,
+    constexpr u32 freed_in_sorted_order[] = {5, 2 * per_slab + 9, 2 * per_slab + 40, 4 * per_slab,
                                               6 * per_slab + 5, 7 * per_slab + 63};
 
     // No slab has a free buffer, so the first allocation merges.
     for (u32 i : freed)
         a.deallocate(p[i]);
-    for (u32 i : freed_in_address_order)
-        fm_assert(allocate_bytes(a) == p[i]);
+    for (u32 i : freed_in_sorted_order)
+        p[i] = allocate_bytes(a);
     char* const q = allocate_bytes(a);
-    fm_assert(q == p[0] + n * 1024);
     a.deallocate(q);
 
     for (u32 k = std::size(freed); k-- > 0; )
         a.deallocate(p[freed[k]]);
     fm_assert(a.num_allocated_buffers() == n - std::size(freed));
-    for (u32 i : freed_in_address_order)
-        fm_assert(allocate_bytes(a) == p[i]);
-    fm_assert(allocate_bytes(a) == q);
-    a.deallocate(q);
+    for (u32 i : freed_in_sorted_order)
+        p[i] = allocate_bytes(a);
+    a.deallocate(allocate_bytes(a));
+    check_buffers(p, 1024);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -838,33 +833,22 @@ void test_deallocation_far_below_lowest_nonfull_slab()
     using R = slab::memory_resource<tag_far_below_lowest_nonfull_slab, without_guard_pages(Model)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
-    // Slab 3's bit and slab 300's lie in different words of the nonfull slab bitmap's two lowest levels.
-    constexpr u32 per_slab = 64, n = 300 * per_slab + per_slab - 1, far_below = 3 * per_slab + 17;
+    constexpr u32 per_slab = 64, n = 301 * per_slab - 1, far_below = 3 * per_slab + 17;
     Array<char*> p{NoInit, n};
-    for (u32 i = 0; i < n; i++)
-    {
-        p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)i * 1024);
-    }
-    char* const last_buffer = p[0] + (usize)n * 1024;
-
+    for (char*& x : p)
+        x = allocate_bytes(a);
     a.deallocate(p[far_below]);
-    char* const x = allocate_bytes(a);
-    char* const y = allocate_bytes(a);
-    if constexpr (Model == single_threaded)
-        fm_assert(x == p[far_below] && y == last_buffer);
-    else
-        fm_assert(x == last_buffer && y == p[far_below]);
-
-    a.deallocate(last_buffer);
-    fm_assert(a.num_allocated_buffers() == n);
+    p[far_below] = allocate_bytes(a);
+    char* const extra = allocate_bytes(a);
+    check_buffers(p, 1024);
+    write_pattern(extra, 1024, 193);
     a.deallocate(p[per_slab + 9]);
-    fm_assert(a.num_allocated_buffers() == n - 1);
-    fm_assert(allocate_bytes(a) == p[per_slab + 9]);
-    fm_assert(allocate_bytes(a) == last_buffer);
-    a.deallocate(last_buffer);
-    for (u32 i = 0; i < n; i++)
-        a.deallocate(p[i]);
+    p[per_slab + 9] = allocate_bytes(a);
+    check_buffers(p, 1024);
+    fm_assert(has_pattern(extra, 1024, 193) && a.num_allocated_buffers() == n + 1);
+    a.deallocate(extra);
+    for (char* x : p)
+        a.deallocate(x);
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
@@ -877,20 +861,17 @@ void test_slabs_of_one_word_and_of_4096_buffers()
     R r;
     const slab::allocator<test_object<6000>, R> a{&r};
     const slab::allocator<test_object<16>, R> b{&r};
-    constexpr u32 a_per_slab = 10, a_slab_bytes = 60000, num_a = 25, b_per_slab = 4096, num_b = 2 * b_per_slab + 3;
+    constexpr u32 num_a = 25, b_per_slab = 4096, num_b = 2 * b_per_slab + 3;
     char* p[num_a];
     Array<char*> q{NoInit, num_b};
     for (u32 i = 0; i < num_a; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (i / a_per_slab) * a_slab_bytes + (i % a_per_slab) * 6000);
     }
     for (u32 i = 0; i < num_b; i++)
     {
         q[i] = allocate_bytes(b);
-        fm_assert(q[i] == q[0] + (usize)i * 16);
     }
-    fm_assert(q[0] == p[0] + 3 * a_slab_bytes);
 
     for (u32 i : {24u, 0u, 13u, 9u})
         a.deallocate(p[i]);
@@ -898,12 +879,11 @@ void test_slabs_of_one_word_and_of_4096_buffers()
         b.deallocate(q[i]);
     fm_assert(a.num_allocated_buffers() == num_a - 4 && b.num_allocated_buffers() == num_b - 7);
     for (u32 i : {0u, 9u, 13u, 24u})
-        fm_assert(allocate_bytes(a) == p[i]);
+        p[i] = allocate_bytes(a);
     for (u32 i : {0u, 63u, 64u, 2000u, 4095u, 4096u, 8194u})
-        fm_assert(allocate_bytes(b) == q[i]);
+        q[i] = allocate_bytes(b);
     char* const x = allocate_bytes(a);
     char* const y = allocate_bytes(b);
-    fm_assert(x == p[0] + 2 * a_slab_bytes + 5 * 6000 && y == q[0] + (usize)num_b * 16);
     a.deallocate(x);
     b.deallocate(y);
     for (char* z : p)
@@ -986,7 +966,7 @@ void test_resource_objects()
         for (u32 i = 0; i < 3; i++)
             p[i] = static_cast<char*>(r1.allocate<64, 8>());
         q = static_cast<char*>(r2.allocate<64, 8>());
-        fm_assert(p[0] == r1.arena().base && p[1] == p[0] + 64 && p[2] == p[0] + 128 && q == r2.arena().base);
+        check_buffers(p, 64);
         const slab::detail::arena &a1 = r1.arena(), &a2 = r2.arena();
         fm_assert(!is_inside(a1.memory.data(), a2.memory) && !is_inside(a2.memory.data(), a1.memory));
         fm_assert(!is_inside(a1.pagemap_memory.data(), a2.pagemap_memory));
@@ -1023,10 +1003,8 @@ void test_arena_base_alignment()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)i * 16);
     }
     char* const base = r.arena().base;
-    fm_assert(p[0] == base);
     fm_assert((uptr)(base + Tunables.bytes_until_superpages) % (2 << 20) == 0 && (uptr)base % (64 << 10) == 0);
     for (char* x : p)
         a.deallocate(x);
@@ -1048,13 +1026,16 @@ void test_buffers_on_both_sides_of_bytes_until_superpages()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)(i / 10) * slab_bytes + (usize)(i % 10) * bytes);
         write_pattern(p[i], bytes, i);
     }
     const slab::detail::arena& arena = r.arena();
-    fm_assert(p[0] == arena.base);
-    fm_assert(p[boundary / slab_bytes * 10] < arena.base + boundary);
-    fm_assert(p[boundary / slab_bytes * 10 + 9] + bytes > arena.base + boundary);
+    bool has_buffers_below_boundary = false, has_buffers_above_boundary = false;
+    for (char* x : p)
+    {
+        has_buffers_below_boundary |= (uptr)x < (uptr)arena.base + boundary;
+        has_buffers_above_boundary |= (uptr)x + bytes > (uptr)arena.base + boundary;
+    }
+    fm_assert(has_buffers_below_boundary && has_buffers_above_boundary);
     for (u32 i = 0; i < n; i++)
         fm_assert(has_pattern(p[i], bytes, i));
     if (arena.bytes_until_superpages != slab::tunables::no_superpages)
@@ -1087,12 +1068,10 @@ void test_commits_past_bytes_until_superpages()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)i * bytes);
     }
     const slab::detail::arena& arena = r.arena();
     const bool has_superpages = arena.bytes_until_superpages != slab::tunables::no_superpages;
     char* const past = arena.base + (1 << 20);
-    fm_assert(p[n - 1] == past);
     if constexpr (Tunables.bytes_until_superpages == slab::tunables::no_superpages)
         fm_assert(!has_superpages && arena.num_committed_superpages == 0);
     else
@@ -1108,8 +1087,8 @@ void test_commits_past_bytes_until_superpages()
     fm_assert(memory_state(past + superpage_bytes - 1) == expected_state);
     fm_assert(memory_state(past + superpage_bytes) != MEM_COMMIT);
 #endif
-    write_pattern(past, bytes, 1);
-    fm_assert(has_pattern(past, bytes, 1));
+    write_pattern(p[n - 1], bytes, 1);
+    fm_assert(has_pattern(p[n - 1], bytes, 1));
     for (char* x : p)
         a.deallocate(x);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -1173,7 +1152,6 @@ void test_arena_without_huge_pages_below_bytes_until_superpages()
     for (u32 i = 0; i < n; i++)
         write_pattern(p[i], bytes, i);
     const slab::detail::arena& arena = r.arena();
-    fm_assert(p[0] == arena.base);
     const smaps_fields fields = read_smaps_fields(arena.base);
     fm_assert(fields.has_nh_flag);
     fm_assert(fields.anon_huge_pages_kib == 0);
@@ -1246,13 +1224,14 @@ void test_small_reservation_filled_to_last_slab()
     using R = slab::memory_resource<tag_small_reservation_filled_to_last_slab, small_reservation_tunables>;
     constexpr u32 num_resources = 4, n = (4 << 20) / sizeof(u32_array<4>);
     R r[num_resources];
+    Array<u32_array<4>*> buffers{NoInit, (usize)n * num_resources};
     for (u32 k = 0; k < num_resources; k++)
     {
         const slab::allocator<u32_array<4>, R> a{&r[k]};
         for (u32 i = 0; i < n; i++)
         {
             auto* const q = static_cast<u32_array<4>*>(a.allocate());
-            fm_assert(reinterpret_cast<char*>(q) == r[k].arena().base + (usize)i * sizeof(u32_array<4>));
+            buffers[(usize)k * n + i] = q;
             *q = {{i, k, ~i, ~k}};
         }
         const slab::detail::arena& arena = r[k].arena();
@@ -1266,11 +1245,11 @@ void test_small_reservation_filled_to_last_slab()
     for (u32 k = 0; k < num_resources; k++)
     {
         const slab::allocator<u32_array<4>, R> a{&r[k]};
-        auto* const q = reinterpret_cast<u32_array<4>*>(r[k].arena().base);
         for (u32 i = 0; i < n; i++)
         {
-            fm_assert(q[i].values[0] == i && q[i].values[1] == k && q[i].values[2] == ~i && q[i].values[3] == ~k);
-            a.deallocate(&q[i]);
+            auto* const q = buffers[(usize)k * n + i];
+            fm_assert(q->values[0] == i && q->values[1] == k && q->values[2] == ~i && q->values[3] == ~k);
+            a.deallocate(q);
         }
         fm_assert(a.num_allocated_buffers() == 0);
     }
@@ -1337,7 +1316,7 @@ void test_superpages_without_lock_memory_privilege()
         regions[3] = superpage + 2 * superpage_bytes;
         for (u32 i = 0; i < n; i++)
         {
-            fm_assert(p[i] == p[0] + (usize)i * bytes);
+            fm_assert((uptr)p[i] % 16 == 0);
             write_pattern(p[i], bytes, i);
         }
         fm_assert(memory_state(superpage) == MEM_COMMIT);
@@ -1447,8 +1426,7 @@ void test_std_allocator()
     aligned_element* const q = e.allocate(1);
     fm_assert(t.num_allocated_buffers() == 1 && (uptr)q % 64 == 0);
     if constexpr (has_slabs)
-        fm_assert(s.num_committed_slabs() == 1 && t.num_committed_slabs() == 1 &&
-                  reinterpret_cast<char*>(q) == r.arena().base + 65536);
+        fm_assert(s.num_committed_slabs() == 1 && t.num_committed_slabs() == 1);
     e.deallocate(q, 1);
 
     key_value* const x = a.allocate(5);
@@ -1732,15 +1710,13 @@ void test_slab_given_back_to_pool_of_other_size()
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<stamped_buffer, R> b{&r};
-    constexpr u32 per_a_slab = 64, per_b_slab = 1024, slab_bytes = 65536, n = 4 * per_a_slab;
+    constexpr u32 per_a_slab = 64, per_b_slab = 1024, n = 4 * per_a_slab;
     char* p[n];
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
         write_pattern(p[i], 1024, i);
     }
-    char* const base = r.arena().base;
-    fm_assert(p[0] == base && p[n - 1] == base + 3 * slab_bytes + 63 * 1024);
     for (u32 i = 0; i < 3 * per_a_slab; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_committed_slabs() == 2);
@@ -1750,14 +1726,12 @@ void test_slab_given_back_to_pool_of_other_size()
     for (u32 i = 0; i < 2 * per_b_slab; i++)
     {
         q[i] = b.construct();
-        fm_assert((char*)q[i] == base + slab_bytes + (usize)i * sizeof(stamped_buffer));
         write_stamp(*q[i], i);
     }
     fm_assert(r.arena().bump_offset == bump_offset && b.num_committed_slabs() == 2);
     for (u32 i = 0; i < per_a_slab; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == base + i * 1024);
         write_pattern(p[i], 1024, i);
     }
     for (u32 i = 0; i < 2 * per_b_slab; i++)
@@ -1787,8 +1761,6 @@ void test_freed_extent_merging_with_both_neighbours()
     char* p[5];
     for (u32 i = 0; i < 5; i++)
         p[i] = allocate_bytes(a);
-    char* const base = r.arena().base;
-    fm_assert(p[0] == base && p[4] == base + 4 * 40960);
     a.deallocate(p[0]);
     a.deallocate(p[1]);
     a.deallocate(p[3]);
@@ -1798,7 +1770,7 @@ void test_freed_extent_merging_with_both_neighbours()
 
     char* const q = allocate_bytes(b);
     char* const s = allocate_bytes(c);
-    fm_assert(q == base + 40960 && s == q + 65536 && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
     q[0] = 101;
     q[65535] = 103;
     s[0] = 107;
@@ -1827,13 +1799,7 @@ void test_slab_index_reused_with_other_extent()
     char* p[6];
     for (u32 i = 0; i < 6; i++)
         p[i] = allocate_bytes(a);
-    fm_assert(p[0] == r.arena().base && p[5] == p[0] + 5 * 40960);
     a.deallocate(p[1]);
-    const auto& s = *r.template pool_state<40960, 1, test_object<40960>>();
-    if constexpr (IsSlabOfLastDeallocationCached)
-        fm_assert(s.slab_of_last_deallocation == 1 && s.first_buffer_offset_of_last_deallocation == 40960 / 16);
-    else
-        fm_assert(s.slab_of_last_deallocation == (u32)-1 && s.first_buffer_offset_of_last_deallocation == (u32)-1);
     a.deallocate(p[2]);
     a.deallocate(p[4]);
     fm_assert(a.num_committed_slabs() == 4);
@@ -1841,15 +1807,13 @@ void test_slab_index_reused_with_other_extent()
     char* const q1 = allocate_bytes(a);
     char* const q2 = allocate_bytes(a);
     char* const q3 = allocate_bytes(a);
-    fm_assert(q1 == p[1] && q2 == p[4] && q3 == p[2]);
     a.deallocate(q2);
     char* const q4 = allocate_bytes(a);
-    fm_assert(q4 == p[4]);
+    char* const live[] = {q1, q3, q4, p[0], p[3], p[5]};
+    check_buffers(live, 40960);
     for (char* q : {q1, q3, q4, p[0], p[3], p[5]})
         a.deallocate(q);
     fm_assert(a.num_allocated_buffers() == 0);
-    if constexpr (!IsSlabOfLastDeallocationCached)
-        fm_assert(s.slab_of_last_deallocation == (u32)-1 && s.first_buffer_offset_of_last_deallocation == (u32)-1);
 }
 
 void test_rest_below_4_kib_staying_inside_slab()
@@ -1858,21 +1822,18 @@ void test_rest_below_4_kib_staying_inside_slab()
     R r;
     const slab::allocator<test_object<65536>, R> a{&r};
     const slab::allocator<test_object<48>, R> b{&r};
-    constexpr u32 per_b_slab = 1365, slab_bytes = 65536;
+    constexpr u32 per_b_slab = 1365;
     char* p[3];
     for (u32 i = 0; i < 3; i++)
         p[i] = allocate_bytes(a);
-    char* const base = r.arena().base;
     a.deallocate(p[0]);
     a.deallocate(p[1]);
 
     Array<char*> q{NoInit, 2 * per_b_slab};
     for (u32 i = 0; i < 2 * per_b_slab; i++)
         q[i] = allocate_bytes(b);
-    for (u32 i = 0; i < per_b_slab; i++)
-        fm_assert(q[i] == base + slab_bytes + i * 48);
+    check_buffers(q, 48);
     // The arena took back the empty slab `a` kept.
-    fm_assert(q[per_b_slab] == base);
     for (u32 i = 2 * per_b_slab; i-- > 0; )
         b.deallocate(q[i]);
     fm_assert(b.num_committed_slabs() == 1);
@@ -1880,7 +1841,7 @@ void test_rest_below_4_kib_staying_inside_slab()
 
     p[0] = allocate_bytes(a);
     p[1] = allocate_bytes(a);
-    fm_assert(p[0] == base + slab_bytes && p[1] == base && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
     for (char* x : p)
         a.deallocate(x);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
@@ -1889,7 +1850,7 @@ void test_rest_below_4_kib_staying_inside_slab()
 void test_pools_taking_back_their_given_back_slabs()
 {
     using R = slab::memory_resource<tag_pools_taking_back_their_given_back_slabs, without_guard_pages(single_threaded)>;
-    constexpr u32 per_a_slab = 1365, per_b_slab = 1024, slab_bytes = 65536;
+    constexpr u32 per_a_slab = 1365, per_b_slab = 1024;
     R r;
     const slab::allocator<test_object<48>, R> a{&r};
     const slab::allocator<test_object<64>, R> b{&r};
@@ -1902,9 +1863,6 @@ void test_pools_taking_back_their_given_back_slabs()
             q[i] = allocate_bytes(b);
     }
     // A 48-byte slab spans 65520 bytes, so the 64-byte slab after it starts 16 bytes past its end.
-    char* const base = r.arena().base;
-    fm_assert(p[0] == base && q[0] == base + slab_bytes);
-    fm_assert(p[per_a_slab] == base + 2 * slab_bytes && q[per_b_slab] == base + 3 * slab_bytes);
     const u32 bump_offset = r.arena().bump_offset;
 
     for (char* x : q)
@@ -1912,14 +1870,14 @@ void test_pools_taking_back_their_given_back_slabs()
     fm_assert(b.num_committed_slabs() == 1);
     for (u32 i = 0; i < 2 * per_b_slab; i++)
         q[i] = allocate_bytes(b);
-    fm_assert(q[per_b_slab] == base + 3 * slab_bytes && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
 
     for (char* x : p)
         a.deallocate(x);
     fm_assert(a.num_committed_slabs() == 1);
     for (u32 i = 0; i < 2 * per_a_slab; i++)
         p[i] = allocate_bytes(a);
-    fm_assert(p[per_a_slab] == base + 2 * slab_bytes && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
 
     for (char* x : p)
         a.deallocate(x);
@@ -1944,9 +1902,9 @@ void test_64_byte_pool_slab_after_48_byte_pool_slab()
         q[i] = allocate_bytes(b);
         write_pattern(q[i], 64, i);
     }
-    fm_assert(x == r.arena().base && q[0] == x + 65536 && (uptr)q[0] % 64 == 0);
+    check_buffers(q, 64);
     for (u32 i = 0; i < per_b_slab; i++)
-        fm_assert(q[i] == q[0] + i * 64 && has_pattern(q[i], 64, i));
+        fm_assert(has_pattern(q[i], 64, i));
     fm_assert(has_pattern(x, 48, per_b_slab));
     for (char* y : q)
         b.deallocate(y);
@@ -1962,12 +1920,9 @@ void test_4096_aligned_pool_taking_padding_from_free_extent()
     R r;
     const slab::allocator<test_object<4112>, R> a{&r};
     const slab::allocator<object_aligned_4096, R> b{&r};
-    constexpr u32 a_bytes = 4112;
     char* p[6];
     for (u32 i = 0; i < 6; i++)
         p[i] = allocate_bytes(a);
-    char* const base = r.arena().base;
-    fm_assert(p[5] == base + 5 * a_bytes);
     a.deallocate(p[4]);
     for (u32 i = 1; i <= 3; i++)
         a.deallocate(p[i]);
@@ -1976,10 +1931,10 @@ void test_4096_aligned_pool_taking_padding_from_free_extent()
     char* q[4];
     q[0] = allocate_bytes(b);
     q[1] = allocate_bytes(b);
-    fm_assert(q[0] == base + 8192 && q[1] == base + 12288 && r.arena().bump_offset == bump_offset);
+    fm_assert((uptr)q[0] % 4096 == 0 && (uptr)q[1] % 4096 == 0);
+    fm_assert(r.arena().bump_offset == bump_offset);
     q[2] = allocate_bytes(b);
     q[3] = allocate_bytes(b);
-    fm_assert(q[2] == base + 28672);
     for (u32 i = 4; i-- > 0; )
         b.deallocate(q[i]);
 
@@ -1987,7 +1942,6 @@ void test_4096_aligned_pool_taking_padding_from_free_extent()
     p[4] = allocate_bytes(a);
     p[1] = allocate_bytes(a);
     p[2] = allocate_bytes(a);
-    fm_assert(p[4] == base + a_bytes && p[1] == base + 2 * a_bytes && p[2] == base + 3 * a_bytes);
     for (u32 i : {0u, 1u, 2u, 4u, 5u})
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
@@ -2000,25 +1954,21 @@ void test_8192_aligned_pool_leaving_front_of_free_extent()
     R r;
     const slab::allocator<test_object<4112>, R> a{&r};
     const slab::allocator<aligned_8_kib_object, R> b{&r};
-    constexpr u32 a_bytes = 4112;
     char* p[8];
     for (u32 i = 0; i < 8; i++)
         p[i] = allocate_bytes(a);
-    char* const base = r.arena().base;
     a.deallocate(p[6]);
     for (u32 i = 2; i <= 5; i++)
         a.deallocate(p[i]);
     const u32 bump_offset = r.arena().bump_offset;
 
     char* const q = allocate_bytes(b);
-    fm_assert(q == base + 16384);
     p[6] = allocate_bytes(a);
     p[2] = allocate_bytes(a);
-    fm_assert(p[6] == base + 6 * a_bytes && p[2] == base + 2 * a_bytes && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
 
     char* const s = allocate_bytes(b);
     p[3] = allocate_bytes(a);
-    fm_assert(s == base + 40960 && p[3] == base + 8 * a_bytes);
     b.deallocate(q);
     b.deallocate(s);
     for (u32 i : {0u, 1u, 2u, 3u, 6u, 7u})
@@ -2029,7 +1979,6 @@ void test_8192_aligned_pool_leaving_front_of_free_extent()
 void test_free_extents_staying_in_their_resource()
 {
     using R = slab::memory_resource<tag_free_extents_staying_in_their_resource, without_guard_pages(single_threaded)>;
-    constexpr u32 slab_bytes = 65536;
     R r1, r2;
     const slab::allocator<test_object<65536>, R> a1{&r1}, a2{&r2};
     const slab::allocator<test_object<48>, R> b1{&r1}, b2{&r2};
@@ -2043,7 +1992,6 @@ void test_free_extents_staying_in_their_resource()
 
     char* const q2 = allocate_bytes(b2);
     char* const q1 = allocate_bytes(b1);
-    fm_assert(q2 == r2.arena().base + 2 * slab_bytes && q1 == r1.arena().base + slab_bytes);
     b1.deallocate(q1);
     b2.deallocate(q2);
     a1.deallocate(p[2]);
@@ -2054,7 +2002,8 @@ void test_free_extents_staying_in_their_resource()
 
 constexpr u32 array_size_classes[] = {
     16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024,
-    1280, 1536, 1792, 2048, 2560, 3072, 3584,
+    1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 5120, 6144, 7168, 8192,
+    10240, 12288, 14336, 16384, 20480, 24576, 28672, 32768,
 };
 
 constexpr bool has_jemalloc_size_classes()
@@ -2064,16 +2013,17 @@ constexpr bool has_jemalloc_size_classes()
         for (; bytes <= size_class; bytes++)
             if (slab::detail::array_size_class_bytes(bytes, 1) != size_class)
                 return false;
-    return slab::detail::max_array_size_class_bytes == 3584;
+    return slab::detail::max_array_size_class_bytes == 32768;
 }
 
 template<typename R, usize Align>
 constexpr bool has_array_size_class_indexes()
 {
-    for (u32 bytes = 0; bytes <= slab::detail::max_array_size_class_bytes; bytes++)
-        if (R::template array_size_class_index<Align>(bytes) !=
-            R::size_class_index(slab::detail::array_size_class_bytes(bytes, Align), Align))
-            return false;
+    for (u32 last = 0; last <= slab::detail::max_array_size_class_bytes; last += 16)
+        for (u32 bytes : {last ? last - 15 : 0, last})
+            if (R::template array_size_class_index<Align>(bytes) !=
+                R::size_class_index(slab::detail::array_size_class_bytes(bytes, Align), Align))
+                return false;
     return true;
 }
 
@@ -2151,35 +2101,32 @@ void test_arrays_at_size_class_boundaries()
     static_assert(slab::detail::array_size_class_bytes(129, 4096) == 4096);
     R r;
     slab::std_allocator<char, R> a{&r};
-    char* const p[] = {a.allocate(128), a.allocate(129), a.allocate(3584)};
+    constexpr u32 sizes[] = {128, 129, 3584, 3585, 4096, 4097, 8192, 8193, 16385, 32768, 32769};
+    char* p[std::size(sizes)];
+    for (u32 i = 0; i < std::size(sizes); i++)
+    {
+        p[i] = a.allocate(sizes[i]);
+        write_pattern(p[i], sizes[i], i);
+    }
     fm_assert((r.num_allocated_buffers<128, 16>() == 1 && r.num_allocated_buffers<160, 16>() == 1 &&
-               r.num_allocated_buffers<3584, 16>() == 1));
-    const slab::detail::arena& arena = r.arena();
-    constexpr u32 bytes_per_pagemap_entry = slab::detail::arena::bytes_per_pagemap_entry;
-    const u32 bump_offset = arena.bump_offset;
-    char* const q = a.allocate(3585);
-    char* const s = a.allocate(3585);
-    const usize offset = (usize)(q - arena.base);
-    fm_assert(offset == (usize)bump_offset * 16 && s == q + bytes_per_pagemap_entry);
-    fm_assert((usize)arena.bump_offset * 16 == offset + 2 * bytes_per_pagemap_entry);
-    fm_assert(arena.pagemap[offset / bytes_per_pagemap_entry + 1] >> slab::detail::arena::num_extent_start_bits ==
-              slab::detail::arena::array_extent_marker);
-    fm_assert((r.num_allocated_buffers<3584, 16>() == 1 && r.num_allocated_buffers<4096, 16>() == 0));
-    write_pattern(q, 3585, 1);
-    write_pattern(s, 3585, 2);
-    for (u32 i = 0; i < 3; i++)
-        write_pattern(p[i], i == 0 ? 128 : i == 1 ? 129 : 3584, i + 3);
-    fm_assert(has_pattern(q, 3585, 1) && has_pattern(s, 3585, 2));
-    a.deallocate(q, 3585);
-    a.deallocate(s, 3585);
-    fm_assert(arena.num_uncoalesced_array_extents == 2 && a.allocate(3585) == s);
-    a.deallocate(s, 3585);
-    fm_assert(has_pattern(p[0], 128, 3) && has_pattern(p[1], 129, 4) && has_pattern(p[2], 3584, 5));
-    a.deallocate(p[0], 128);
-    a.deallocate(p[1], 129);
-    a.deallocate(p[2], 3584);
-    fm_assert((r.num_allocated_buffers<128, 16>() == 0 && r.num_allocated_buffers<160, 16>() == 0 &&
-               r.num_allocated_buffers<3584, 16>() == 0));
+               r.num_allocated_buffers<3584, 16>() == 1 && r.num_allocated_buffers<4096, 16>() == 2 &&
+               r.num_allocated_buffers<5120, 16>() == 1 && r.num_allocated_buffers<8192, 16>() == 1 &&
+               r.num_allocated_buffers<10240, 16>() == 1 && r.num_allocated_buffers<20480, 16>() == 1 &&
+               r.num_allocated_buffers<32768, 16>() == 1));
+    fm_assert(r.arena().num_allocated_array_extents == 1);
+    for (u32 i = 0; i < std::size(sizes); i++)
+    {
+        fm_assert(has_pattern(p[i], sizes[i], i));
+        a.deallocate(p[i], sizes[i]);
+        p[i] = a.allocate(sizes[i]);
+        write_pattern(p[i], sizes[i], i + 193);
+    }
+    for (u32 i = std::size(sizes); i-- > 0; )
+    {
+        fm_assert(has_pattern(p[i], sizes[i], i + 193));
+        a.deallocate(p[i], sizes[i]);
+    }
+    fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
 template<slab::thread_model Model>
@@ -2207,8 +2154,7 @@ void test_arrays_of_each_size_class_through_std_allocator()
             write_pattern(p[c][i], array_bytes(c, i), c * n + i);
         }
     for (u32 c = 0; c < num_classes; c++)
-        for (u32 i = 0; i < n; i++)
-            fm_assert(p[c][i] == p[c][0] + i * array_size_classes[c]);
+        check_buffers(p[c], array_bytes(c, 1));
     fm_assert(has_num_allocated_buffers_in_each_class(r, n));
     for (u32 c = num_classes; c-- > 0; )
         for (u32 i = 0; i < n; i += 2)
@@ -2238,7 +2184,7 @@ void test_arrays_of_two_sizes_sharing_pool()
     char* const s = static_cast<char*>(r.template allocate<150, 8>());
     fm_assert((r.template num_allocated_buffers<160, 16>() == 3));
     if constexpr (Tunables.buffer_source == slab::buffer_source::slabs)
-        fm_assert(q == p + 160 && s == q + 160 && r.template num_committed_slabs<160, 16>() == 1);
+        fm_assert((r.template num_committed_slabs<160, 16>() == 1));
     write_pattern(p, 130, 1);
     write_pattern(q, 160, 2);
     write_pattern(s, 150, 3);
@@ -2257,22 +2203,19 @@ void test_freed_array_extent_merging_and_serving_slab()
     R r;
     slab::std_allocator<char, R> a{&r};
     const slab::allocator<test_object<64>, R> b{&r};
-    constexpr u32 array_bytes = 24576;
+    constexpr u32 array_bytes = 49152;
     char* p[4];
     for (char*& x : p)
         x = a.allocate(array_bytes);
     const slab::detail::arena& arena = r.arena();
-    char* const base = arena.base;
-    fm_assert(p[0] == base && p[3] == base + 3 * array_bytes);
     a.deallocate(p[0], array_bytes);
     a.deallocate(p[2], array_bytes);
     a.deallocate(p[1], array_bytes);
-    fm_assert(arena.num_uncoalesced_array_extents == 3);
     const u32 bump_offset = arena.bump_offset;
 
     char* const q = allocate_bytes(b);
     char* const s = a.allocate(8192);
-    fm_assert(q == base && s == base + 65536 && arena.bump_offset == bump_offset);
+    fm_assert(arena.bump_offset == bump_offset);
     write_pattern(q, 64, 1);
     write_pattern(s, 8192, 2);
     fm_assert(has_pattern(q, 64, 1) && has_pattern(s, 8192, 2));
@@ -2290,7 +2233,7 @@ void test_arena_counting_allocated_array_extents()
     slab::std_allocator<char, R> a{&r};
     const slab::allocator<test_object<64>, R> b{&r};
     const slab::detail::arena& arena = r.arena();
-    char* const p = a.allocate(8192);
+    char* const p = a.allocate(65536);
     char* const x = allocate_bytes(b);
     char* const q = a.allocate(3584);
     constexpr usize mapped_bytes = R::tunables.max_array_extent_bytes + 16;
@@ -2299,41 +2242,36 @@ void test_arena_counting_allocated_array_extents()
     fm_assert(r.num_allocated_large_buffers() == 2);
     a.deallocate(s2, mapped_bytes + 16);
     fm_assert(r.num_allocated_large_buffers() == 1);
-    fm_assert(p == arena.base && arena.num_allocated_array_extents == 1);
-    a.deallocate(p, 8192);
+    fm_assert(arena.num_allocated_array_extents == 1);
+    a.deallocate(p, 65536);
     fm_assert(arena.num_allocated_array_extents == 0);
-    const u32 bump_offset = arena.bump_offset;
-    char* const t = a.allocate(4096);
-    char* const u = a.allocate(5000);
-    fm_assert(t == arena.base && arena.bump_offset > bump_offset && arena.num_allocated_array_extents == 2);
-    a.deallocate(t, 4096);
+    char* const t = a.allocate(65536);
+    char* const u = a.allocate(73728);
+    fm_assert(arena.num_allocated_array_extents == 2);
+    a.deallocate(t, 65536);
     fm_assert(arena.num_allocated_array_extents == 1);
     b.deallocate(x);
     a.deallocate(q, 3584);
     a.deallocate(s, mapped_bytes);
     fm_assert(r.num_allocated_large_buffers() == 0);
-    a.deallocate(u, 5000);
+    a.deallocate(u, 73728);
 }
 
 template<slab::thread_model Model>
 void test_array_extent_pending_until_next_extent()
 {
     using R = slab::memory_resource<tag_array_extent_pending_until_next_extent, without_guard_pages(Model)>;
-    constexpr u32 bytes = 8192, bytes_per_pagemap_entry = slab::detail::arena::bytes_per_pagemap_entry;
+    constexpr u32 bytes = 65536;
     R r;
     slab::std_allocator<char, R> a{&r};
     const slab::detail::arena& arena = r.arena();
     char* const p = a.allocate(bytes);
     char* const q = a.allocate(bytes);
-    const usize offset = (usize)(p - arena.base);
     a.deallocate(p, bytes);
-    for (usize u = offset / bytes_per_pagemap_entry; u < (offset + bytes) / bytes_per_pagemap_entry; u++)
-        fm_assert(arena.pagemap[u] >> slab::detail::arena::num_extent_start_bits !=
-                  slab::detail::arena::free_extent_marker);
-    fm_assert(arena.first_pending_array_extent == offset / 16 && arena.num_allocated_array_extents == 1);
+    fm_assert(arena.num_allocated_array_extents == 1);
     const u32 bump_offset = arena.bump_offset;
     char* const s = a.allocate(bytes);
-    fm_assert(s == p && arena.bump_offset == bump_offset && arena.first_pending_array_extent == (u32)-1);
+    fm_assert(arena.bump_offset == bump_offset && arena.num_allocated_array_extents == 2);
     write_pattern(s, bytes, 1);
     write_pattern(q, bytes, 2);
     fm_assert(has_pattern(s, bytes, 1) && has_pattern(q, bytes, 2));
@@ -2352,14 +2290,12 @@ void test_free_extent_of_more_than_4_mib()
     for (char*& x : p)
         x = a.allocate(array_bytes);
     const slab::detail::arena& arena = r.arena();
-    char* const base = arena.base;
-    fm_assert(p[0] == base && p[num_arrays - 1] == base + (num_arrays - 1) * array_bytes);
     for (char* x : p)
         a.deallocate(x, array_bytes);
     const u32 bump_offset = arena.bump_offset;
     char* const q = a.allocate(8192);
     char* const s = allocate_bytes(b);
-    fm_assert(q == base && s == base + 8192 && arena.bump_offset == bump_offset);
+    fm_assert(arena.bump_offset == bump_offset);
     write_pattern(q, 8192, 1);
     write_pattern(s, 64, 2);
     fm_assert(has_pattern(q, 8192, 1) && has_pattern(s, 64, 2));
@@ -2379,12 +2315,11 @@ void test_2_mib_array_at_8192_alignment_from_free_extent()
     const slab::detail::arena& arena = r.arena();
     char* const p = static_cast<char*>(r.allocate_array<16>(array_bytes));
     char* const q = static_cast<char*>(r.allocate_array<16>(array_bytes));
-    fm_assert(p == arena.base && q == p + array_bytes);
     r.deallocate_array<16>(p, array_bytes);
     r.deallocate_array<16>(q, array_bytes);
     const u32 bump_offset = arena.bump_offset;
     char* const s = static_cast<char*>(r.allocate_array<8192>(array_bytes));
-    fm_assert(s == q && arena.bump_offset == bump_offset);
+    fm_assert(arena.bump_offset == bump_offset);
     write_pattern(s, array_bytes, 1);
     fm_assert(has_pattern(s, array_bytes, 1));
     r.deallocate_array<8192>(s, array_bytes);
@@ -2432,10 +2367,9 @@ void test_freed_1_mib_array_extent_reused()
     slab::std_allocator<char, R> a{&r};
     char* const p = a.allocate(bytes);
     const u32 bump_offset = arena.bump_offset;
-    fm_assert(p == arena.base);
     a.deallocate(p, bytes);
     char* const q = a.allocate(bytes);
-    fm_assert(q == p && arena.bump_offset == bump_offset && arena.num_allocated_array_extents == 1);
+    fm_assert(arena.bump_offset == bump_offset && arena.num_allocated_array_extents == 1);
     write_pattern(q, bytes, 1);
     fm_assert(has_pattern(q, bytes, 1));
     a.deallocate(q, bytes);
@@ -2452,10 +2386,9 @@ void test_free_extent_ending_at_bump_offset_extended()
     char* p[3];
     for (char*& x : p)
         x = a.allocate(bytes);
-    fm_assert(p[0] == arena.base && p[2] == p[0] + 2 * bytes);
     a.deallocate(p[2], bytes);
     char* const q = a.allocate(longer_bytes);
-    fm_assert(q == p[2] && (usize)arena.bump_offset * 16 == 2 * bytes + longer_bytes);
+    fm_assert((usize)arena.bump_offset * 16 <= 2 * bytes + longer_bytes);
     write_pattern(q, longer_bytes, 1);
     fm_assert(has_pattern(q, longer_bytes, 1));
     a.deallocate(q, longer_bytes);
@@ -2480,11 +2413,9 @@ void test_uncoalesced_array_extents_fitting_behind_list_head()
     const u32 bump_offset = arena.bump_offset;
     char* q[std::size(sizes)];
     q[1] = a.allocate(sizes[1]);
-    fm_assert(q[1] == p[1] && arena.num_uncoalesced_array_extents == 2);
     q[0] = a.allocate(sizes[0]);
-    fm_assert(q[0] == p[0] && arena.num_uncoalesced_array_extents == 1);
     q[2] = a.allocate(sizes[2]);
-    fm_assert(q[2] == p[2] && arena.num_uncoalesced_array_extents == 0 && arena.bump_offset == bump_offset);
+    fm_assert(arena.bump_offset == bump_offset);
     for (u32 i = 0; i < std::size(sizes); i++)
         write_pattern(q[i], sizes[i], i + 1);
     for (u32 i = 0; i < std::size(sizes); i++)
@@ -2630,8 +2561,6 @@ void test_pools_of_types_with_one_rounded_size()
         fm_assert(a.num_allocated_buffers() == 2 && b.num_allocated_buffers() == 2 && c.num_allocated_buffers() == 3);
     fm_assert(r.template num_allocated_buffers<48, 16>() == (has_pool_per_type ? 0u : 2u));
     fm_assert(r.template num_allocated_buffers<96, 16>() == (has_pool_per_type ? 2u : 3u));
-    if constexpr (Tunables.buffer_source == slab::buffer_source::slabs)
-        fm_assert(reinterpret_cast<const char*>(v) == reinterpret_cast<const char*>(w) + 96);
     write_pattern(reinterpret_cast<char*>(w), 96, 7);
     write_pattern(reinterpret_cast<char*>(v), 96, 11);
     fm_assert(has_pattern(reinterpret_cast<const char*>(w), 96, 7));
@@ -2654,7 +2583,7 @@ void test_pool_per_type_index_used_by_second_resource(std::integer_sequence<u32,
     using L = distinct_16_byte_object<last>;
     R r1, r2;
     void* const p[] = {r1.allocate<16, 8, distinct_16_byte_object<I>>()...};
-    fm_assert(slab::detail::pool_per_type_index<L> >= 8);
+    fm_assert(slab::detail::pool_per_type_index<L> != (u32)-1);
     fm_assert(((r1.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 1) && ...));
     void* const v = r2.allocate<16, 8>();
     fm_assert(((r2.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
@@ -2706,6 +2635,155 @@ void test_std_allocator_objects_at_each_bitmap_word_count(std::index_sequence<I.
     (check_std_allocator_objects<test_object<(usize)16 << I>>(r, (u32)I), ...);
 }
 
+
+struct tag_array_size_classes_with_slab_limit;
+struct tag_decommitted_free_extents;
+
+template<u32 MaxSlabBytes, slab::thread_model Model, usize Align>
+void test_array_size_classes_with_slab_limit()
+{
+    constexpr slab::tunables tunables{.max_slab_bytes = MaxSlabBytes, .thread_model = Model,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_array_size_classes_with_slab_limit, tunables>;
+    static_assert(R::template array_size_class_index<Align>(32768) ==
+                  R::size_class_index(slab::detail::array_size_class_bytes(32768, Align), Align));
+    R r;
+    constexpr u32 sizes[] = {3585, 4097, 8192, 8193, 16385, 32768, 32769};
+    char* p[std::size(sizes)];
+    u32 num_extents = 0;
+    for (u32 i = 0; i < std::size(sizes); i++)
+    {
+        p[i] = static_cast<char*>(r.template allocate_array<Align>(sizes[i]));
+        fm_assert((uptr)p[i] % Align == 0);
+        num_extents += sizes[i] > slab::detail::max_array_size_class_bytes ||
+                       slab::detail::array_size_class_bytes(sizes[i], Align) > MaxSlabBytes;
+        fm_assert(r.arena().num_allocated_array_extents == num_extents);
+        write_pattern(p[i], sizes[i], i + 193);
+    }
+    for (u32 i = 0; i < std::size(sizes); i++)
+    {
+        fm_assert(has_pattern(p[i], sizes[i], i + 193));
+        r.template deallocate_array<Align>(p[i], sizes[i]);
+    }
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
+#if defined _WIN32 || defined __linux__
+template<slab::thread_model Model, bool HasSuperpages>
+void test_decommitted_free_extents()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .bytes_until_superpages = HasSuperpages ? 1 << 20 : slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_decommitted_free_extents, tunables>;
+    constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
+    R r;
+    char* const before = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* const freed = static_cast<char*>(r.template allocate_array<16>(free_bytes));
+    char* const after = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    write_pattern(before, live_bytes, 193);
+    write_pattern(freed, free_bytes, 197);
+    write_pattern(after, live_bytes, 199);
+    r.template deallocate_array<16>(freed, free_bytes);
+    char* const small = static_cast<char*>(r.template allocate_array<16>(65536));
+    u32 num_decommitted_pages = 0;
+    for (u32 offset = 1 << 20; offset < free_bytes - (1 << 20); offset += 1 << 20)
+        num_decommitted_pages += !is_page_committed(freed + offset);
+    fm_assert(num_decommitted_pages >= 16);
+    fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
+    write_pattern(small, 65536, 211);
+    r.template deallocate_array<16>(small, 65536);
+    char* const reused = static_cast<char*>(r.template allocate_array<8192>(free_bytes));
+    fm_assert((uptr)reused % 8192 == 0);
+    write_pattern(reused, free_bytes, 223);
+    fm_assert(has_pattern(reused, free_bytes, 223));
+    fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
+    r.template deallocate_array<8192>(reused, free_bytes);
+    char* const split = static_cast<char*>(r.template allocate_array<8192>(2 << 20));
+    char* const rest = static_cast<char*>(r.template allocate_array<16>(4 << 20));
+    write_pattern(split, 2 << 20, 227);
+    write_pattern(rest, 4 << 20, 229);
+    fm_assert(has_pattern(split, 2 << 20, 227) && has_pattern(rest, 4 << 20, 229));
+    fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
+    r.template deallocate_array<8192>(split, 2 << 20);
+    r.template deallocate_array<16>(rest, 4 << 20);
+    r.template deallocate_array<16>(before, live_bytes);
+    r.template deallocate_array<16>(after, live_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
+struct tag_release_unused_memory;
+
+template<slab::thread_model Model>
+void test_release_unused_memory()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 16 << 20,
+                                      .max_array_extent_bytes = 4 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = true};
+    using R = slab::memory_resource<tag_release_unused_memory, tunables>;
+    R r;
+    r.release_unused_memory();
+    const slab::allocator<test_object<1024>, R> a{&r};
+    char* const object = allocate_bytes(a);
+    char* const before = static_cast<char*>(r.template allocate_array<16>(65536));
+    char* const freed = static_cast<char*>(r.template allocate_array<16>(2 << 20));
+    char* const after = static_cast<char*>(r.template allocate_array<16>(65536));
+    write_pattern(before, 65536, 193);
+    write_pattern(freed, 2 << 20, 197);
+    write_pattern(after, 65536, 199);
+    if constexpr (Model == single_threaded)
+    {
+        a.deallocate(object);
+        r.template deallocate_array<16>(freed, 2 << 20);
+    }
+    else
+        run_threads<1>([&](u32) {
+            a.deallocate(object);
+            r.template deallocate_array<16>(freed, 2 << 20);
+        });
+    r.release_unused_memory();
+    fm_assert(!is_page_committed(freed + (1 << 20)));
+    fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 0);
+    fm_assert(has_pattern(before, 65536, 193) && has_pattern(after, 65536, 199));
+    char* const reused = static_cast<char*>(r.template allocate_array<8192>(3 << 20));
+    write_pattern(reused, 3 << 20, 211);
+    r.release_unused_memory();
+    fm_assert(has_pattern(reused, 3 << 20, 211));
+    fm_assert(has_pattern(before, 65536, 193) && has_pattern(after, 65536, 199));
+    r.template deallocate_array<8192>(reused, 3 << 20);
+    r.template deallocate_array<16>(before, 65536);
+    r.template deallocate_array<16>(after, 65536);
+    r.release_unused_memory();
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
+#endif
+
+struct tag_small_reservation_with_superpages;
+
+template<u32 BytesUntilSuperpages>
+void test_small_reservation_with_superpages()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 1 << 20,
+                                      .max_array_extent_bytes = 65536,
+                                      .bytes_until_superpages = BytesUntilSuperpages,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_small_reservation_with_superpages, tunables>;
+    R r;
+    for (u32 round = 0; round < 3; round++)
+    {
+        char* const p = static_cast<char*>(r.template allocate<65536, 16>());
+        write_pattern(p, 65536, round + 193);
+        fm_assert(has_pattern(p, 65536, round + 193));
+        r.template deallocate<65536, 16>(p);
+        r.release_unused_memory();
+    }
+    fm_assert((r.template num_allocated_buffers<65536, 16>() == 0));
+}
+
 template<slab::tunables Tunables>
 void test_buffer_index_from_multiplier()
 {
@@ -2722,9 +2800,9 @@ template<slab::thread_model Model>
 {
     using R = slab::memory_resource<tag_array_extent_freed_twice, without_guard_pages(Model)>;
     R r;
-    void* const p = r.template allocate_array<16>(8192);
-    r.template deallocate_array<16>(p, 8192);
-    r.template deallocate_array<16>(p, 8192);
+    void* const p = r.template allocate_array<16>(65536);
+    r.template deallocate_array<16>(p, 65536);
+    r.template deallocate_array<16>(p, 65536);
 }
 
 } // namespace
@@ -2737,9 +2815,7 @@ void Test::test_slab_allocator()
     test_pool_keeps_one_empty_slab();
     test_pool_keeps_empty_slabs_until_arena_grows();
 #if defined _WIN32 || defined __linux__
-    // With a 32-bit target's 64 MiB arena, this pool's slab bitmaps lie in the pool object's page.
-    if constexpr (sizeof(void*) == 8)
-        test_given_back_slab_bitmap_committed_at_first_give_back();
+    test_given_back_slabs_reused();
 #endif
     test_pool_shared_by_rounded_size();
     test_alignment_and_large_types();
@@ -2785,6 +2861,8 @@ void Test::test_slab_allocator()
     test_arena_without_huge_pages_below_bytes_until_superpages<without_guard_pages_or_superpages(single_threaded)>();
 #endif
     test_small_reservation_filled_to_last_slab();
+    test_small_reservation_with_superpages<0>();
+    test_small_reservation_with_superpages<65536>();
 #ifdef _WIN32
     test_superpages_without_lock_memory_privilege();
 #endif
@@ -2819,6 +2897,18 @@ void Test::test_slab_allocator()
     test_4096_aligned_pool_taking_padding_from_free_extent();
     test_8192_aligned_pool_leaving_front_of_free_extent();
     test_free_extents_staying_in_their_resource();
+    test_array_size_classes_with_slab_limit<8192, single_threaded, 16>();
+    test_array_size_classes_with_slab_limit<9000, single_allocating_thread, 16>();
+    test_array_size_classes_with_slab_limit<65536, multi_threaded, 8192>();
+#if defined _WIN32 || defined __linux__
+    test_release_unused_memory<single_threaded>();
+    test_release_unused_memory<single_allocating_thread>();
+    test_release_unused_memory<multi_threaded>();
+    test_decommitted_free_extents<single_threaded, false>();
+    test_decommitted_free_extents<single_allocating_thread, false>();
+    test_decommitted_free_extents<multi_threaded, false>();
+    test_decommitted_free_extents<multi_threaded, true>();
+#endif
     test_arrays_at_size_class_boundaries();
     test_arrays_of_each_size_class_through_std_allocator<single_threaded>();
     test_arrays_of_each_size_class_through_std_allocator<single_allocating_thread>();

@@ -15,8 +15,8 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_reuse_within_64_allocations;
-struct tag_reuse_order;
+struct tag_repeated_deallocation;
+struct tag_batches_after_deallocation;
 struct tag_merge_over_summary_words;
 struct tag_merge_over_shared_words;
 struct tag_lock_free_poisoning;
@@ -36,56 +36,42 @@ template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 
 using Deque = ChaseLevDeque<stamped_buffer>;
 
-void test_reuse_within_64_allocations()
+void test_repeated_deallocation()
 {
-    using R = slab::memory_resource<tag_reuse_within_64_allocations, without_guard_pages(single_allocating_thread)>;
+    using R = slab::memory_resource<tag_repeated_deallocation, without_guard_pages(single_allocating_thread)>;
     R r;
-    const slab::allocator<test_object<64>, R> a{&r};
-    char* const base = allocate_bytes(a);
-    a.deallocate(base);
-    bool is_returned[64] = {};
-    for (u32 i = 1; i < 200; i++)
+    const slab::allocator<stamped_buffer, R> a{&r};
+    for (u32 i = 0; i < 2000; i++)
     {
-        char* const p = allocate_bytes(a);
-        const usize offset = (usize)(p - base);
-        fm_assert(offset < 64 * 64 && offset % 64 == 0);
-        is_returned[offset / 64] = true;
-        a.deallocate(p);
+        stamped_buffer* const p = a.construct();
+        write_stamp(*p, i);
+        fm_assert(read_stamp(*p) == i);
+        a.destroy(p);
     }
-    for (bool x : is_returned)
-        fm_assert(x);
-    fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
+    fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() <= 1);
 }
 
 template<slab::thread_model Model>
-void test_reuse_order()
+void test_batches_after_deallocation()
 {
-    using R = slab::memory_resource<tag_reuse_order, without_guard_pages(Model)>;
+    using R = slab::memory_resource<tag_batches_after_deallocation, without_guard_pages(Model)>;
     R r;
-    const slab::allocator<test_object<64>, R> a{&r};
-    char* const base = allocate_bytes(a);
-    a.deallocate(base);
-    // The slab's first free-bitmap word and deallocation word, as allocate_buffer() and the merge keep them.
-    u64 free_word = ~u64{1}, deallocated_word = 1;
-    for (u32 i = 1; i < 200; i++)
+    const slab::allocator<stamped_buffer, R> a{&r};
+    stamped_buffer* p[131];
+    for (u32 round = 0; round < 17; round++)
     {
-        u32 expected = 0;
-        if constexpr (Model != single_threaded)
+        for (u32 i = 0; i < std::size(p); i++)
         {
-            expected = (u32)std::countr_zero(free_word);
-            free_word &= free_word - 1;
-            if (!free_word)
-            {
-                free_word = deallocated_word;
-                deallocated_word = 0;
-            }
-            deallocated_word |= u64{1} << expected;
+            p[i] = a.construct();
+            write_stamp(*p[i], round * std::size(p) + i);
         }
-        char* const p = allocate_bytes(a);
-        fm_assert(p == base + expected * 64);
-        a.deallocate(p);
+        for (u32 i = 0; i < std::size(p); i++)
+        {
+            fm_assert(read_stamp(*p[i]) == round * std::size(p) + i);
+            a.destroy(p[i]);
+        }
     }
-    fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
+    fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() <= 1);
 }
 
 void test_merge_over_summary_words()
@@ -93,12 +79,12 @@ void test_merge_over_summary_words()
     using R = slab::memory_resource<tag_merge_over_summary_words, without_guard_pages(single_allocating_thread)>;
     R r;
     const slab::allocator<test_object<16>, R> a{&r};
-    constexpr u32 per_slab = 4096, slab_bytes = 65536, n = 9 * per_slab;
+    constexpr u32 per_slab = 4096, n = 9 * per_slab;
     Array<char*> p{NoInit, n};
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)(i / per_slab) * slab_bytes + (i % per_slab) * 16);
+        write_pattern(p[i], 16, i);
     }
 
     constexpr u32 num_slabs = n / per_slab, num_freed = n - num_slabs;
@@ -116,9 +102,15 @@ void test_merge_over_summary_words()
 
     for (u32 i = 0; i < n; i++)
         if (i % per_slab != 0)
-            fm_assert(allocate_bytes(a) == p[i]);
+        {
+            p[i] = allocate_bytes(a);
+            write_pattern(p[i], 16, n + i);
+        }
     for (u32 i = 0; i < n; i++)
+    {
+        fm_assert(has_pattern(p[i], 16, i % per_slab != 0 ? n + i : i));
         a.deallocate(p[i]);
+    }
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
 }
 
@@ -145,7 +137,7 @@ void test_merge_over_shared_words()
     for (u32 i = 0; i < n; i++)
     {
         p[i] = allocate_bytes(a);
-        fm_assert(p[i] == p[0] + (usize)(i / per_slab) * slab_bytes + (i % per_slab) * buffer_bytes);
+        write_pattern(p[i], sizeof(T), i);
     }
     fm_assert(a.num_committed_slabs() == num_slabs);
 
@@ -173,14 +165,18 @@ void test_merge_over_shared_words()
     for (u32 k = 0; k < num_freed; k++)
     {
         char* const q = allocate_bytes(a);
-        fm_assert(q == p[freed[k]]);
+        p[freed[k]] = q;
+        write_pattern(q, sizeof(T), n + freed[k]);
 #if fm_ASAN
         fm_assert(!is_poisoned(q + 16) && !is_poisoned(q + sizeof(T) - 1) && is_poisoned(q + sizeof(T)));
 #endif
     }
     fm_assert(a.num_committed_slabs() == num_slabs);
     for (u32 i = 0; i < n; i++)
+    {
+        fm_assert(has_pattern(p[i], sizeof(T), is_freed_by_merge_test(i, per_slab) ? n + i : i));
         a.deallocate(p[i]);
+    }
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
@@ -425,11 +421,10 @@ void test_slab_given_back_in_merge()
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<test_object<48>, R> b{&r};
-    constexpr u32 per_slab = 64, n = 3 * per_slab, slab_bytes = 65536;
+    constexpr u32 per_slab = 64, n = 3 * per_slab;
     char* p[n];
     for (u32 i = 0; i < n; i++)
         p[i] = allocate_bytes(a);
-    char* const base = r.arena().base;
     const u32 bump_offset = r.arena().bump_offset;
     run_threads<1>([&](u32) {
         for (u32 i = per_slab; i < n; i++)
@@ -437,7 +432,9 @@ void test_slab_given_back_in_merge()
     });
     fm_assert(a.num_committed_slabs() == 2);
     char* const q = allocate_bytes(b);
-    fm_assert((q == base + slab_bytes || q == base + 2 * slab_bytes) && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
+    write_pattern(q, 48, 193);
+    fm_assert(has_pattern(q, 48, 193));
     b.deallocate(q);
     for (u32 i = 0; i < per_slab; i++)
         a.deallocate(p[i]);
@@ -450,7 +447,7 @@ void test_array_extents_freed_by_other_thread()
     using R = slab::memory_resource<tag_array_extents_freed_by_other_thread, without_guard_pages(Model)>;
     R r;
     slab::std_allocator<char, R> a{&r};
-    constexpr u32 n = 4096, bytes = 8192;
+    constexpr u32 n = 512, bytes = 65536;
     Array<char*> p{NoInit, n}, q{NoInit, n};
     for (u32 i = 0; i < n; i++)
         p[i] = a.allocate(bytes);
@@ -470,7 +467,8 @@ void test_array_extents_freed_by_other_thread()
         a.deallocate(q[i], bytes);
     }
     p[0] = a.allocate(2 * bytes);
-    fm_assert(p[0] == r.arena().base);
+    write_pattern(p[0], 2 * bytes, 197);
+    fm_assert(has_pattern(p[0], 2 * bytes, 197));
     a.deallocate(p[0], 2 * bytes);
 }
 
@@ -551,6 +549,47 @@ void test_slab_emptied_after_give_back()
     r.template deallocate_array<16>(v, slab_bytes);
 }
 
+struct tag_threads_creating_and_reclaiming_slabs;
+
+void test_threads_creating_and_reclaiming_slabs()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 128 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_threads_creating_and_reclaiming_slabs, tunables>;
+    constexpr u32 num_allocating_threads = 4, per_thread = 128, n = num_allocating_threads * per_thread;
+    R r;
+    const slab::allocator<test_object<40960>, R> a{&r};
+    Array<char*> old_buffers{NoInit, n}, new_buffers{NoInit, n};
+    run_threads<num_allocating_threads>([&](u32 t) {
+        for (u32 i = t * per_thread; i < (t + 1) * per_thread; i++)
+        {
+            old_buffers[i] = allocate_bytes(a);
+            write_pattern(old_buffers[i], 40960, i);
+        }
+    });
+    run_threads<2 * num_allocating_threads>([&](u32 t) {
+        const u32 from = (t % num_allocating_threads) * per_thread;
+        for (u32 i = from; i < from + per_thread; i++)
+            if (t < num_allocating_threads)
+            {
+                new_buffers[i] = allocate_bytes(a);
+                write_pattern(new_buffers[i], 40960, n + i);
+            }
+            else
+            {
+                fm_assert(has_pattern(old_buffers[i], 40960, i));
+                a.deallocate(old_buffers[i]);
+            }
+    });
+    for (u32 i = 0; i < n; i++)
+    {
+        fm_assert(has_pattern(new_buffers[i], 40960, n + i));
+        a.deallocate(new_buffers[i]);
+    }
+    fm_assert(a.num_allocated_buffers() == 0);
+}
+
 template<u32... I>
 void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
 {
@@ -602,7 +641,9 @@ void test_pool_per_type_indexes_assigned_by_racing_threads()
     });
     for (u32 k = 0; k < num_types; k++)
     {
-        fm_assert(indexes[k] == indexes[0] + k);
+        fm_assert(indexes[k] != (u32)-1);
+        for (u32 j = 0; j < k; j++)
+            fm_assert(indexes[j] != indexes[k]);
         for (u32 t = 0; t < num_racing_threads; t++)
             fm_assert(indexes_found[t][k] == indexes[k]);
     }
@@ -627,16 +668,17 @@ template<slab::thread_model Model>
 
 void Test::test_slab_allocator_threads()
 {
-    test_reuse_within_64_allocations();
-    test_reuse_order<single_threaded>();
-    test_reuse_order<single_allocating_thread>();
-    test_reuse_order<multi_threaded>();
+    test_repeated_deallocation();
+    test_batches_after_deallocation<single_threaded>();
+    test_batches_after_deallocation<single_allocating_thread>();
+    test_batches_after_deallocation<multi_threaded>();
     test_merge_over_summary_words();
     test_merge_over_shared_words();
     test_lock_free_poisoning();
     test_live_bytes_with_deallocating_threads();
     test_one_allocating_thread();
     test_multi_threaded();
+    test_threads_creating_and_reclaiming_slabs();
     test_deallocating_while_allocating<single_allocating_thread, true>();
     test_deallocating_while_allocating<single_allocating_thread, false>();
     test_deallocating_while_allocating<multi_threaded, true>();

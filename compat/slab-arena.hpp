@@ -83,6 +83,8 @@ struct arena
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
 
     virtual_memory memory, pagemap_memory;
+    // reservation_state is 0 before reservation, 1 during it and 2 once the pointers are published.
+    u32 reservation_state = 0, is_extent_allocation_in_progress = 0;
     char* base = nullptr;
     // Its entry u describes the bytes from base + u * bytes_per_pagemap_entry.
     u32* pagemap = nullptr;
@@ -90,13 +92,13 @@ struct arena
     u32 bump_offset = 0, max_bump_offset = 0;
     // reserve_arena_addr_range() sets it to no_superpages when the system isn't expected to back 2 MiB pages.
     u32 bytes_until_superpages;
-    // 2 MiB pages past bytes_until_superpages whose commit began. The first num_committed_superpages are done.
+    // 2 MiB pages past bytes_until_superpages whose initial commit began or finished, respectively.
     u32 num_superpage_commits_started = 0, num_committed_superpages = 0;
+    u64* committed_superpage_bitmap = nullptr;
     usize arena_reservation_bytes;
-    // Only multi_threaded takes it, in pool creation, allocate_extent() and deallocate_extent().
-    Spinlock lock;
     slab::thread_model thread_model;
     u32 num_allocated_array_extents = 0;
+    u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0, bytes_freed_since_decommit = 0;
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
@@ -112,11 +114,11 @@ struct arena
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
-    // The list of array extents waiting for the next allocate_extent() to free them starts here, in 16-byte units
+    // The list of extents waiting for the next allocate_extent() to free them starts here, in 16-byte units
     // from base, or is empty when this is (u32)-1.
-    alignas(hardware_destructive_interference_size) u32 first_pending_array_extent = (u32)-1;
+    alignas(hardware_destructive_interference_size) u32 first_pending_extent = (u32)-1;
     // The list of pools whose needs_empty_slab_check is set starts here, as a pool_pointer_index of resource,
-    // or is empty when this is (u32)-1. Pools join it without a.lock.
+    // or is empty when this is (u32)-1. Pools join it atomically.
     u32 first_pool_needing_empty_slab_check = (u32)-1;
 
     explicit constexpr arena(const tunables& tunables) noexcept;
@@ -133,14 +135,14 @@ constexpr arena::arena(const tunables& tunables) noexcept:
 
 void reserve_arena_addr_range(arena& a);
 // Returns the offset from a.base in 16-byte units of bytes at a multiple of alignment, in an extent whose
-// pagemap entries hold slab, a slab index or array_extent_marker. Never call it under a.lock.
+// pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab);
 // Puts the extent that allocate_extent() returned first for back on the free extent lists.
-// Never call it under a.lock.
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab);
 // Puts the array extent that allocate_extent() returned first for on the list that the next allocate_extent()
 // frees. Any thread may call it, under the thread models with lock-free deallocation.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes);
+void release_unused_memory(arena& a);
 #ifdef _WIN32
 // Makes arenas reserved after the call try large pages again, which a failed MEM_LARGE_PAGES commit stops.
 void reenable_large_pages();
