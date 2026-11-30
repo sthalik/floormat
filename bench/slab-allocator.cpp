@@ -16,7 +16,7 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#elif defined __linux__
+#elifdef __linux__
 #include <cstdio>
 #endif
 
@@ -142,7 +142,7 @@ double share_on_superpages(const Array<T*>& objects)
         num_on_large_pages += x.VirtualAttributes.Valid && x.VirtualAttributes.LargePage;
     return (double)num_on_large_pages / (double)objects.size();
 }
-#elif defined __linux__
+#elifdef __linux__
 template<typename T>
 double share_on_superpages(const Array<T*>& objects)
 {

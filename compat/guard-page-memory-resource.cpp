@@ -39,7 +39,7 @@ constexpr uptr min_mapping_address = 0x500000000000, max_mapping_address = 0x7ef
 #elif defined __x86_64__ && defined __LP64__
 // ASan's shadow memory on x86-64 Linux ends at 0x10007fff8000.
 constexpr uptr min_mapping_address = 0x10007fff8000, max_mapping_address = 0x7effffffffff;
-#elif defined __LP64__
+#elifdef __LP64__
 // On AArch64 Linux, ASan's LowMem range is [0, 2^36).
 constexpr uptr min_mapping_address = uptr{1} << 32, max_mapping_address = (uptr{1} << 36) - 1;
 #else
@@ -52,9 +52,9 @@ constexpr u32 max_mapping_attempts = 64;
 
 #ifdef _WIN32
 constexpr usize allocation_granularity = 64 * 1024;
-#elif defined MAP_FIXED_NOREPLACE
+#elifdef MAP_FIXED_NOREPLACE
 constexpr int fixed_noreplace_flags = MAP_FIXED_NOREPLACE;
-#elif defined MAP_EXCL
+#elifdef MAP_EXCL
 constexpr int fixed_noreplace_flags = MAP_FIXED | MAP_EXCL;
 #else
 // The address is a hint. When its range is taken, mmap() returns another address.

@@ -104,7 +104,7 @@ static constexpr auto _fm_internal_enumerator_name_of() // NOLINT(bugprone-reser
 
 #ifdef _MSC_VER
     bool ret = strip_prefix(s, "auto __cdecl _fm_internal_enumerator_name_of<"_s) && strip_suffix(s, ">(void)"_s);
-#elif defined __clang__
+#elifdef __clang__
     bool ret = strip_prefix(s, "auto _fm_internal_enumerator_name_of() [value = "_s) && strip_suffix(s, "]"_s);
 #else
     bool ret = strip_prefix(s, "constexpr auto _fm_internal_enumerator_name_of() [with auto value = "_s) &&
