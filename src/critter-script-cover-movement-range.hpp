@@ -27,17 +27,17 @@ class movement_range
         bool operator==(const cache_key&) const;
     };
 
-    // Returns the first of the (2n + 1)² cells around the cell of from that dist and passable then hold. passable
-    // leaves out cells blocked by static colliders, and with objects by critters not in excluded_blocker_ids.
+    // Returns the first of the (2n + 1)² cells around the cell of from that dist and passable then hold.
+    // A negative max_dist marks reached cells with 0 in dist without computing distances.
     template<typename World>
-    Vector2i compute_dijkstra_map(World& w,
-                                  std::conditional_t<std::is_const_v<World>, const Grid::Pass::Pool&,
-                                                     Grid::Pass::Pool&> pool,
-                                  std::conditional_t<std::is_const_v<World>, const Grid::Object::Pool*,
-                                                     Grid::Object::Pool*> objects,
-                                  point from, std::array<object_id, 2> excluded_blocker_ids, int n, int max_dist,
-                                  std::conditional_t<std::is_const_v<World>, Array<grid_order>&,
-                                                     std::nullptr_t> orders);
+    Vector2i compute_reachable_cells(World& w,
+                                     std::conditional_t<std::is_const_v<World>, const Grid::Pass::Pool&,
+                                                        Grid::Pass::Pool&> pool,
+                                     std::conditional_t<std::is_const_v<World>, const Grid::Object::Pool*,
+                                                        Grid::Object::Pool*> objects,
+                                     point from, std::array<object_id, 2> excluded_blocker_ids, int n, int max_dist,
+                                     std::conditional_t<std::is_const_v<World>, Array<grid_order>&,
+                                                        std::nullptr_t> orders);
     // The bodies of the public overloads. A const World takes a pool and orders, a writable one pools.
     template<typename World>
     ArrayView<const point> border(World& w,

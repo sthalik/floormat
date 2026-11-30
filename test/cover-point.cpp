@@ -2380,6 +2380,29 @@ void test_reachable_lattice_points()
         fm_assert(Vector3i(p).x() <= Vector3i(threat).x());
 }
 
+void test_reachable_lattice_points_around_block()
+{
+    auto w = world();
+    for (i16 y = -1; y <= 1; y++)
+        for (i16 x = -1; x <= 1; x++)
+            add_ground(w, {x, y, 0});
+    (void)add_blocker(w, {8, 8}, {6, 32}, {28, 0});
+    Grid::GridRegistry pools;
+    Cover::movement_range range, limited;
+    const point threat{ch, {8, 8}, {12, 0}};
+    constexpr u32 side = 24, radius = 48, spacing = 32;
+    const auto behind = threat + Vector2i{32, 0};
+    const auto reachable = range.reachable_lattice_points_without_critters(w, pools, threat, side, radius, spacing);
+    fm_assert_equal(9u, (u32)reachable.size());
+    fm_assert(std::find(reachable.begin(), reachable.end(), behind) != reachable.end());
+    const auto near = limited.reachable_lattice_points_without_critters(w, pools, threat, side, radius, spacing, 48);
+    fm_assert(std::find(near.begin(), near.end(), behind) == near.end());
+    const auto far = limited.reachable_lattice_points_without_critters(w, pools, threat, side, radius, spacing, 4096);
+    fm_assert_equal((u32)reachable.size(), (u32)far.size());
+    for (auto i = 0u; i < reachable.size(); i++)
+        fm_assert(reachable[i] == far[i]);
+}
+
 // A closed door where test_reachable_lattice_points puts its wall cuts off the same 3 positions, and all 9 come
 // back once the door opens.
 void test_reachable_lattice_points_closed_door()
@@ -5090,6 +5113,7 @@ void Test::test_cover_point()
     test_movement_range_cache();
     test_movement_range_border_around_block();
     test_reachable_lattice_points();
+    test_reachable_lattice_points_around_block();
     test_reachable_lattice_points_closed_door();
     test_movement_range_critter_in_gap();
     for (const auto critter_moves : { false, true })

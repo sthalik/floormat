@@ -162,7 +162,7 @@ ArrayView<const point> movement_range::border(World& w,
     const auto n = max_walk_dist/div + 1, side = 2*n + 1;
     const auto count = (u32)(side*side);
     const auto g = Vector3i(from).xy();
-    const auto origin = compute_dijkstra_map(w, pool, nullptr, from, {}, n, max_walk_dist, orders);
+    const auto origin = compute_reachable_cells(w, pool, nullptr, from, {}, n, max_walk_dist, orders);
     if (arrayCapacity(cell_labels) < count)
         arrayReserve(cell_labels, count + count/2);
     arrayResize(cell_labels, NoInit, count);
@@ -256,12 +256,12 @@ ArrayView<const point> movement_range::reachable_lattice_points_impl(
     const auto n = ((int)radius + div - 1)/div, side = 2*n + 1;
     // No path inside the window is longer than one diagonal step per cell, so the Dijkstra search isn't cut short.
     fm_assert(side*side*2*div < (u16)-1);
-    const auto max_dist = (int)Math::min(max_walk_dist, (u32)(u16)-2);
+    const auto max_dist = max_walk_dist == (u32)-1 ? -1 : (int)Math::min(max_walk_dist, (u32)(u16)-2);
     const auto origin =
         excluded_blocker_ids
-            ? compute_dijkstra_map(w, objects.pass_pool(), &objects, from, *excluded_blocker_ids, n, max_dist,
-                                   orders)
-            : compute_dijkstra_map(w, objects.pass_pool(), nullptr, from, {}, n, max_dist, orders);
+            ? compute_reachable_cells(w, objects.pass_pool(), &objects, from, *excluded_blocker_ids, n, max_dist,
+                                      orders)
+            : compute_reachable_cells(w, objects.pass_pool(), nullptr, from, {}, n, max_dist, orders);
     const auto g = Vector3i(from).xy();
     const auto k = (int)(radius/spacing);
     for (auto j = -k; j <= k; j++)
@@ -280,15 +280,15 @@ ArrayView<const point> movement_range::reachable_lattice_points_impl(
 }
 
 template<typename World>
-Vector2i movement_range::compute_dijkstra_map(World& w,
-                                              std::conditional_t<std::is_const_v<World>, const Grid::Pass::Pool&,
-                                                                 Grid::Pass::Pool&> pool,
-                                              std::conditional_t<std::is_const_v<World>, const Grid::Object::Pool*,
-                                                                 Grid::Object::Pool*> objects,
-                                              point from, std::array<object_id, 2> excluded_blocker_ids, int n,
-                                              int max_dist,
-                                              std::conditional_t<std::is_const_v<World>, Array<grid_order>&,
-                                                                 std::nullptr_t> orders)
+Vector2i movement_range::compute_reachable_cells(World& w,
+                                                 std::conditional_t<std::is_const_v<World>, const Grid::Pass::Pool&,
+                                                                    Grid::Pass::Pool&> pool,
+                                                 std::conditional_t<std::is_const_v<World>, const Grid::Object::Pool*,
+                                                                    Grid::Object::Pool*> objects,
+                                                 point from, std::array<object_id, 2> excluded_blocker_ids, int n,
+                                                 int max_dist,
+                                                 std::conditional_t<std::is_const_v<World>, Array<grid_order>&,
+                                                                    std::nullptr_t> orders)
 {
     const auto div = (int)pool.params().div_size(), dc = (int)pool.params().div_count;
     const auto R = max_dist;
@@ -408,32 +408,40 @@ Vector2i movement_range::compute_dijkstra_map(World& w,
     // A bit is coarser than a point, so the cell of from is reached whatever its bit.
     dist[n*side + n] = 0;
     arrayAppend(heap, (u64)(n*side + n));
-    while (!heap.isEmpty())
-    {
-        std::pop_heap(heap.begin(), heap.end(), std::greater<>{});
-        const auto key = heap.back();
-        arrayRemoveSuffix(heap, 1);
-        const auto d = (int)(key >> 32), i = (int)(u32)key;
-        if (d > dist[i])
-            continue;
-        const auto x = i % side, y = i / side;
-        for (auto dy = -1; dy <= 1; dy++)
-            for (auto dx = -1; dx <= 1; dx++)
-            {
-                if (!dx && !dy || !open(x + dx, y + dy))
-                    continue;
-                // A diagonal step needs both cells beside it, as the body would clip their corners.
-                if (dx && dy && (!open(x + dx, y) || !open(x, y + dy)))
-                    continue;
-                const auto nd = d + (dx && dy ? diag : div);
-                const auto j = (y + dy)*side + x + dx;
-                if (nd > R || nd >= dist[j])
-                    continue;
-                dist[j] = (u16)nd;
-                arrayAppend(heap, (u64)nd << 32 | (u32)j);
-                std::push_heap(heap.begin(), heap.end(), std::greater<>{});
-            }
-    }
+    const auto visit_cells = [&]<bool HasDistanceLimit>() {
+        while (!heap.isEmpty())
+        {
+            if constexpr (HasDistanceLimit)
+                std::pop_heap(heap.begin(), heap.end(), std::greater<>{});
+            const auto key = heap.back();
+            arrayRemoveSuffix(heap, 1);
+            const auto d = (int)(key >> 32), i = (int)(u32)key;
+            if (d > dist[i])
+                continue;
+            const auto x = i % side, y = i / side;
+            for (auto dy = -1; dy <= 1; dy++)
+                for (auto dx = -1; dx <= 1; dx++)
+                {
+                    if (!dx && !dy || !open(x + dx, y + dy))
+                        continue;
+                    // A diagonal step needs both cells beside it, as the body would clip their corners.
+                    if (dx && dy && (!open(x + dx, y) || !open(x, y + dy)))
+                        continue;
+                    const auto nd = HasDistanceLimit ? d + (dx && dy ? diag : div) : 0;
+                    const auto j = (y + dy)*side + x + dx;
+                    if (HasDistanceLimit && nd > R || nd >= dist[j])
+                        continue;
+                    dist[j] = (u16)nd;
+                    arrayAppend(heap, (u64)nd << 32 | (u32)j);
+                    if constexpr (HasDistanceLimit)
+                        std::push_heap(heap.begin(), heap.end(), std::greater<>{});
+                }
+        }
+    };
+    if (R >= 0)
+        visit_cells.template operator()<true>();
+    else
+        visit_cells.template operator()<false>();
     return origin;
 }
 
