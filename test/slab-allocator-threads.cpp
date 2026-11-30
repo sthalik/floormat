@@ -29,6 +29,7 @@ struct tag_slab_given_back_in_merge;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
+struct tag_slab_emptied_after_give_back;
 struct tag_two_threads_allocating_at_once;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
@@ -510,6 +511,46 @@ void test_array_freed_during_give_back()
     r.template deallocate_array<16>(p, bytes);
 }
 
+void* buffer_freed_after_give_back = nullptr;
+
+template<typename R>
+void give_back_empty_slabs_then_free_buffer(void* resource) noexcept
+{
+    original_give_back_empty_slabs(resource);
+    run_threads<1>([resource](u32) {
+        static_cast<R*>(resource)->template deallocate<2048, 1, test_object<2048>>(buffer_freed_after_give_back);
+    });
+}
+
+// Another thread empties a slab after arena::give_back_empty_slabs took the pools off the arena's list.
+template<slab::thread_model Model>
+void test_slab_emptied_after_give_back()
+{
+    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_slab_emptied_after_give_back, tunables>;
+    constexpr u32 per_slab = 64, slab_bytes = 65536;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    const slab::allocator<test_object<2048>, R> b{&r};
+    char* p[per_slab];
+    for (char*& x : p)
+        x = allocate_bytes(a);
+    buffer_freed_after_give_back = allocate_bytes(b);
+    for (char* x : p)
+        a.deallocate(x);
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs = arena.give_back_empty_slabs;
+    arena.give_back_empty_slabs = &give_back_empty_slabs_then_free_buffer<R>;
+    const u32 bump_offset = arena.bump_offset;
+    void* const q = r.template allocate_array<16>(slab_bytes);
+    arena.give_back_empty_slabs = original_give_back_empty_slabs;
+    fm_assert(a.num_committed_slabs() == 0 && b.num_committed_slabs() == 1);
+    void* const v = r.template allocate_array<16>(slab_bytes);
+    fm_assert(b.num_committed_slabs() == 0 && arena.bump_offset == bump_offset);
+    r.template deallocate_array<16>(q, slab_bytes);
+    r.template deallocate_array<16>(v, slab_bytes);
+}
+
 template<u32... I>
 void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
 {
@@ -607,6 +648,8 @@ void Test::test_slab_allocator_threads()
     test_array_extents_freed_by_other_thread<multi_threaded>();
     test_array_freed_during_give_back<single_allocating_thread>();
     test_array_freed_during_give_back<multi_threaded>();
+    test_slab_emptied_after_give_back<single_allocating_thread>();
+    test_slab_emptied_after_give_back<multi_threaded>();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_pool_per_type_indexes_assigned_by_racing_threads();
     //test_two_threads_allocating_at_once<single_threaded>(); // expected to abort in Debug

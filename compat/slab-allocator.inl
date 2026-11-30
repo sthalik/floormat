@@ -41,6 +41,23 @@ constexpr u32 nonfull_slab_bitmap_index(u32 first_buffer_offset)
     return (u32)(((u64)first_buffer_offset * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
 }
 
+// The caller set s.needs_empty_slab_check while it was clear, or took s off the arena's list with it still set.
+inline void push_pool_needing_empty_slab_check(pool_state& s) noexcept
+{
+    u32* const first = &s.arena->first_pool_needing_empty_slab_check;
+    u32 top = atomic_load(first, memory_order::relaxed);
+    do
+        s.next_pool_needing_empty_slab_check = top;
+    while (!atomic_compare_exchange_weak(first, top, s.pool_pointer_index, memory_order::release));
+}
+
+inline void set_needs_empty_slab_check(pool_state& s) noexcept
+{
+    // Always an exchange, so that the check clearing it next sees what the caller wrote before.
+    if (!atomic_exchange(&s.needs_empty_slab_check, u8{1}, memory_order::acq_rel))
+        push_pool_needing_empty_slab_check(s);
+}
+
 template<u32 NumWords>
 void push_slab_to_merge(pool_state& s, slab_deallocation_bitmap<NumWords>& d, u32 slab) noexcept
 {
@@ -49,8 +66,8 @@ void push_slab_to_merge(pool_state& s, slab_deallocation_bitmap<NumWords>& d, u3
         d.next_slab_to_merge = top;
     while (!atomic_compare_exchange_weak(&s.first_slab_to_merge, top, slab, memory_order::release));
     // A pool that stops allocating merges only in give_back_empty_slabs_of_pools().
-    if (top == (u32)-1 && !atomic_load(&s.arena->needs_empty_slab_check, memory_order::relaxed))
-        (void)atomic_exchange(&s.arena->needs_empty_slab_check, u8{1}, memory_order::release);
+    if (top == (u32)-1)
+        set_needs_empty_slab_check(s);
 }
 
 template<u32 NumWords>
@@ -85,16 +102,6 @@ template<u32 NumWords>
             merge_deallocated_bits<NumWords>(P, s);
     }
     return p;
-}
-
-inline void set_needs_empty_slab_check(pool_state& s)
-{
-    if (!atomic_load(&s.needs_empty_slab_check, memory_order::relaxed))
-    {
-        atomic_store(&s.needs_empty_slab_check, u8{1}, memory_order::relaxed);
-        // An exchange continues other pools' release sequences, so allocate_extent() sees their flags.
-        (void)atomic_exchange(&s.arena->needs_empty_slab_check, u8{1}, memory_order::release);
-    }
 }
 
 template<u32 NumWords>
@@ -169,7 +176,7 @@ template<u32 NumWords>
             if (is_empty_slab_given_back)
                 maybe_give_back_empty_slab<NumWords>(P, s, k);
             else
-                set_needs_empty_slab_check(s);
+                add_to_emptied_slab_bitmap(P, s, k);
         }
     }
     else
@@ -314,23 +321,28 @@ template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resource) noexcept
 {
     auto& r = *static_cast<memory_resource*>(resource);
-    r.for_each_pool([&r](pool_type* pool) {
-        if (!atomic_load(&pool->s.needs_empty_slab_check, memory_order::relaxed) &&
-            atomic_load(&pool->s.first_slab_to_merge, memory_order::relaxed) == (u32)-1)
-            return;
-        else if (!pool->mutex.try_lock())
-            (void)atomic_exchange(&r._arena.needs_empty_slab_check, u8{1}, memory_order::release);
+    u32 i = atomic_exchange(&r._arena.first_pool_needing_empty_slab_check, (u32)-1, memory_order::acquire);
+    while (i != (u32)-1)
+    {
+        pool_type* const pool = r.find_pool(i);
+        detail::pool_state& s = pool->s;
+        // Read before the flag clears, since a deallocate() that then finds it clear pushes the pool again.
+        i = s.next_pool_needing_empty_slab_check;
+        s.num_empty_slab_checks++;
+        if (!pool->mutex.try_lock())
+            detail::push_pool_needing_empty_slab_check(s);
         else
         {
+            // Cleared before the merge and bitmap reads, so a flag set after them puts the pool back on the list.
+            (void)atomic_exchange(&s.needs_empty_slab_check, u8{0}, memory_order::acq_rel);
             if constexpr (Tunables.thread_model != thread_model::single_threaded)
                 detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
                     detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
                 });
-            atomic_store(&pool->s.needs_empty_slab_check, u8{0}, memory_order::relaxed);
-            detail::give_back_empty_slabs(pool->P, pool->s);
+            detail::give_back_empty_slabs(pool->P, s);
             pool->mutex.unlock();
         }
-    });
+    }
 }
 
 template<typename Tag, tunables Tunables>
@@ -418,6 +430,7 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             _arena.give_back_empty_slabs = &give_back_empty_slabs_of_pools;
             _arena.resource = this;
             pool = detail::create_pool<mutex_type>(P, &_arena);
+            pool->s.pool_pointer_index = index;
         }
         if constexpr (is_multi_threaded)
             atomic_store(&table[index], (uptr)pool, memory_order::release);

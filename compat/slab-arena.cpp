@@ -647,8 +647,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab)
         coalesce_array_extents(a);
         f = take_fitting_free_extent(a, bytes, alignment);
     }
-    if (!f.end && atomic_load(&a.needs_empty_slab_check, memory_order::relaxed)
-        && atomic_exchange(&a.needs_empty_slab_check, u8{0}, memory_order::acquire))
+    if (!f.end && atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1)
     {
         const auto give_back_empty_slabs = a.give_back_empty_slabs;
         void* const resource = a.resource;

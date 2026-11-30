@@ -154,6 +154,7 @@ struct tag_array_extent_freed_twice;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 struct tag_pool_pointer_pages_committed_as_size_classes_get_used;
 struct tag_pools_without_slabs_reserving_no_memory;
+struct tag_give_back_testing_only_emptied_slabs;
 
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
@@ -2536,6 +2537,49 @@ void test_one_array_per_size_class_reusing_one_slab()
     fm_assert(num_size_classes > 16 && (usize)r.arena().bump_offset * 16 <= 2 * tunables.max_slab_bytes);
 }
 
+template<slab::thread_model Model>
+void test_give_back_testing_only_emptied_slabs()
+{
+    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_give_back_testing_only_emptied_slabs, tunables>;
+    constexpr u32 per_slab = 64, num_slabs = 24, n = num_slabs * per_slab, slab_bytes = 65536;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    const slab::allocator<test_object<2048>, R> b{&r};
+    Array<char*> p{NoInit, n};
+    for (char*& x : p)
+        x = allocate_bytes(a);
+    char* const q = allocate_bytes(b);
+    const slab::detail::pool_state& pool_a = *r.template pool_state<1024, 1, test_object<1024>>();
+    const slab::detail::pool_state& pool_b = *r.template pool_state<2048, 1, test_object<2048>>();
+    auto empty_slab = [&](u32 k) {
+        for (u32 i = k * per_slab; i < (k + 1) * per_slab; i++)
+            a.deallocate(p[i]);
+    };
+    empty_slab(5);
+    empty_slab(17);
+    fm_assert(a.num_committed_slabs() == num_slabs);
+    const u32 bump_offset = r.arena().bump_offset;
+    void* arrays[3];
+    arrays[0] = r.template allocate_array<16>(slab_bytes);
+    arrays[1] = r.template allocate_array<16>(slab_bytes);
+    fm_assert(a.num_committed_slabs() == num_slabs - 2 && r.arena().bump_offset == bump_offset);
+    fm_assert(pool_a.num_empty_slab_checks == 1 && pool_a.num_slabs_tested_in_empty_slab_checks == 2);
+    fm_assert(pool_b.num_empty_slab_checks == 0);
+    empty_slab(9);
+    arrays[2] = r.template allocate_array<16>(slab_bytes);
+    fm_assert(a.num_committed_slabs() == num_slabs - 3 && r.arena().bump_offset == bump_offset);
+    fm_assert(pool_a.num_empty_slab_checks == 2 && pool_a.num_slabs_tested_in_empty_slab_checks == 3);
+    fm_assert(pool_b.num_empty_slab_checks == 0);
+    for (void* x : arrays)
+        r.template deallocate_array<16>(x, slab_bytes);
+    for (u32 i = 0; i < n; i++)
+        if (i / per_slab != 5 && i / per_slab != 9 && i / per_slab != 17)
+            a.deallocate(p[i]);
+    b.deallocate(q);
+    fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
+}
+
 template<slab::tunables Tunables>
 void test_vector_growth_keeping_elements()
 {
@@ -2809,6 +2853,9 @@ void Test::test_slab_allocator()
     test_one_array_per_size_class_reusing_one_slab<single_allocating_thread, true>();
     test_one_array_per_size_class_reusing_one_slab<multi_threaded, false>();
     test_one_array_per_size_class_reusing_one_slab<multi_threaded, true>();
+    test_give_back_testing_only_emptied_slabs<single_threaded>();
+    test_give_back_testing_only_emptied_slabs<single_allocating_thread>();
+    test_give_back_testing_only_emptied_slabs<multi_threaded>();
     test_vector_growth_keeping_elements<slab::tunables{}>();
     test_vector_growth_keeping_elements<without_guard_pages(single_threaded)>();
     test_vector_growth_keeping_elements<with_arrays_mapped_above_largest_slab>();
