@@ -2721,7 +2721,7 @@ void test_array_size_classes_with_slab_limit()
 template<slab::thread_model Model, bool HasSuperpages>
 void test_decommitted_free_extents()
 {
-    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 128 << 20,
                                       .max_array_extent_bytes = 32 << 20,
                                       .bytes_until_superpages = HasSuperpages ? 1 << 20 : slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
@@ -2729,16 +2729,26 @@ void test_decommitted_free_extents()
     constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
     R r;
     char* const before = static_cast<char*>(r.template allocate_array<16>(live_bytes));
-    char* const freed = static_cast<char*>(r.template allocate_array<16>(free_bytes));
+    char* const freed[] = {
+        static_cast<char*>(r.template allocate_array<16>(free_bytes)),
+        static_cast<char*>(r.template allocate_array<16>(free_bytes)),
+        static_cast<char*>(r.template allocate_array<16>(free_bytes)),
+    };
     char* const after = static_cast<char*>(r.template allocate_array<16>(live_bytes));
     write_pattern(before, live_bytes, 193);
-    write_pattern(freed, free_bytes, 197);
+    for (u32 i = 0; i < std::size(freed); i++)
+        write_pattern(freed[i], free_bytes, 197 + i * 11);
     write_pattern(after, live_bytes, 199);
-    r.template deallocate_array<16>(freed, free_bytes);
-    char* const small = static_cast<char*>(r.template allocate_array<16>(65536));
+    r.template deallocate_array<16>(freed[0], free_bytes);
+    char* small = static_cast<char*>(r.template allocate_array<16>(65536));
+    fm_assert(is_page_committed(freed[0] + (1 << 20)));
+    r.template deallocate_array<16>(small, 65536);
+    r.template deallocate_array<16>(freed[1], free_bytes);
+    r.template deallocate_array<16>(freed[2], free_bytes);
+    small = static_cast<char*>(r.template allocate_array<16>(65536));
     u32 num_decommitted_pages = 0;
     for (u32 offset = 1 << 20; offset < free_bytes - (1 << 20); offset += 1 << 20)
-        num_decommitted_pages += !is_page_committed(freed + offset);
+        num_decommitted_pages += !is_page_committed(freed[1] + offset);
     fm_assert(num_decommitted_pages >= 16);
     fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
     write_pattern(small, 65536, 211);
