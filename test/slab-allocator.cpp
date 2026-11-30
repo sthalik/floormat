@@ -1604,12 +1604,12 @@ void test_guard_pages_in_slab_allocator()
     const usize page = virtual_memory::page_size();
     char* const p = allocate_bytes(a);
     char* const q = allocate_bytes(a);
-    fm_assert((uptr)p % 16 == 0 && (uptr)(p + 48) % page == 0 && (uptr)(q + 48) % page == 0 && p != q);
+    fm_assert((uptr)(p + 40) % page == 0 && (uptr)(q + 40) % page == 0 && p != q);
 #if fm_ASAN
-    fm_assert(!is_poisoned(p) && !is_poisoned(p + 39) && is_poisoned(p + 40) && is_poisoned(p + 47));
+    fm_assert(is_poisoned(p - 1) && !is_poisoned(p) && !is_poisoned(p + 39));
 #endif
     char* const s = static_cast<char*>(r.allocate<40, 8>());
-    fm_assert((uptr)s % 16 == 0 && (uptr)(s + 48) % page == 0 && a.num_allocated_buffers() == 3);
+    fm_assert((uptr)(s + 40) % page == 0 && a.num_allocated_buffers() == 3);
     r.deallocate<40, 8>(s);
     a.deallocate(p);
 #ifdef _WIN32
@@ -1626,10 +1626,11 @@ void test_guard_pages_in_slab_allocator()
     char* const z = static_cast<char*>(r.allocate<70000, 16>());
     char* const w = static_cast<char*>(r.allocate<65537, 1>());
     fm_assert((uptr)x % 8192 == 0 && (uptr)(x + 8192) % page == 0 && r.num_allocated_buffers<8192, 8192>() == 1);
-    fm_assert((uptr)(y + 65552) % page == 0 && (uptr)(z + 70000) % page == 0 && (uptr)w % 16 == 0);
+    fm_assert((uptr)(y + 65552) % page == 0 && (uptr)(z + 70000) % page == 0 && (uptr)(w + 65537) % page == 0);
 #if fm_ASAN
     fm_assert(is_poisoned(y - 1) && is_poisoned(z - 1) && !is_poisoned(z) && !is_poisoned(z + 69999));
-    fm_assert(is_poisoned(w - 1) && !is_poisoned(w) && !is_poisoned(w + 65536) && is_poisoned(w + 65537));
+    // ASan tracks 8-byte granules, so w - 1 shares w's.
+    fm_assert(is_poisoned(w - 8) && !is_poisoned(w) && !is_poisoned(w + 65536));
 #endif
     r.deallocate<8192, 8192>(x);
     r.deallocate<65552, 16>(y);
@@ -1653,6 +1654,14 @@ void test_guard_pages_in_slab_allocator()
 #ifdef _WIN32
         fm_assert(memory_state(v) == MEM_FREE);
 #endif
+    }
+    slab::std_allocator<char, R> d{&r};
+    constexpr usize num_chars[] = {5, 5000};
+    for (usize n : num_chars)
+    {
+        char* const t = d.allocate(n);
+        fm_assert((uptr)(t + n) % page == 0);
+        d.deallocate(t, n);
     }
     fm_assert(a.num_allocated_buffers() == 0 && r.num_allocated_buffers<8192, 8192>() == 0 && !r.arena().base);
 }

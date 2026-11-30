@@ -492,7 +492,8 @@ template<usize Size, usize Align, typename T>
     else if constexpr (index == (u32)-1)
     {
         if constexpr (!has_slabs)
-            return assume_aligned<Align>(allocate_without_slabs(Size, Align < 16 ? 16 : Align));
+            return assume_aligned<alignment_without_slabs<Align>>(
+                allocate_without_slabs(Size, alignment_without_slabs<Align>));
         else
             return assume_aligned<Align>(allocate_array<Align>(Size));
     }
@@ -504,10 +505,9 @@ template<usize Size, usize Align, typename T>
             pool = find_or_create_pool<Size, Align, T>();
         if constexpr (!has_slabs)
         {
-            // P.buffer_align keeps the 16-byte alignment that slabs give.
-            void* const p = allocate_without_slabs(Size, P.buffer_align);
+            void* const p = allocate_without_slabs(Size, alignment_without_slabs<Align>);
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
-            return assume_aligned<P.buffer_align>(p);
+            return assume_aligned<alignment_without_slabs<Align>>(p);
         }
         else
         {
@@ -535,7 +535,7 @@ template<usize Size, usize Align, typename T>
     else if constexpr (index == (u32)-1)
     {
         if constexpr (!has_slabs)
-            deallocate_without_slabs(p, Size, Align < 16 ? 16 : Align);
+            deallocate_without_slabs(p, Size, alignment_without_slabs<Align>);
         else
             deallocate_array<Align>(p, Size);
     }
@@ -546,7 +546,7 @@ template<usize Size, usize Align, typename T>
         fm_assert(pool);
         if constexpr (!has_slabs)
         {
-            deallocate_without_slabs(p, Size, P.buffer_align);
+            deallocate_without_slabs(p, Size, alignment_without_slabs<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else
@@ -573,9 +573,9 @@ template<usize Align>
                                                           : detail::array_size_class_bytes(bytes, Align), Align);
         if constexpr (!has_slabs)
         {
-            void* const p = allocate_without_slabs(bytes, align);
+            void* const p = allocate_without_slabs(bytes, alignment_without_slabs<Align>);
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
-            return assume_aligned<align>(p);
+            return assume_aligned<alignment_without_slabs<Align>>(p);
         }
         else
         {
@@ -589,7 +589,8 @@ template<usize Align>
         }
     }
     else if constexpr (!has_slabs)
-        return assume_aligned<align>(allocate_without_slabs(bytes, align));
+        return assume_aligned<alignment_without_slabs<Align>>(
+            allocate_without_slabs(bytes, alignment_without_slabs<Align>));
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
@@ -617,7 +618,6 @@ template<usize Align>
 [[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
     requires (Align <= max_alignment)
 {
-    constexpr usize align = Align < 16 ? 16 : Align;
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
     constexpr bool is_slab_of_last_deallocation_cached =
         !is_deallocation_lock_free && Tunables.is_slab_of_last_deallocation_cached;
@@ -628,7 +628,7 @@ template<usize Align>
         fm_assert(pool);
         if constexpr (!has_slabs)
         {
-            deallocate_without_slabs(p, bytes, align);
+            deallocate_without_slabs(p, bytes, alignment_without_slabs<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else
@@ -643,7 +643,7 @@ template<usize Align>
         }
     }
     else if constexpr (!has_slabs)
-        deallocate_without_slabs(p, bytes, align);
+        deallocate_without_slabs(p, bytes, alignment_without_slabs<Align>);
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
         u32 old;
