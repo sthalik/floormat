@@ -36,16 +36,20 @@ void commit_pages_holding_bitmap(pool_state& s, u32 region_offset, u32 element_b
         s.header_memory.commit(begin, end - begin);
 }
 
-void commit_slab_bitmap_page(pool_state& s, const u64* word)
+bool is_slab_bitmap_page_committed(const pool_state& s, const u64* word)
 {
     const u32 page = (u32)((uptr)word - (uptr)s.header_memory.data()) / page_bytes;
-    u64& committed = s.committed_slab_bitmap_pages[page / 64];
-    const u64 mask = u64{1} << (page % 64);
-    if (!(committed & mask))
+    return (s.committed_slab_bitmap_pages[page / 64] & u64{1} << (page % 64)) != 0;
+}
+
+void commit_slab_bitmap_page(pool_state& s, const u64* word)
+{
+    if (!is_slab_bitmap_page_committed(s, word))
     {
+        const u32 page = (u32)((uptr)word - (uptr)s.header_memory.data()) / page_bytes;
         s.header_memory.commit((usize)page * page_bytes, page_bytes);
         (void)start_lifetime_as_array<u64>(s.header_memory.data() + (usize)page * page_bytes, page_bytes / 8);
-        committed |= mask;
+        s.committed_slab_bitmap_pages[page / 64] |= u64{1} << (page % 64);
     }
 }
 
@@ -117,8 +121,6 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
 template<u32 NumWords>
 void create_slab(const pool_constants& P, pool_state& s)
 {
-    // No slab has a free buffer, so none is empty.
-    atomic_store(&s.needs_empty_slab_check, u8{0}, memory_order::relaxed);
     u32 k;
     const bool all_slab_indexes_in_use = !s.num_given_back_slabs;
     if (!all_slab_indexes_in_use)
@@ -233,7 +235,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
                 if (P.is_empty_slab_given_back)
                     maybe_give_back_empty_slab<NumWords>(P, s, k);
                 else
-                    set_needs_empty_slab_check(s);
+                    add_to_emptied_slab_bitmap(P, s, k);
             }
             k = next;
         }
@@ -268,6 +270,12 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
     }
 }
 
+[[fm_noinline]] void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab)
+{
+    set_bit_with_summaries(s, s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
+    set_needs_empty_slab_check(s);
+}
+
 template<u32 NumWords>
 void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab)
 {
@@ -276,7 +284,7 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
     if (kept == (u32)-1 || kept == slab || !is_slab_empty<NumWords>(P, F[kept]))
     {
         s.kept_empty_slab = slab;
-        set_needs_empty_slab_check(s);
+        add_to_emptied_slab_bitmap(P, s, slab);
     }
     else
         give_back_slab<NumWords>(P, s, slab);
@@ -284,14 +292,21 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
 
 void give_back_empty_slabs(const pool_constants& P, pool_state& s)
 {
-    call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
-        constexpr u32 NumWords = decltype(num_words)::value;
-        const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
-        const u32 num_slabs = atomic_load(&s.num_slabs_created, memory_order::relaxed);
-        for (u32 k = 0; k < num_slabs; k++)
-            if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k]))
-                give_back_slab<NumWords>(P, s, k);
-    });
+    u64* const* const levels = s.emptied_slab_bitmap;
+    const u32 num_levels = P.num_given_back_slab_bitmap_levels;
+    // The top level's page is committed once a slab has emptied.
+    if (is_slab_bitmap_page_committed(s, levels[num_levels - 1]))
+        call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
+            constexpr u32 NumWords = decltype(num_words)::value;
+            const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
+            for (u32 k; (k = find_lowest_set_bit(levels, num_levels)) != (u32)-1; )
+            {
+                clear_bit_with_summaries(levels, num_levels, k);
+                s.num_slabs_tested_in_empty_slab_checks++;
+                if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k]))
+                    give_back_slab<NumWords>(P, s, k);
+            }
+        });
 }
 
 template<LockC Mutex>
@@ -324,8 +339,11 @@ pool<Mutex>* create_pool(const pool_constants& P, arena* arena)
         for (u32 level = 0; level < P.num_nonfull_slab_bitmap_levels; level++)
             s.nonfull_slab_bitmap[level] = reinterpret_cast<u64*>(base) + P.nonfull_slab_bitmap_level_offset[level];
         for (u32 level = 0; level < P.num_given_back_slab_bitmap_levels; level++)
+        {
             s.given_back_slab_bitmap[level] =
                 reinterpret_cast<u64*>(base) + P.given_back_slab_bitmap_level_offset[level];
+            s.emptied_slab_bitmap[level] = reinterpret_cast<u64*>(base) + P.emptied_slab_bitmap_level_offset[level];
+        }
         s.committed_slab_bitmap_pages[0] = 1;
         s.free_bitmaps = base + P.free_bitmaps_offset;
         if (P.is_deallocation_lock_free())
