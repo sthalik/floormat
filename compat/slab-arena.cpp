@@ -15,6 +15,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "strerror.hpp"
+#include "format.inl"
+#include <cr/Debug.h>
 #include <cr/StringView.h>
 #include <windows.h>
 #ifndef MEM_REPLACE_PLACEHOLDER
@@ -84,6 +86,7 @@ fn_VirtualAlloc2 find_VirtualAlloc2() noexcept
 
 // Microsoft advises against repeated large-page allocations, which can slow the system once memory is fragmented.
 volatile u8 large_pages_enabled = 1;
+volatile u32 large_page_commit_error_code = 0;
 #endif
 
 bool superpages_enabled()
@@ -109,10 +112,13 @@ void commit_superpage(arena& a, u32 i)
     {
         if (atomic_exchange(&large_pages_enabled, u8{0}, memory_order::relaxed))
         {
-            char buf[128];
+            char buf[128], message[320];
             const auto err = (u32)GetLastError();
-            fm_warn_once("slab::memory_resource: MEM_LARGE_PAGES commit failed, using small pages from now on: "
-                         "%s (GetLastError 0x%08x)", get_win32_error_string(buf, err).data(), (unsigned)err);
+            atomic_store(&large_page_commit_error_code, err, memory_order::relaxed);
+            snformat(message, "warning: slab::memory_resource: MEM_LARGE_PAGES commit failed, "
+                              "using small pages from now on: {} (GetLastError 0x{:08x})",
+                     get_win32_error_string(buf, err), err);
+            WARN << message;
         }
         if (!find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags, PAGE_READWRITE, nullptr, 0))
             abort_with_win32_error("commit", superpage_bytes);
@@ -966,7 +972,18 @@ void release_unused_memory(arena& a)
 #ifdef _WIN32
 void reenable_large_pages()
 {
+    atomic_store(&large_page_commit_error_code, u32{0}, memory_order::relaxed);
     atomic_store(&large_pages_enabled, u8{1}, memory_order::relaxed);
+}
+
+bool is_large_page_commit_enabled()
+{
+    return atomic_load(&large_pages_enabled, memory_order::relaxed);
+}
+
+u32 large_page_commit_error()
+{
+    return atomic_load(&large_page_commit_error_code, memory_order::relaxed);
 }
 #endif
 
