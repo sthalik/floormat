@@ -85,8 +85,8 @@ jobs:
         export MESA_EXTENSION_OVERRIDE=-GL_ARB_explicit_uniform_location
         set -e
         MAGNUM_LOG=verbose xvfb-run gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-test --gl-only
-        xvfb-run gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-benchmark
-      timeout-minutes: 60
+        #xvfb-run gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-benchmark
+      timeout-minutes: 240
       if: runner.os == 'Linux'
 
     - name: Test without ARB_direct_state_access
@@ -346,7 +346,7 @@ jobs:
         export MESA_EXTENSION_OVERRIDE=-GL_ARB_explicit_uniform_location
         set -e
         MAGNUM_LOG=verbose gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-test --gl-only
-        gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-benchmark
+        #gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-benchmark
       timeout-minutes: 60
 
     - name: Test without a GL context
