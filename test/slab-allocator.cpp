@@ -22,6 +22,8 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#include <sstream>
+#include <cr/StringView.h>
 #elifdef __linux__
 #include <cstdio>
 #include <cstring>
@@ -62,6 +64,33 @@ bool has_VirtualAlloc2()
 {
     const HMODULE dll = GetModuleHandleA("kernelbase.dll");
     return dll && GetProcAddress(dll, "VirtualAlloc2");
+}
+
+// Returns true when a large page backs the page holding p, which the caller has written.
+bool is_large_page(const void* p)
+{
+    PSAPI_WORKING_SET_EX_INFORMATION info = {};
+    info.VirtualAddress = const_cast<void*>(p);
+    fm_assert(QueryWorkingSetEx(GetCurrentProcess(), &info, sizeof info));
+    return info.VirtualAttributes.Valid && info.VirtualAttributes.LargePage;
+}
+
+void check_large_page_backing(const void* p)
+{
+    if (is_large_page(p))
+        return;
+    void* const probe = VirtualAlloc(nullptr, 2 << 20, MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES, PAGE_READWRITE);
+    if (probe)
+    {
+        fm_assert(VirtualFree(probe, 0, MEM_RELEASE));
+        fm_assert(is_large_page(p));
+    }
+    else
+    {
+        const DWORD err = GetLastError();
+        fm_assert(err == ERROR_NOT_ENOUGH_MEMORY || err == ERROR_OUTOFMEMORY ||
+                  err == ERROR_NO_SYSTEM_RESOURCES || err == ERROR_COMMITMENT_LIMIT);
+    }
 }
 #endif
 
@@ -1090,6 +1119,10 @@ void test_commits_past_bytes_until_superpages()
 #endif
     write_pattern(p[n - 1], bytes, 1);
     fm_assert(has_pattern(p[n - 1], bytes, 1));
+#ifdef _WIN32
+    if (has_superpages)
+        check_large_page_backing(p[n - 1]);
+#endif
     for (char* x : p)
         a.deallocate(x);
     fm_assert(a.num_allocated_buffers() == 0);
@@ -1279,15 +1312,6 @@ MEMORY_BASIC_INFORMATION memory_basic_information(const void* p)
     return info;
 }
 
-// Returns true when a large page backs the page holding p, which the caller has written.
-bool is_large_page(const void* p)
-{
-    PSAPI_WORKING_SET_EX_INFORMATION info = {};
-    info.VirtualAddress = const_cast<void*>(p);
-    fm_assert(QueryWorkingSetEx(GetCurrentProcess(), &info, sizeof info));
-    return info.VirtualAttributes.Valid && info.VirtualAttributes.LargePage;
-}
-
 void test_superpages_without_lock_memory_privilege()
 {
     constexpr u32 superpage_bytes = 2 << 20, bytes = 65536, n = (1 << 20) / bytes + superpage_bytes / bytes + 1;
@@ -1304,11 +1328,18 @@ void test_superpages_without_lock_memory_privilege()
         p[0] = allocate_bytes(a);
         const slab::detail::arena& arena = r.arena();
         fm_assert(arena.bytes_until_superpages == 1 << 20);
-        fm_assert(set_lock_memory_privilege(false));
-        for (u32 i = 1; i < n - 1; i++)
-            p[i] = allocate_bytes(a);
-        fm_assert(set_lock_memory_privilege(true));
-        p[n - 1] = allocate_bytes(a);
+        std::ostringstream warnings;
+        {
+            const Corrade::Utility::Warning redirect{&warnings};
+            fm_assert(set_lock_memory_privilege(false));
+            for (u32 i = 1; i < n - 1; i++)
+                p[i] = allocate_bytes(a);
+            fm_assert(set_lock_memory_privilege(true));
+            p[n - 1] = allocate_bytes(a);
+        }
+        const auto text = warnings.str();
+        fm_assert((StringView{text.data(), text.size()}.contains("GetLastError 0x00000522"_s)));
+        fm_assert(std::count(text.begin(), text.end(), '\n') == 1);
         fm_assert(arena.num_committed_superpages == 2);
         char* const superpage = arena.base + (1 << 20);
         regions[0] = arena.memory.data();
@@ -2757,6 +2788,13 @@ void test_decommitted_free_extents()
     fm_assert((uptr)reused % 8192 == 0);
     write_pattern(reused, free_bytes, 223);
     fm_assert(has_pattern(reused, free_bytes, 223));
+#ifdef _WIN32
+    if (r.arena().bytes_until_superpages != slab::tunables::no_superpages)
+    {
+        check_large_page_backing(reused + (2 << 20));
+        check_large_page_backing(reused + free_bytes - 1);
+    }
+#endif
     fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
     r.template deallocate_array<8192>(reused, free_bytes);
     char* const split = static_cast<char*>(r.template allocate_array<8192>(2 << 20));
