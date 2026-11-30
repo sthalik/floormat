@@ -25,10 +25,10 @@ class movement_range
         bool operator==(const cache_key&) const;
     };
 
-    // Returns the first of the (2n + 1)² cells around the cell of from that dist and passable then hold. passable
-    // leaves out cells blocked by static colliders, and with objects by critters not in excluded_blocker_ids.
-    Vector2i compute_dijkstra_map(world& w, Grid::Pass::Pool& pool, Grid::Object::Pool* objects, point from,
-                                  std::array<object_id, 2> excluded_blocker_ids, int n, int max_dist);
+    // Returns the first of the (2n + 1)² cells around the cell of from that dist and passable then hold.
+    // A negative max_dist marks reached cells with 0 in dist without computing distances.
+    Vector2i compute_reachable_cells(world& w, Grid::Pass::Pool& pool, Grid::Object::Pool* objects, point from,
+                                     std::array<object_id, 2> excluded_blocker_ids, int n, int max_dist);
     // Critters don't count as blockers when excluded_blocker_ids is empty.
     ArrayView<const point> reachable_lattice_points_impl(world& w, Grid::GridRegistry& pools, point from,
                                                          Optional<std::array<object_id, 2>> excluded_blocker_ids,
