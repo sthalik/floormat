@@ -25,7 +25,7 @@
 #ifndef MEM_PRESERVE_PLACEHOLDER
 #define MEM_PRESERVE_PLACEHOLDER 0x00000002
 #endif
-#elif defined __linux__
+#elifdef __linux__
 #include <sys/mman.h>
 #endif
 
@@ -92,7 +92,7 @@ bool superpages_enabled()
 #ifdef _WIN32
     return sizeof(void*) == 8 && atomic_load(&large_pages_enabled, memory_order::relaxed) &&
            windows_enable_large_pages().page == superpage_bytes && find_VirtualAlloc2();
-#elif defined __linux__
+#elifdef __linux__
     const superpage_mode mode = linux_superpage_mode();
     return sizeof(void*) == 8 && (mode == superpage_mode::always || mode == superpage_mode::madvise);
 #else

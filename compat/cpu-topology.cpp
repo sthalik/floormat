@@ -10,7 +10,7 @@
 #endif
 #include <windows.h>
 #include <cr/Array.h>
-#elif defined __linux__
+#elifdef __linux__
 #include "any-of.hpp"
 #include "format.inl"
 #include <cr/Optional.h>
@@ -75,7 +75,7 @@ cpu_topology query_cpu_topology(u64) noexcept
     return t;
 }
 
-#elif defined __linux__
+#elifdef __linux__
 
 // Returns the file's contents read into buf, or nothing when it can't be read or doesn't fit.
 StringView read_sysfs_file(const char* path, ArrayView<char> buf) noexcept
@@ -328,7 +328,7 @@ bool set_current_thread_affinity(u64 logical_cpu_mask) noexcept
     return SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)logical_cpu_mask) != 0;
 }
 
-#elif defined __linux__
+#elifdef __linux__
 
 u64 process_affinity_mask() noexcept
 {
