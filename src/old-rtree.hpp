@@ -9,9 +9,9 @@
 #include "old-rtree.h"
 #include <cmath>
 #include <cstddef>
-#include <numbers>
 #include <cr/GrowableArray.h>
 #include <cr/Algorithms.h>
+#include <mg/Constants.h>
 
 #undef RTREE_DEBUG
 #ifndef FM_NO_DEBUG3
@@ -125,11 +125,11 @@ OLD_RTREE_QUAL::old_rtree()
   {
     m_unitSphereVolume = (ELEMTYPEREAL)UNIT_SPHERE_VOLUMES[NUMDIMS];
   } else {
+    using C = Magnum::Math::Constants<double>;
+
     // Stirling's approximation, applicable to high dimensions
     // https://en.wikipedia.org/wiki/Volume_of_an_n-ball#Approximation_for_high_dimensions
-    m_unitSphereVolume = (ELEMTYPEREAL)(1.0 / std::sqrt(NUMDIMS * std::numbers::pi) *
-                                        std::pow(2 * std::numbers::pi * std::numbers::e / NUMDIMS,
-                                                 NUMDIMS / 2.0));
+    m_unitSphereVolume = (ELEMTYPEREAL)(1.0 / std::sqrt(NUMDIMS * C::pi()) * std::pow(2 * C::pi() * C::e() / NUMDIMS, NUMDIMS / 2.0));
   }
 }
 
