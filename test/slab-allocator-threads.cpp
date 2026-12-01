@@ -34,6 +34,7 @@ struct tag_slab_emptied_after_give_back;
 struct tag_two_threads_allocating_at_once;
 struct tag_concurrent_reclamation;
 struct tag_array_extent_sizes;
+struct tag_fitting_free_extents_at_capacity;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 template<u32 I> struct sparse_pool_object { u64 words[2]; };
@@ -838,6 +839,52 @@ void test_concurrent_reclamation()
     fm_assert(r.num_allocated_buffers<small_bytes, 16>() == 0);
 }
 
+template<slab::thread_model Model, u32 Align>
+void test_fitting_free_extents_at_capacity()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20, .max_slab_bytes = 8192,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_fitting_free_extents_at_capacity, settings>;
+    for (u32 bytes : std::array{32800u, 65568u})
+        for (bool is_deallocation_order_reversed : std::array{false, true})
+        {
+            R r;
+            // Both freed sizes share a size class. The third array starts at an 8192-byte boundary.
+            const u32 sizes[] = {bytes - 16, 40944, bytes,
+                                 (u32)settings.arena_reservation_bytes - 2 * bytes - 40928};
+            char* p[std::size(sizes)];
+            for (u32 i = 0; i < std::size(p); i++)
+            {
+                p[i] = static_cast<char*>(r.template allocate_array<16>(sizes[i]));
+                write_pattern(p[i], sizes[i], 193 + i);
+            }
+            if (is_deallocation_order_reversed)
+            {
+                r.template deallocate_array<16>(p[2], sizes[2]);
+                r.template deallocate_array<16>(p[0], sizes[0]);
+            }
+            else
+            {
+                r.template deallocate_array<16>(p[0], sizes[0]);
+                r.template deallocate_array<16>(p[2], sizes[2]);
+            }
+            r.release_unused_memory();
+            char* const q = static_cast<char*>(r.template allocate_array<Align>(bytes));
+            fm_assert((uptr)q % Align == 0);
+            write_pattern(q, bytes, 1009);
+            for (u32 i : std::array{1u, 3u})
+            {
+                fm_assert(has_pattern(p[i], sizes[i], 193 + i));
+                r.template deallocate_array<16>(p[i], sizes[i]);
+            }
+            fm_assert(has_pattern(q, bytes, 1009));
+            r.template deallocate_array<Align>(q, bytes);
+            r.release_unused_memory();
+        }
+}
+
 template<u32... I>
 void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
 {
@@ -1054,6 +1101,12 @@ void Test::test_slab_allocator_threads()
     test_array_extent_sizes<single_threaded, 8192>();
     test_array_extent_sizes<single_allocating_thread, 8192>();
     test_array_extent_sizes<multi_threaded, 8192>();
+    test_fitting_free_extents_at_capacity<single_threaded, 16>();
+    test_fitting_free_extents_at_capacity<single_allocating_thread, 16>();
+    test_fitting_free_extents_at_capacity<multi_threaded, 16>();
+    test_fitting_free_extents_at_capacity<single_threaded, 8192>();
+    test_fitting_free_extents_at_capacity<single_allocating_thread, 8192>();
+    test_fitting_free_extents_at_capacity<multi_threaded, 8192>();
     test_array_extents_freed_by_other_thread<single_allocating_thread>();
     test_array_extents_freed_by_other_thread<multi_threaded>();
     test_array_freed_during_give_back<single_allocating_thread>();

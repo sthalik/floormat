@@ -490,6 +490,29 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
     }
 }
 
+extent_bounds take_fitting_free_extent_from_all_lists(arena& a, u32 bytes, u32 alignment)
+{
+    for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
+        for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
+        {
+            const u32 sl = (u32)std::countr_zero(lists);
+            for (u32 start = a.free_extent_lists.first_extents[fl][sl]; start != no_free_extent; )
+            {
+                const auto h = load_free_extent_header(a, start);
+                const u64 first = ((u64)start * 16 + alignment - 1) / alignment * alignment;
+                const u64 end = ((u64)start + h.size) * 16;
+                if (first + bytes <= end)
+                {
+                    remove_from_free_list(a, start);
+                    return {(u64)start * 16, end, h.has_decommitted_pages != 0};
+                }
+                else
+                    start = h.next;
+            }
+        }
+    return {};
+}
+
 // The last extent ends at bump_offset. Returns {0, 0} when it is in use or there is none.
 extent_bounds take_last_extent_if_free(arena& a)
 {
@@ -852,6 +875,13 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
             coalesce_array_extents(a);
             f = take_fitting_free_extent(a, bytes, alignment);
         }
+    }
+    if (!f.end)
+    {
+        const u64 bump = (u64)a.bump_offset * 16;
+        // The bounded lookup can miss fitting extents, so search all lists before the arena runs out of space.
+        if ((bump + alignment - 1) / alignment * alignment + bytes > (u64)a.max_bump_offset * 16)
+            f = take_fitting_free_extent_from_all_lists(a, bytes, alignment);
     }
     // The bump path below starts at a free extent ending at bump_offset. That extent may hold the bytes, since
     // take_fitting_free_extent() can skip one that does.
