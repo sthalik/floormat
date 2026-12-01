@@ -87,7 +87,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     constexpr u64 max_arena_bytes = (u64{1} << 36) - 16;
     const u64 arena_bytes = tunables.arena_reservation_bytes < max_arena_bytes ? tunables.arena_reservation_bytes : max_arena_bytes;
     max_slabs = to_u32(arena_bytes / slab_bytes);
-    fm_assert(max_slabs > 0 && max_slabs <= arena::freed_array_extent_marker);
+    fm_assert(max_slabs > 0 && max_slabs <= arena::array_extent_size_high_bit_marker);
 
     u64 level_words[max_nonfull_slab_bitmap_levels] = {};
     u64 words = tunables.arena_reservation_bytes / arena::bytes_per_pagemap_entry;
