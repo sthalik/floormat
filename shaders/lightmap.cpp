@@ -232,7 +232,7 @@ lightmap_shader::lightmap_shader(texture_unit_cache& tuc) : tuc{tuc}
     };
 
     setUniformBlockBinding(uniformBlockIndex("Lightmap"_s), BlockUniform);
-    block_uniform_buf.setData({&block, 1});
+    block_uniform_buf.setData({&block, 1}, GL::BufferUsage::DynamicDraw);
     block_uniform_buf.bind(GL::Buffer::Target::Uniform, BlockUniform);
 }
 
