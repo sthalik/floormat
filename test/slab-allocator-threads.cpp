@@ -35,6 +35,7 @@ struct tag_two_threads_allocating_at_once;
 struct tag_concurrent_reclamation;
 struct tag_array_extent_sizes;
 struct tag_fitting_free_extents_at_capacity;
+struct tag_committed_slab_count_during_creation;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 template<u32 I> struct sparse_pool_object { u64 words[2]; };
@@ -631,6 +632,47 @@ void test_array_extents_freed_by_other_thread()
 constexpr u32 array_freed_during_give_back_bytes = 2 << 20;
 void* array_freed_during_give_back = nullptr;
 void (*original_give_back_empty_slabs)(void* resource) noexcept = nullptr;
+u32 num_committed_slab_queries = 0;
+
+template<typename R>
+void check_committed_slab_count_then_give_back_empty_slabs(void* resource) noexcept
+{
+    run_threads<1>([resource](u32) {
+        fm_assert((static_cast<R*>(resource)->template num_committed_slabs<16, 16>() == 0));
+        num_committed_slab_queries++;
+    });
+    original_give_back_empty_slabs(resource);
+}
+
+void test_committed_slab_count_during_creation()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_committed_slab_count_during_creation, settings>;
+    R r;
+    void* p = r.allocate<16, 16>();
+    r.deallocate<16, 16>(p);
+    r.release_unused_memory();
+    fm_assert((r.num_committed_slabs<16, 16>() == 0));
+
+    void* const other = r.allocate<64, 16>();
+    void* const pending = r.allocate<128, 16>();
+    r.deallocate<128, 16>(pending);
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs = arena.give_back_empty_slabs;
+    arena.give_back_empty_slabs = &check_committed_slab_count_then_give_back_empty_slabs<R>;
+    num_committed_slab_queries = 0;
+    p = r.allocate<16, 16>();
+    arena.give_back_empty_slabs = original_give_back_empty_slabs;
+    fm_assert(num_committed_slab_queries == 1);
+    fm_assert((r.num_committed_slabs<16, 16>() == 1));
+    r.deallocate<16, 16>(p);
+    r.deallocate<64, 16>(other);
+    r.release_unused_memory();
+    fm_assert((r.num_committed_slabs<16, 16>() == 0));
+}
 
 template<typename R>
 void free_array_then_give_back_empty_slabs(void* resource) noexcept
@@ -1113,6 +1155,7 @@ void Test::test_slab_allocator_threads()
     test_array_freed_during_give_back<multi_threaded>();
     test_slab_emptied_after_give_back<single_allocating_thread>();
     test_slab_emptied_after_give_back<multi_threaded>();
+    test_committed_slab_count_during_creation();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_pool_per_type_indexes_assigned_by_racing_threads();
     test_sparse_pool_pointers<single_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});

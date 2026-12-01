@@ -135,7 +135,6 @@ void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
     {
         k = find_lowest_set_bit(s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels);
         clear_bit_with_summaries(s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels, k);
-        s.num_given_back_slabs--;
     }
     else
     {
@@ -191,6 +190,8 @@ void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
     else if (all_slab_indexes_in_use)
         s.num_slabs_created = k + 1;
     add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(first));
+    if (!all_slab_indexes_in_use)
+        s.num_given_back_slabs--;
     if (mutex)
     {
         atomic_store(&s.is_slab_creation_in_progress, 0u, memory_order::release);

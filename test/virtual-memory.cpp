@@ -94,6 +94,22 @@ void test_start_lifetime_as_array()
     fm_assert(static_cast<void*>(start_lifetime_as_array<u64>(m.data() + 8, 0)) == m.data() + 8);
 }
 
+void test_map_pages()
+{
+    const auto page = virtual_memory::page_size();
+    const usize alignments[] = {16, page, 2 * page, 32 * page};
+    const usize sizes[] = {1, page - 1, page + 1};
+    for (const usize alignment : alignments)
+        for (const usize bytes : sizes)
+        {
+            char* const p = virtual_memory::map_pages(bytes, alignment);
+            fm_assert((uptr)p % alignment == 0);
+            std::memset(p, 91, bytes);
+            fm_assert(p[0] == 91 && p[bytes - 1] == 91);
+            virtual_memory::unmap_pages(p, bytes);
+        }
+}
+
 } // namespace
 
 void Test::test_virtual_memory()
@@ -132,6 +148,7 @@ void Test::test_virtual_memory()
 
     test_decommit();
     test_start_lifetime_as_array();
+    test_map_pages();
 }
 
 } // namespace floormat
