@@ -81,6 +81,7 @@ raw_alloc alloc_impl(usize bytes) noexcept
     {
         const char* what;
         DWORD err;
+        SetLastError(ERROR_SUCCESS);
         if (const auto lp = windows_enable_large_pages(); lp.page > 0)
         {
             usize sz = round_up(bytes, lp.page);

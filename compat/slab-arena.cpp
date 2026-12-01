@@ -107,6 +107,7 @@ void commit_superpage(arena& a, u32 i)
     char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
 #ifdef _WIN32
     constexpr ULONG flags = MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER;
+    SetLastError(ERROR_SUCCESS);
     if (!atomic_load(&large_pages_enabled, memory_order::relaxed) ||
         !find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags | MEM_LARGE_PAGES, PAGE_READWRITE, nullptr, 0))
     {
