@@ -93,6 +93,7 @@ T* std_allocator<T, Resource>::allocate(usize n)
     {
         if constexpr (has_slab_pool_for_objects())
         {
+            [[maybe_unused]] const auto collision_check = _resource->template check_thread_collision<true>();
             using U = std::conditional_t<Resource::template has_own_pool<T>, T, void>;
             constexpr auto& P = Resource::template pool_constants<sizeof(T), alignof(T)>;
             auto* pool = _resource->template find_pool<sizeof(T), alignof(T), U>();
@@ -120,6 +121,7 @@ void std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
     {
         if constexpr (has_slab_pool_for_objects())
         {
+            [[maybe_unused]] const auto collision_check = _resource->template check_thread_collision<false>();
             using U = std::conditional_t<Resource::template has_own_pool<T>, T, void>;
             constexpr auto& P = Resource::template pool_constants<sizeof(T), alignof(T)>;
             constexpr bool is_lock_free = P.is_deallocation_lock_free();

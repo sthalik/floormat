@@ -25,7 +25,11 @@ namespace floormat {
 
 namespace {
 
-usize round_up(usize bytes, usize page) { return (bytes + page - 1) & ~(page - 1); }
+usize round_up(usize bytes, usize page)
+{
+    fm_assert(bytes <= (usize)-1 - (page - 1));
+    return (bytes + page - 1) & ~(page - 1);
+}
 
 [[noreturn]] void abort_with_os_error(const char* what, usize bytes)
 {
@@ -161,6 +165,7 @@ char* virtual_memory::map_pages(usize bytes, usize alignment)
     }
     else
     {
+        fm_assert(size <= (usize)-1 - alignment);
         // Another thread may take the range between VirtualFree and VirtualAlloc.
         for (u32 i = 0; i < 64; i++)
         {
@@ -178,6 +183,7 @@ char* virtual_memory::map_pages(usize bytes, usize alignment)
 #else
     const auto page = page_size();
     const auto extra = alignment > page ? alignment - page : 0;
+    fm_assert(size <= (usize)-1 - extra);
     auto* const q = (char*)mmap(nullptr, size + extra, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (q == MAP_FAILED)
         abort_with_os_error("map", size + extra);
