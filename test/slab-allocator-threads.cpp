@@ -3,6 +3,7 @@
 #include "compat/slab-allocator.inl"
 #include "compat/slab-allocator-std.hpp"
 #include "compat/chase-lev-deque.inl"
+#include <algorithm>
 #include <bit>
 #include <utility>
 #include <cr/Array.h>
@@ -37,6 +38,119 @@ struct tag_array_extent_sizes;
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 template<u32 I> struct sparse_pool_object { u64 words[2]; };
 struct tag_sparse_pool_pointers;
+struct tag_first_slab;
+struct tag_32_bit_arena;
+
+template<slab::thread_model Model, u32 Size, u32 Align = 1, bool GiveBack = true, bool IsArray = false>
+void test_first_slab()
+{
+    struct alignas(Align) T { char bytes[Size]; };
+    constexpr slab::tunables settings{.bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = GiveBack};
+    using R = slab::memory_resource<tag_first_slab, settings>;
+    constexpr auto P = R::template pool_constants<Size, Align>;
+    constexpr u32 n = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab + 17;
+    R r;
+    Array<char*> p{NoInit, n}, sorted{NoInit, n};
+    auto allocate_object = [&]() {
+        if constexpr (IsArray)
+            return static_cast<char*>(r.template allocate_array<Align>(Size));
+        else
+            return static_cast<char*>(r.template allocate<Size, Align, T>());
+    };
+    auto deallocate_object = [&](char* x) {
+        if constexpr (IsArray)
+            r.template deallocate_array<Align>(x, Size);
+        else
+            r.template deallocate<Size, Align, T>(x);
+    };
+    for (u32 round = 0; round < 3; round++)
+    {
+        for (u32 i = 0; i < n; i++)
+        {
+            p[i] = allocate_object();
+            fm_assert((uptr)p[i] % Align == 0);
+            write_pattern(p[i], Size, 193 + round * n + i);
+            sorted[i] = p[i];
+            if (!round && i + 1 == P.num_buffers_in_first_slab)
+                fm_assert((u64)r.arena().bump_offset * 16 <= P.first_slab_bytes + Align);
+        }
+        std::sort(sorted.begin(), sorted.end(), [](const char* a, const char* b) { return (uptr)a < (uptr)b; });
+        for (u32 i = 1; i < n; i++)
+            fm_assert((uptr)sorted[i] - (uptr)sorted[i - 1] >= Size);
+        auto free_odd_buffers = [&](u32 t) {
+            constexpr u32 num_threads = Model == single_threaded ? 1 : 4;
+            for (u32 i = 2 * t + 1; i < n; i += 2 * num_threads)
+            {
+                fm_assert(has_pattern(p[i], Size, 193 + round * n + i));
+                deallocate_object(p[i]);
+            }
+        };
+        if constexpr (Model == single_threaded)
+            free_odd_buffers(0);
+        else
+            run_threads<4>(free_odd_buffers);
+        r.release_unused_memory();
+        for (u32 i = 0; i < n; i += 2)
+            fm_assert(has_pattern(p[i], Size, 193 + round * n + i));
+        for (u32 i = 1; i < n; i += 2)
+        {
+            p[i] = allocate_object();
+            write_pattern(p[i], Size, 197 + round * n + i);
+        }
+        for (u32 i = 0; i < n; i++)
+        {
+            fm_assert(has_pattern(p[i], Size, (i % 2 ? 197 : 193) + round * n + i));
+            deallocate_object(p[i]);
+        }
+        r.release_unused_memory();
+        if constexpr (!IsArray)
+        {
+            fm_assert((r.template num_allocated_buffers<Size, Align, T>() == 0));
+            fm_assert((r.template num_committed_slabs<Size, Align, T>() == 0));
+        }
+    }
+}
+
+template<slab::thread_model Model, u32... I>
+void test_first_slab_sizes(std::integer_sequence<u32, I...>)
+{
+    (test_first_slab<Model, 16u << I>(), ...);
+    test_first_slab<Model, 48>();
+    test_first_slab<Model, 7172>();
+    test_first_slab<Model, 32768>();
+    test_first_slab<Model, 49152>();
+    test_first_slab<Model, 8192, 8192>();
+    test_first_slab<Model, 48, 16, false>();
+    test_first_slab<Model, 48, 16, true, true>();
+    test_first_slab<Model, 32768, 8192, false, true>();
+}
+
+void test_32_bit_arena_capacity()
+{
+    if constexpr (sizeof(void*) == 4)
+    {
+        constexpr slab::tunables settings{.bytes_until_superpages = slab::tunables::no_superpages,
+                                          .buffer_source = slab::buffer_source::slabs};
+        using R = slab::memory_resource<tag_32_bit_arena, settings>;
+        static_assert(settings.arena_reservation_bytes >= 128 << 20);
+        R r;
+        char* p[35];
+        for (u32 i = 0; i < std::size(p); i++)
+        {
+            p[i] = static_cast<char*>(r.allocate_array<16>(2 << 20));
+            write_pattern(p[i], 2 << 20, 193 + i);
+        }
+        for (u32 i = 0; i < std::size(p); i++)
+        {
+            fm_assert(has_pattern(p[i], 2 << 20, 193 + i));
+            r.deallocate_array<16>(p[i], 2 << 20);
+        }
+        r.release_unused_memory();
+        fm_assert(r.arena().num_allocated_array_extents == 0);
+    }
+}
 
 using Deque = ChaseLevDeque<stamped_buffer>;
 
@@ -565,7 +679,8 @@ void give_back_empty_slabs_then_free_buffer(void* resource) noexcept
 template<slab::thread_model Model>
 void test_slab_emptied_after_give_back()
 {
-    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<tag_slab_emptied_after_give_back, tunables>;
     constexpr u32 per_slab = 64, slab_bytes = 65536;
     R r;
@@ -910,6 +1025,10 @@ template<slab::thread_model Model>
 
 void Test::test_slab_allocator_threads()
 {
+    test_first_slab_sizes<single_threaded>(std::make_integer_sequence<u32, 7>{});
+    test_first_slab_sizes<single_allocating_thread>(std::make_integer_sequence<u32, 7>{});
+    test_first_slab_sizes<multi_threaded>(std::make_integer_sequence<u32, 7>{});
+    test_32_bit_arena_capacity();
     test_repeated_deallocation();
     test_batches_after_deallocation<single_threaded>();
     test_batches_after_deallocation<single_allocating_thread>();

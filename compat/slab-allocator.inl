@@ -125,7 +125,8 @@ template<u32 NumWords>
     u32 k = is_slab_of_last_deallocation_cached ? s.slab_of_last_deallocation : (u32)-1;
     u32 first_buffer_offset =
         is_slab_of_last_deallocation_cached ? s.first_buffer_offset_of_last_deallocation : (u32)-1;
-    if (!is_slab_of_last_deallocation_cached || (u64)offset - (u64)first_buffer_offset * 16 >= slab_bytes)
+    if (!is_slab_of_last_deallocation_cached ||
+        (u64)offset - (u64)first_buffer_offset * 16 >= (k ? slab_bytes : P.first_slab_bytes))
     {
         const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
         u32 entry = load_value(s.pagemap[unit]);
@@ -144,7 +145,9 @@ template<u32 NumWords>
 
     // In u64, since a slab given back to the arena has first_buffer_offset (u32)-1.
     const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-    fm_assert(offset_in_slab < slab_bytes);
+    fm_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
+    if (!k)
+        num_buffers_per_slab = P.num_buffers_in_first_slab;
     const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
     fm_assert(i * buffer_bytes == (u32)offset_in_slab);
     const u32 w = i / 64;

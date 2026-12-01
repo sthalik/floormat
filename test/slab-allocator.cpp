@@ -40,7 +40,8 @@ using enum slab::thread_model;
 
 constexpr slab::tunables without_guard_pages_or_superpages(slab::thread_model thread_model)
 {
-    return {.bytes_until_superpages = slab::tunables::no_superpages, .thread_model = thread_model,
+    return {.max_first_slab_bytes = 64 << 10,
+            .bytes_until_superpages = slab::tunables::no_superpages, .thread_model = thread_model,
             .buffer_source = slab::buffer_source::slabs};
 }
 
@@ -217,7 +218,7 @@ static_assert(slab::detail::pool_constants{7172, 4, slab::tunables{}}.buffer_byt
 static_assert(slab::detail::pool_constants{48, 16, slab::tunables{}}.num_bitmap_words_per_slab == 32);
 static_assert(slab::detail::pool_constants{6000, 16, slab::tunables{}}.num_bitmap_words_per_slab == 1);
 static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.buffer_bytes == 16);
-static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.max_slabs == (sizeof(void*) == 8 ? 1048575 : 1024));
+static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.max_slabs == (sizeof(void*) == 8 ? 1048576 : 4096));
 
 using default_resource = slab::memory_resource<tag_size_classes>;
 static_assert(default_resource::size_class_index(1, 1) == default_resource::size_class_index(16, 16));
@@ -391,7 +392,8 @@ void test_pool_keeps_one_empty_slab()
 void test_pool_keeps_empty_slabs_until_arena_grows()
 {
     using R = slab::memory_resource<tag_pool_keeps_empty_slabs_until_arena_grows,
-                                    slab::tunables{.buffer_source = slab::buffer_source::slabs}>;
+                                    slab::tunables{.max_first_slab_bytes = 64 << 10,
+                                                   .buffer_source = slab::buffer_source::slabs}>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     constexpr u32 n = 3 * 64;
@@ -1248,6 +1250,7 @@ void test_threads_creating_slabs_past_bytes_until_superpages()
 }
 
 constexpr slab::tunables small_reservation_tunables{.arena_reservation_bytes = 4 << 20,
+                                                   .max_first_slab_bytes = 64 << 10,
                                                    .max_array_extent_bytes = 2 << 20,
                                                    .bytes_until_superpages = 1984 << 10,
                                                    .buffer_source = slab::buffer_source::slabs};
@@ -2508,7 +2511,8 @@ void test_uncoalesced_array_extents_fitting_behind_list_head()
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_slabs_of_pool_that_stopped_allocating_reused()
 {
-    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                     .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                      .is_empty_slab_given_back = IsEmptySlabGivenBack};
     using R = slab::memory_resource<tag_slabs_of_pool_that_stopped_allocating_reused, tunables>;
     constexpr u32 n = 20 * 1024;
@@ -2532,7 +2536,8 @@ void test_slabs_of_pool_that_stopped_allocating_reused()
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_one_array_per_size_class_reusing_one_slab()
 {
-    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                     .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                      .is_empty_slab_given_back = IsEmptySlabGivenBack};
     using R = slab::memory_resource<tag_one_array_per_size_class_reusing_one_slab, tunables>;
     R r;
@@ -2551,7 +2556,8 @@ void test_one_array_per_size_class_reusing_one_slab()
 template<slab::thread_model Model>
 void test_give_back_testing_only_emptied_slabs()
 {
-    constexpr slab::tunables tunables{.thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                     .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<tag_give_back_testing_only_emptied_slabs, tunables>;
     constexpr u32 per_slab = 64, num_slabs = 24, n = num_slabs * per_slab, slab_bytes = 65536;
     R r;

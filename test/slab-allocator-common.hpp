@@ -27,21 +27,24 @@ void test_slab_global_std_allocator();
 
 constexpr slab::tunables without_guard_pages(slab::thread_model thread_model)
 {
-    return {.thread_model = thread_model, .buffer_source = slab::buffer_source::slabs,
+    return {.max_first_slab_bytes = 64 << 10,
+            .thread_model = thread_model, .buffer_source = slab::buffer_source::slabs,
             .is_empty_slab_given_back = true};
 }
 
 constexpr slab::tunables with_pool_per_type(slab::thread_model thread_model,
                                            slab::buffer_source buffer_source = slab::buffer_source::slabs)
 {
-    return {.thread_model = thread_model, .buffer_source = buffer_source, .has_pool_per_type = true,
+    return {.max_first_slab_bytes = 64 << 10,
+            .thread_model = thread_model, .buffer_source = buffer_source, .has_pool_per_type = true,
             .is_empty_slab_given_back = true};
 }
 
 constexpr slab::tunables without_pool_per_type(slab::thread_model thread_model,
                                               slab::buffer_source buffer_source = slab::buffer_source::slabs)
 {
-    return {.thread_model = thread_model, .buffer_source = buffer_source, .has_pool_per_type = false,
+    return {.max_first_slab_bytes = 64 << 10,
+            .thread_model = thread_model, .buffer_source = buffer_source, .has_pool_per_type = false,
             .is_empty_slab_given_back = true};
 }
 
