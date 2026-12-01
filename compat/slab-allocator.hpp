@@ -42,6 +42,7 @@ struct pool_constants
     u32 buffer_bytes = 0, buffer_align = 0, num_buffers_per_slab = 0, num_bitmap_words_per_slab = 0;
     u32 buffer_index_multiplier = 0;
     u32 slab_bytes = 0, max_slabs = 0, num_nonfull_slab_bitmap_levels = 0, num_given_back_slab_bitmap_levels = 0;
+    u32 first_slab_bytes = 0, num_buffers_in_first_slab = 0;
     // In u64 words from the start of the pool's reservation. In each bitmap level 0 lies last.
     u32 nonfull_slab_bitmap_level_offset[max_nonfull_slab_bitmap_levels] = {};
     u32 given_back_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
@@ -82,11 +83,16 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
         num_bitmap_words_per_slab *= 2;
     slab_bytes = to_u32(num_buffers * bytes);
     fm_assert(slab_bytes >= arena::bytes_per_pagemap_entry);
+    const u64 first_num_buffers = tunables.max_first_slab_bytes / bytes;
+    num_buffers_in_first_slab = to_u32(first_num_buffers < 1 ? 1 :
+                                      first_num_buffers < num_buffers ? first_num_buffers : num_buffers);
+    first_slab_bytes = to_u32(num_buffers_in_first_slab * bytes);
+    fm_assert(first_slab_bytes >= arena::bytes_per_pagemap_entry);
 
     // Offsets in 16-byte units must fit a u32.
     constexpr u64 max_arena_bytes = (u64{1} << 36) - 16;
     const u64 arena_bytes = tunables.arena_reservation_bytes < max_arena_bytes ? tunables.arena_reservation_bytes : max_arena_bytes;
-    max_slabs = to_u32(arena_bytes / slab_bytes);
+    max_slabs = to_u32((arena_bytes - first_slab_bytes) / slab_bytes + 1);
     fm_assert(max_slabs > 0 && max_slabs <= arena::array_extent_size_high_bit_marker);
 
     u64 level_words[max_nonfull_slab_bitmap_levels] = {};
@@ -379,6 +385,7 @@ public:
     static_assert((Tunables.arena_reservation_bytes & (Tunables.arena_reservation_bytes - 1)) == 0);
     static_assert(Tunables.max_slab_bytes >= 8192 && Tunables.max_slab_bytes <= 2 << 20 &&
                   Tunables.max_slab_bytes <= Tunables.arena_reservation_bytes);
+    static_assert(Tunables.max_first_slab_bytes >= 8192 && Tunables.max_first_slab_bytes <= 2 << 20);
     static_assert(Tunables.max_array_extent_bytes >= Tunables.max_slab_bytes &&
                   Tunables.max_array_extent_bytes <= 32 << 20 &&
                   Tunables.max_array_extent_bytes <= Tunables.arena_reservation_bytes);

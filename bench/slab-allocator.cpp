@@ -117,7 +117,8 @@ constexpr slab::tunables without_pool_per_type(slab::thread_model thread_model)
 template<slab::thread_model ThreadModel>
 using slab_resource_without_pool_per_type = slab::memory_resource<bench_tag, without_pool_per_type(ThreadModel)>;
 
-constexpr slab::tunables with_2_mib_slabs = {.max_slab_bytes = 2 << 20, .buffer_source = slab::buffer_source::slabs};
+constexpr slab::tunables with_2_mib_slabs = {.max_slab_bytes = 2 << 20, .max_first_slab_bytes = 2 << 20,
+                                             .buffer_source = slab::buffer_source::slabs};
 using slab_resource_with_2_mib_slabs = slab::memory_resource<bench_tag, with_2_mib_slabs>;
 
 constexpr slab::tunables with_superpages_from_arena_base(slab::thread_model thread_model)

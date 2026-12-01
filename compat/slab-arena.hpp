@@ -28,9 +28,11 @@ struct tunables
     static constexpr u32 no_superpages = (u32)-1;
 
     // A power of two, at most 64 GiB.
-    usize arena_reservation_bytes = sizeof(void*) == 8 ? usize{64} << 30 : usize{64} << 20;
+    usize arena_reservation_bytes = sizeof(void*) == 8 ? usize{64} << 30 : usize{256} << 20;
     // From 8 KiB to 2 MiB. An object whose rounded size is larger is allocated as an array.
     u32 max_slab_bytes = 64 << 10;
+    // The first slab holds at most these bytes, unless one buffer needs more.
+    u32 max_first_slab_bytes = 8 << 10;
     // From max_slab_bytes to 32 MiB. An array whose rounded size is larger gets a mapping of its own.
     u32 max_array_extent_bytes = sizeof(void*) == 8 ? 32 << 20 : 2 << 20;
     // A multiple of 64 KiB, or no_superpages. The arena's base lies this many bytes below a 2 MiB boundary.
