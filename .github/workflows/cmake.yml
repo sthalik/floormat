@@ -111,7 +111,7 @@ jobs:
     - name: Test
       run: |
         cd build/install
-        export MAGNUM_LOG=default
+        export MAGNUM_LOG=default UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         # llvmpipe hands back 4.5 core, which hides every use of GL above the 3.3
         # floor. Pin it so the runner is the conformance oracle it looks like.
@@ -126,7 +126,7 @@ jobs:
     - name: Test without ARB_direct_state_access
       run: |
         cd build/install
-        export MAGNUM_LOG=verbose MAGNUM_DISABLE_EXTENSIONS=GL_ARB_direct_state_access
+        export MAGNUM_LOG=verbose MAGNUM_DISABLE_EXTENSIONS=GL_ARB_direct_state_access UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         export MESA_GL_VERSION_OVERRIDE=3.3FC MESA_GLSL_VERSION_OVERRIDE=330
         export MESA_EXTENSION_OVERRIDE=-GL_ARB_explicit_uniform_location
@@ -137,7 +137,7 @@ jobs:
     - name: Test without a GL context
       run: |
         cd build/install
-        export MAGNUM_LOG=verbose
+        export MAGNUM_LOG=verbose UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         env -u DISPLAY -u WAYLAND_DISPLAY gdb -q -batch -x ../../.github/gdbscript.py --args bin/floormat-test --no-gl
       timeout-minutes: 60
@@ -146,7 +146,7 @@ jobs:
     - name: Test without a GL context
       run: |
         cd build/install
-        export MAGNUM_LOG=verbose
+        export MAGNUM_LOG=verbose UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
         lldb --batch -o "command script import ../../.github/lldbscript.py" -- bin/floormat-test --no-gl
       shell: bash
       timeout-minutes: 60
@@ -188,7 +188,7 @@ jobs:
     - name: Test without a GL context
       run: |
         cd build/install
-        export MAGNUM_LOG=verbose
+        export MAGNUM_LOG=verbose UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
         # lldb-server never resumes the process after it loads a plugin DLL.
         export LLDB_USE_LLDB_SERVER=0
         # A process started by a debugger otherwise gets the slow NT debug heap.
@@ -225,7 +225,7 @@ jobs:
     - name: Test pgo-driver scenes
       run: |
         cd build/install
-        export MAGNUM_LOG=default
+        export MAGNUM_LOG=default UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
         export LD_LIBRARY_PATH="$PWD/lib" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1"
         export MESA_GL_VERSION_OVERRIDE=3.3FC MESA_GLSL_VERSION_OVERRIDE=330
         export MESA_EXTENSION_OVERRIDE=-GL_ARB_explicit_uniform_location

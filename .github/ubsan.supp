@@ -1,0 +1,3 @@
+# Corrade passes a null pointer with a zero length to memchr() and memcmp().
+nonnull-attribute:Corrade/Containers/StringView.cpp
+bool:lib/jxl/dec_xyb.h
