@@ -35,6 +35,8 @@ struct tag_concurrent_reclamation;
 struct tag_array_extent_sizes;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
+template<u32 I> struct sparse_pool_object { u64 words[2]; };
+struct tag_sparse_pool_pointers;
 
 using Deque = ChaseLevDeque<stamped_buffer>;
 
@@ -746,6 +748,115 @@ void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
     fm_assert(((r.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
 }
 
+constexpr slab::tunables with_2_mib_slab_limit(slab::thread_model model, slab::buffer_source source)
+{
+    auto tunables = with_pool_per_type(model, source);
+    tunables.max_slab_bytes = 2 << 20;
+    return tunables;
+}
+
+const std::array<u32, 6>& sparse_pool_type_indexes()
+{
+    static const std::array<u32, 6> indexes = [] {
+        using R = slab::memory_resource<tag_sparse_pool_pointers,
+                                        with_2_mib_slab_limit(single_threaded, slab::buffer_source::slabs)>;
+        constexpr u32 pointers_per_page = 4096 / sizeof(uptr);
+        auto assign_index = []<u32 K>() {
+            return slab::detail::find_or_assign_pool_per_type_index(slab::detail::pool_per_type_index<sparse_pool_object<K>>);
+        };
+        std::array<u32, 6> ret;
+        ret[0] = assign_index.template operator()<0>();
+        for (u32 n = 0; n < 2 * pointers_per_page; n++)
+        {
+            u32 unused = (u32)-1;
+            slab::detail::find_or_assign_pool_per_type_index(unused);
+        }
+        ret[1] = assign_index.template operator()<1>();
+        for (u32 n = 0; n < pointers_per_page; n++)
+        {
+            u32 unused = (u32)-1;
+            const u32 i = slab::detail::find_or_assign_pool_per_type_index(unused);
+            if ((R::num_size_classes + i + 2) % pointers_per_page == 0)
+                break;
+        }
+        ret[2] = assign_index.template operator()<2>();
+        ret[3] = assign_index.template operator()<3>();
+        ret[4] = assign_index.template operator()<4>();
+        ret[5] = assign_index.template operator()<5>();
+        return ret;
+    }();
+    return indexes;
+}
+
+template<slab::thread_model Model, slab::buffer_source Source, u32... I>
+void test_sparse_pool_pointers(std::integer_sequence<u32, I...>)
+{
+    using R = slab::memory_resource<tag_sparse_pool_pointers, with_2_mib_slab_limit(Model, Source)>;
+    const auto& indexes = sparse_pool_type_indexes();
+    fm_assert(indexes[2] + 1 == indexes[3] && indexes[3] + 1 == indexes[4] && indexes[4] + 1 == indexes[5]);
+    fm_assert((R::num_size_classes + indexes[3]) % (4096 / sizeof(uptr)) == 0);
+    for (u32 round = 0; round < 3; round++)
+    {
+        R r;
+        char* p[sizeof...(I)] = {};
+        fm_assert(((r.template num_allocated_buffers<16, 8, sparse_pool_object<I>>() == 0) && ...));
+        auto allocate_object = [&]<u32 K>() {
+            p[K] = static_cast<char*>(r.template allocate<16, 8, sparse_pool_object<K>>());
+            write_pattern(p[K], 16, 193 + K + round * 17);
+        };
+        auto check_absent_pools = [&] {
+            fm_assert(r.template num_allocated_buffers<16, 8, sparse_pool_object<0>>() == 0);
+            fm_assert(r.template num_allocated_buffers<16, 8, sparse_pool_object<1>>() == 0);
+        };
+        if constexpr (Model == multi_threaded)
+            run_threads<5>([&](u32 t) {
+                if (t < 4)
+                    ((I == t + 2 ? (void)allocate_object.template operator()<I>() : (void)0), ...);
+                else
+                    for (u32 n = 0; n < 31; n++)
+                    {
+                        check_absent_pools();
+                        r.release_unused_memory();
+                    }
+            });
+        else
+            ((I >= 2 ? (void)allocate_object.template operator()<I>() : (void)0), ...);
+        check_absent_pools();
+        allocate_object.template operator()<0>();
+        char* const untyped = static_cast<char*>(r.template allocate<32768, 8192>());
+        write_pattern(untyped, 32768, 1009 + round);
+        r.release_unused_memory();
+        for (u32 i = 0; i < std::size(p); i++)
+            if (i != 1)
+            {
+                fm_assert(has_pattern(p[i], 16, 193 + i + round * 17));
+                for (u32 j = 0; j < i; j++)
+                    if (j != 1)
+                        fm_assert(p[i] != p[j]);
+            }
+        auto deallocate_object = [&]<u32 K>() {
+            if constexpr (K != 1)
+                r.template deallocate<16, 8, sparse_pool_object<K>>(p[K]);
+        };
+        if constexpr (Model == single_threaded)
+            (deallocate_object.template operator()<I>(), ...);
+        else
+            run_threads<sizeof...(I)>([&](u32 t) {
+                ((I == t ? (void)deallocate_object.template operator()<I>() : (void)0), ...);
+            });
+        fm_assert(has_pattern(untyped, 32768, 1009 + round));
+        r.template deallocate<32768, 8192>(untyped);
+        r.release_unused_memory();
+        fm_assert(((r.template num_allocated_buffers<16, 8, sparse_pool_object<I>>() == 0) && ...));
+        if constexpr (Source == slab::buffer_source::slabs)
+            fm_assert(((r.template num_committed_slabs<16, 8, sparse_pool_object<I>>() == 0) && ...));
+        (allocate_object.template operator()<I>(), ...);
+        for (u32 i = 0; i < std::size(p); i++)
+            fm_assert(has_pattern(p[i], 16, 193 + i + round * 17));
+        (r.template deallocate<16, 8, sparse_pool_object<I>>(p[I]), ...);
+    }
+}
+
 void test_pool_per_type_indexes_assigned_by_racing_threads()
 {
     constexpr u32 num_racing_threads = 7, num_types = 256;
@@ -832,6 +943,11 @@ void Test::test_slab_allocator_threads()
     test_slab_emptied_after_give_back<multi_threaded>();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_pool_per_type_indexes_assigned_by_racing_threads();
+    test_sparse_pool_pointers<single_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
+    test_sparse_pool_pointers<single_allocating_thread, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
+    test_sparse_pool_pointers<multi_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
+    test_sparse_pool_pointers<single_threaded, slab::buffer_source::operator_new>(std::make_integer_sequence<u32, 6>{});
+    test_sparse_pool_pointers<multi_threaded, slab::buffer_source::operator_new>(std::make_integer_sequence<u32, 6>{});
     //test_two_threads_allocating_at_once<single_threaded>(); // expected to abort in Debug
     //test_two_threads_allocating_at_once<single_allocating_thread>(); // expected to abort in Debug
 }

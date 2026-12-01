@@ -362,12 +362,12 @@ class memory_resource final
     uptr _pools = 0;
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
-    // Bit i is set when page i of _pool_pointer_memory is committed. Covers the pages of the size-class pointers.
-    u64 _committed_pool_pointer_pages[(first_size_class_index(14) + pool_pointers_per_page * 64 - 1) /
-                                      (pool_pointers_per_page * 64)] = {};
+    // Bit i is set when page i of _pool_pointer_memory is committed.
+    u64 _committed_pool_pointer_pages[(first_size_class_index(14) +
+                                      (Tunables.has_pool_per_type ? detail::max_pool_per_type_indexes : 0) +
+                                      pool_pointers_per_page * 64 - 1) / (pool_pointers_per_page * 64)] = {};
     // Serves every request when Tunables.buffer_source is guard_pages.
     guard_page_memory_resource _guard_page_resource;
-    u32 _num_committed_pool_per_type_pointers = 0;
     u32 _num_allocated_large_buffers = 0;
 #ifndef FM_NO_DEBUG3
     uptr _calling_thread_id = 0;
