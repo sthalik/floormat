@@ -631,7 +631,7 @@ template<usize Align>
         const u32 rounded_bytes = (u32)(bytes + 15) / 16 * 16;
         const u32 extent_bytes = rounded_bytes < bytes_per_pagemap_entry ? bytes_per_pagemap_entry : rounded_bytes;
         const u32 first = detail::allocate_extent(_arena, extent_bytes, (u32)align,
-                                                  detail::arena::array_extent_marker);
+                                                  detail::arena::array_extent_marker, (u32)bytes);
         char* const p = _arena.base + (usize)first * 16;
         detail::poison_memory_region(p, extent_bytes);
         detail::unpoison_memory_region(p, bytes);
@@ -682,6 +682,7 @@ template<usize Align>
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
         u32 old;
+        fm_debug3_assert(!_arena.base || (uptr)p - (uptr)_arena.base >= _arena.arena_reservation_bytes);
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
             old = _num_allocated_large_buffers--;
         else
@@ -698,9 +699,9 @@ template<usize Align>
         fm_assert(offset % 16 == 0 && offset / 16 < _arena.max_bump_offset);
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
             detail::deallocate_extent(_arena, (u32)(offset / 16), extent_bytes,
-                                      detail::arena::array_extent_marker);
+                                      detail::arena::array_extent_marker, (u32)bytes);
         else
-            detail::push_pending_array_extent(_arena, (u32)(offset / 16), extent_bytes);
+            detail::push_pending_array_extent(_arena, (u32)(offset / 16), extent_bytes, (u32)bytes);
     }
 }
 

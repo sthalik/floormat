@@ -78,6 +78,7 @@ struct arena
     static constexpr u32 extent_commit_marker = free_extent_marker - 2;
     // The slab index of the first unit starting inside a freed array, until its extent is reused or coalesced.
     static constexpr u32 freed_array_extent_marker = free_extent_marker - 3;
+    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 4;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
@@ -86,7 +87,8 @@ struct arena
     // reservation_state is 0 before reservation, 1 during it and 2 once the pointers are published.
     u32 reservation_state = 0, is_extent_allocation_in_progress = 0;
     char* base = nullptr;
-    // Its entry u describes the bytes from base + u * bytes_per_pagemap_entry.
+    // Debug3 stores an array's byte count minus one in the first two pagemap units starting inside its payload.
+    // The first unit's marker holds bit 24, and the second holds the low 24 bits. Both keep their boundary bits.
     u32* pagemap = nullptr;
     // In 16-byte units from base. Lock-free deallocate() reads it.
     u32 bump_offset = 0, max_bump_offset = 0;
@@ -136,12 +138,12 @@ constexpr arena::arena(const tunables& tunables) noexcept:
 void reserve_arena_addr_range(arena& a);
 // Returns the offset from a.base in 16-byte units of bytes at a multiple of alignment, in an extent whose
 // pagemap entries hold slab, a slab index or array_extent_marker.
-u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab);
+u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Puts the extent that allocate_extent() returned first for back on the free extent lists.
-void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab);
+void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
 // Puts the array extent that allocate_extent() returned first for on the list that the next allocate_extent()
 // frees. Any thread may call it, under the thread models with lock-free deallocation.
-void push_pending_array_extent(arena& a, u32 first, u32 bytes);
+void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 void release_unused_memory(arena& a);
 #ifdef _WIN32
 // Makes arenas reserved after the call try large pages again, which a failed MEM_LARGE_PAGES commit stops.
