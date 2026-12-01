@@ -12,7 +12,7 @@ jobs:
   test:
     name: SVE128 and SVE512
     runs-on: [self-hosted, linux, x64, aarch64-be]
-    timeout-minutes: 120
+    timeout-minutes: 7200 # only for waiting for the job to start, not the job itself
     env:
       CCACHE_DIR: /cache/ccache
       CCACHE_MAXSIZE: 10G
