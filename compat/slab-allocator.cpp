@@ -93,12 +93,13 @@ u32 find_lowest_set_bit(u64* const* levels, u32 num_levels)
 }
 
 template<u32 NumWords>
-bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f)
+bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f, u32 slab)
 {
+    const u32 num_buffers = slab ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
     if constexpr (NumWords > 1)
-        return f.num_free_buffers == P.num_buffers_per_slab;
+        return f.num_free_buffers == num_buffers;
     else
-        return f.words[0] == mask_trailing_ones(P.num_buffers_per_slab);
+        return f.words[0] == mask_trailing_ones(num_buffers);
 }
 
 template<u32 NumWords>
@@ -106,7 +107,7 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
 {
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
     remove_from_nonfull_slab_bitmap(P, s, nonfull_slab_bitmap_index(f.first_buffer_offset));
-    deallocate_extent(*s.arena, f.first_buffer_offset, P.slab_bytes, slab);
+    deallocate_extent(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes, slab);
     f.first_buffer_offset = (u32)-1;
     if (s.slab_of_last_deallocation == slab)
         s.first_buffer_offset_of_last_deallocation = (u32)-1;
@@ -159,8 +160,9 @@ void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
     u32 alignment = buffer_bytes_alignment < line_bytes ? buffer_bytes_alignment : line_bytes;
     if (P.buffer_align > alignment)
         alignment = P.buffer_align;
-    const u32 first = allocate_extent(*s.arena, P.slab_bytes, alignment, k);
-    poison_memory_region(s.arena_base + (usize)first * 16, P.slab_bytes);
+    const u32 slab_bytes = k ? P.slab_bytes : P.first_slab_bytes;
+    const u32 first = allocate_extent(*s.arena, slab_bytes, alignment, k);
+    poison_memory_region(s.arena_base + (usize)first * 16, slab_bytes);
     commit_bitmap_pages(s, s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels,
                         nonfull_slab_bitmap_index(first));
     commit_bitmap_pages(s, s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels, k);
@@ -170,7 +172,7 @@ void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
 
     auto* const f = construct_at(static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k);
     f->first_buffer_offset = first;
-    const u32 b = P.num_buffers_per_slab;
+    const u32 b = k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
     for (u32 w = 0; w < NumWords; w++)
         f->words[w] = b >= (w + 1) * 64 ? ~u64{0} : b > w * 64 ? mask_trailing_ones(b - w * 64) : 0;
     if constexpr (NumWords > 1)
@@ -269,7 +271,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
                 f.num_free_buffers += num_bits;
             if (!had_free_buffer && num_bits)
                 add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
-            if (num_bits && is_slab_empty<NumWords>(P, f))
+            if (num_bits && is_slab_empty<NumWords>(P, f, k))
             {
                 if (P.is_empty_slab_given_back)
                     maybe_give_back_empty_slab<NumWords>(P, s, k);
@@ -320,7 +322,7 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
 {
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     const u32 kept = s.kept_empty_slab;
-    if (kept == (u32)-1 || kept == slab || !is_slab_empty<NumWords>(P, F[kept]))
+    if (kept == (u32)-1 || kept == slab || !is_slab_empty<NumWords>(P, F[kept], kept))
     {
         s.kept_empty_slab = slab;
         add_to_emptied_slab_bitmap(P, s, slab);
@@ -342,7 +344,7 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
             {
                 clear_bit_with_summaries(levels, num_levels, k);
                 s.num_slabs_tested_in_empty_slab_checks++;
-                if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k]))
+                if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k], k))
                     give_back_slab<NumWords>(P, s, k);
             }
         });
