@@ -58,6 +58,8 @@ constexpr point::point() = default;
     _bits{global_coords::pack_point(global_coords::unpack_point(coord._bits) + Vector3i{offset.x(), offset.y(), 0})}
 {
     fm_assert(offset >= -half_tile<Vector2b> && offset < tile_size<Vector2b> - half_tile<Vector2b>);
+    fm_debug3_assert(global_coords::unpack_point(_bits)
+                     == global_coords::unpack_point(coord._bits) + Vector3i{offset.x(), offset.y(), 0});
 }
 #if defined __GNUC__ && !defined __clang__
 #pragma GCC diagnostic pop
