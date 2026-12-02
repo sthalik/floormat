@@ -5,7 +5,7 @@
 
 namespace floormat {
 
-// point's constructors keep its offset in [-32, 32), so the value is in range.
+// point::offset() is in [-32, 32), so the value is in range.
 template<intra_coord_base::Type TYPE>
 constexpr basic_intra_coord<TYPE>::basic_intra_coord(const point& pt) :
     _v{Vector2i(basic_intra_coord<Wrapping>{pt.local(), pt.offset()})}
@@ -42,7 +42,15 @@ constexpr local_coords basic_intra_coord<TYPE>::local() const
 }
 
 template<intra_coord_base::Type TYPE>
-constexpr Vector2b basic_intra_coord<TYPE>::offset() const { return Vector2b(_v % tile_size_xy - half_tile<Vector2i>); }
+constexpr Vector2b basic_intra_coord<TYPE>::offset() const
+{
+    if constexpr (TYPE == Checking)
+    {
+        const int x = _v.x(), y = _v.y();
+        [[assume(x >= 0 && x < chunk_size<int> && y >= 0 && y < chunk_size<int>)]];
+    }
+    return Vector2b(_v % tile_size_xy - half_tile<Vector2i>);
+}
 
 template<intra_coord_base::Type TYPE>
 constexpr Vector2i basic_intra_coord<TYPE>::center_shifted() const { return _v - half_tile<Vector2i>; }
