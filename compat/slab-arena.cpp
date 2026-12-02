@@ -199,7 +199,7 @@ struct free_extent_header
 // In bytes from the arena's base.
 struct extent_bounds
 {
-    u64 start, end;
+    usize start, end;
     bool has_decommitted_pages = false;
 };
 
@@ -235,12 +235,12 @@ void store_into_free_extent(char* p, const T& x)
 #endif
 }
 
-u32 load_pagemap_entry(const arena& a, u64 unit)
+u32 load_pagemap_entry(const arena& a, usize unit)
 {
     return atomic_load(&a.pagemap[unit], memory_order::relaxed);
 }
 
-void store_pagemap_entry(arena& a, u64 unit, u32 entry)
+void store_pagemap_entry(arena& a, usize unit, u32 entry)
 {
     atomic_store(&a.pagemap[unit], entry, memory_order::relaxed);
 }
@@ -251,7 +251,7 @@ u32 slab_index(u32 entry)
 }
 
 // Keeps the entry's low bits, which write_extent_pagemap_entries() may change meanwhile.
-u32 exchange_slab_index(arena& a, u64 unit, u32 slab)
+u32 exchange_slab_index(arena& a, usize unit, u32 slab)
 {
     u32 entry = load_pagemap_entry(a, unit), new_entry;
     do
@@ -264,13 +264,13 @@ u32 exchange_slab_index(arena& a, u64 unit, u32 slab)
 void store_array_extent_size(arena& a, u32 first, u32 bytes)
 {
     fm_assert(bytes > 2 * bytes_per_pagemap_entry && bytes <= 32u << 20);
-    const u64 unit = ((u64)first * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    const usize unit = ((usize)first * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
     (void)exchange_slab_index(a, unit + 1, bytes - 1);
     if ((bytes - 1) >> (32 - arena::num_extent_start_bits))
         (void)exchange_slab_index(a, unit, arena::array_extent_size_high_bit_marker);
 }
 
-u32 array_extent_bytes(const arena& a, u64 unit, u32 first_slab)
+u32 array_extent_bytes(const arena& a, usize unit, u32 first_slab)
 {
     const u32 high_bit = first_slab == arena::array_extent_size_high_bit_marker;
     return (high_bit << (32 - arena::num_extent_start_bits) | slab_index(load_pagemap_entry(a, unit + 1))) + 1;
@@ -278,7 +278,7 @@ u32 array_extent_bytes(const arena& a, u64 unit, u32 first_slab)
 #endif
 
 // Returns where an extent begins inside the unit, in bytes from the arena's base, or 0 when none does.
-u64 extent_start_in_unit(u32 entry, u64 unit)
+usize extent_start_in_unit(u32 entry, usize unit)
 {
     const u32 start = entry & extent_start_mask;
     return start ? unit * bytes_per_pagemap_entry + start * 16 : 0;
@@ -286,10 +286,10 @@ u64 extent_start_in_unit(u32 entry, u64 unit)
 
 // Writes slab into the entries of units whose first byte lies in [start, end), and marks where the extent begins
 // and ends. A lock-free deallocate() may read an entry at any time, so each store writes its final value.
-void write_extent_pagemap_entries(arena& a, u64 start, u64 end, u32 slab)
+void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 {
     const u32 entry = slab << arena::num_extent_start_bits;
-    for (u64 u = (start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    for (usize u = (start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
          u < end / bytes_per_pagemap_entry; u++)
         store_pagemap_entry(a, u, entry);
     if (end % bytes_per_pagemap_entry)
@@ -297,7 +297,7 @@ void write_extent_pagemap_entries(arena& a, u64 start, u64 end, u32 slab)
     if (start % bytes_per_pagemap_entry)
     {
         // Keeps the slab index, which a lock-free push_pending_array_extent() may change meanwhile.
-        const u64 u = start / bytes_per_pagemap_entry;
+        const usize u = start / bytes_per_pagemap_entry;
         u32 entry = load_pagemap_entry(a, u), new_entry;
         do
             new_entry = (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16);
@@ -307,26 +307,26 @@ void write_extent_pagemap_entries(arena& a, u64 start, u64 end, u32 slab)
 
 // Returns the extent holding [first, first + bytes), whose unused bytes on either side number below
 // bytes_per_pagemap_entry.
-extent_bounds find_extent(const arena& a, u64 first, u64 bytes)
+extent_bounds find_extent(const arena& a, usize first, usize bytes)
 {
-    const u64 bump = (u64)a.bump_offset * 16;
-    const u64 u = first / bytes_per_pagemap_entry;
-    u64 start = extent_start_in_unit(load_pagemap_entry(a, u), u);
+    const usize bump = (usize)a.bump_offset * 16;
+    const usize u = first / bytes_per_pagemap_entry;
+    usize start = extent_start_in_unit(load_pagemap_entry(a, u), u);
     if (!start && u > 0)
         start = extent_start_in_unit(load_pagemap_entry(a, u - 1), u - 1);
     if (!start)
         start = u * bytes_per_pagemap_entry;
-    const u64 last = first + bytes, v = last / bytes_per_pagemap_entry;
-    u64 end;
+    const usize last = first + bytes, v = last / bytes_per_pagemap_entry;
+    usize end;
     if (last >= bump)
         end = last;
-    else if (const u64 x = extent_start_in_unit(load_pagemap_entry(a, v), v))
+    else if (const usize x = extent_start_in_unit(load_pagemap_entry(a, v), v))
         end = x;
     else if (last % bytes_per_pagemap_entry == 0)
         end = last;
     else if ((v + 1) * bytes_per_pagemap_entry >= bump)
         end = (v + 1) * bytes_per_pagemap_entry;
-    else if (const u64 x = extent_start_in_unit(load_pagemap_entry(a, v + 1), v + 1))
+    else if (const usize x = extent_start_in_unit(load_pagemap_entry(a, v + 1), v + 1))
         end = x;
     else
         end = (v + 1) * bytes_per_pagemap_entry;
@@ -335,7 +335,7 @@ extent_bounds find_extent(const arena& a, u64 first, u64 bytes)
     return {start, end};
 }
 
-free_list_index free_list_of_size(u64 size)
+free_list_index free_list_of_size(usize size)
 {
     constexpr u32 num_first_level_indexes = arena::num_first_level_indexes;
     constexpr u32 second_level_mask = arena::num_free_lists_per_first_level_index - 1;
@@ -407,10 +407,10 @@ void remove_from_free_list(arena& a, u32 start)
 
 // Returns a free extent of at least size 16-byte units, taken off its list, or {0, 0} when none is that large.
 // As with TLSF's mapping_search(), an extent on the size's own list may be missed.
-extent_bounds take_free_extent(arena& a, u64 size)
+extent_bounds take_free_extent(arena& a, usize size)
 {
     const u32 log2 = (u32)std::bit_width(size) - 1;
-    const u64 rounded = size + (u64{1} << (log2 - num_free_lists_per_first_level_index_log2)) - 1;
+    const usize rounded = size + (usize{1} << (log2 - num_free_lists_per_first_level_index_log2)) - 1;
     fm_assert((u32)std::bit_width(rounded) - 1 - min_free_extent_size_log2
               < arena::num_first_level_indexes);
     auto [fl, sl] = free_list_of_size(rounded);
@@ -428,35 +428,35 @@ extent_bounds take_free_extent(arena& a, u64 size)
     const u32 start = a.free_extent_lists.first_extents[fl][sl];
     const auto h = load_free_extent_header(a, start);
     remove_from_free_list(a, start);
-    return {(u64)start * 16, ((u64)start + h.size) * 16, h.has_decommitted_pages != 0};
+    return {(usize)start * 16, ((usize)start + h.size) * 16, h.has_decommitted_pages != 0};
 }
 
 // Puts the extent [start, end) on a free list, merged with the free extents on either side.
-void put_extent_on_free_list(arena& a, u64 start, u64 end)
+void put_extent_on_free_list(arena& a, usize start, usize end)
 {
 #if fm_ASAN
     __asan_poison_memory_region(a.base + start, end - start);
 #endif
     constexpr u32 free_entry = arena::free_extent_marker << arena::num_extent_start_bits;
-    u64 merged_start = start, merged_end = end;
+    usize merged_start = start, merged_end = end;
     bool has_decommitted_pages = false;
     if (start > 0 && slab_index(load_pagemap_entry(a, (start - 1) / bytes_per_pagemap_entry))
                      == arena::free_extent_marker)
     {
-        merged_start = (u64)load_from_free_extent<u32>(a.base + start - 16) * 16;
+        merged_start = (usize)load_from_free_extent<u32>(a.base + start - 16) * 16;
         has_decommitted_pages = load_free_extent_header(a, (u32)(merged_start / 16)).has_decommitted_pages;
         remove_from_free_list(a, (u32)(merged_start / 16));
     }
-    if (end < (u64)a.bump_offset * 16 &&
+    if (end < (usize)a.bump_offset * 16 &&
         slab_index(load_pagemap_entry(a, (end + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry))
         == arena::free_extent_marker)
     {
         const auto h = load_free_extent_header(a, (u32)(end / 16));
-        merged_end = end + (u64)h.size * 16;
+        merged_end = end + (usize)h.size * 16;
         has_decommitted_pages |= h.has_decommitted_pages != 0;
         remove_from_free_list(a, (u32)(end / 16));
     }
-    for (u64 u = (start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    for (usize u = (start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
          u < end / bytes_per_pagemap_entry; u++)
         store_pagemap_entry(a, u, free_entry);
     if (end % bytes_per_pagemap_entry)
@@ -474,19 +474,19 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
     // take_free_extent() may skip the list holding extents of bytes' own size, such as a pool's given-back slab.
     const auto [fl, sl] = free_list_of_size(bytes / 16);
     if (!(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl))
-        return take_free_extent(a, ((u64)bytes + padding) / 16);
+        return take_free_extent(a, ((usize)bytes + padding) / 16);
     else
     {
         const u32 start = a.free_extent_lists.first_extents[fl][sl];
         const auto h = load_free_extent_header(a, start);
-        const u64 end = ((u64)start + h.size) * 16;
+        const usize end = ((usize)start + h.size) * 16;
         if (((u64)start * 16 + alignment - 1) / alignment * alignment + bytes <= end)
         {
             remove_from_free_list(a, start);
-            return {(u64)start * 16, end, h.has_decommitted_pages != 0};
+            return {(usize)start * 16, end, h.has_decommitted_pages != 0};
         }
         else
-            return take_free_extent(a, ((u64)bytes + padding) / 16);
+            return take_free_extent(a, ((usize)bytes + padding) / 16);
     }
 }
 
@@ -500,11 +500,11 @@ extent_bounds take_fitting_free_extent_from_all_lists(arena& a, u32 bytes, u32 a
             {
                 const auto h = load_free_extent_header(a, start);
                 const u64 first = ((u64)start * 16 + alignment - 1) / alignment * alignment;
-                const u64 end = ((u64)start + h.size) * 16;
+                const usize end = ((usize)start + h.size) * 16;
                 if (first + bytes <= end)
                 {
                     remove_from_free_list(a, start);
-                    return {(u64)start * 16, end, h.has_decommitted_pages != 0};
+                    return {(usize)start * 16, end, h.has_decommitted_pages != 0};
                 }
                 else
                     start = h.next;
@@ -516,7 +516,7 @@ extent_bounds take_fitting_free_extent_from_all_lists(arena& a, u32 bytes, u32 a
 // The last extent ends at bump_offset. Returns {0, 0} when it is in use or there is none.
 extent_bounds take_last_extent_if_free(arena& a)
 {
-    const u64 bump = (u64)a.bump_offset * 16;
+    const usize bump = (usize)a.bump_offset * 16;
     if (!bump || slab_index(load_pagemap_entry(a, (bump - 1) / bytes_per_pagemap_entry))
                  != arena::free_extent_marker)
         return {};
@@ -525,7 +525,7 @@ extent_bounds take_last_extent_if_free(arena& a)
         const u32 start = load_from_free_extent<u32>(a.base + bump - 16);
         const bool has_decommitted_pages = load_free_extent_header(a, start).has_decommitted_pages;
         remove_from_free_list(a, start);
-        return {(u64)start * 16, bump, has_decommitted_pages};
+        return {(usize)start * 16, bump, has_decommitted_pages};
     }
 }
 
@@ -538,7 +538,7 @@ struct uncoalesced_array_extent_header
 // The bytes are those allocate_extent() got for the array extent at first.
 void push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
 {
-    const u64 first_byte = (u64)first * 16;
+    const usize first_byte = (usize)first * 16;
     const extent_bounds e = find_extent(a, first_byte, bytes);
 #if fm_ASAN
     __asan_poison_memory_region(a.base + e.start, e.end - e.start);
@@ -563,10 +563,10 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
     u32 previous = (u32)-1, current = a.first_uncoalesced_array_extents[fl][sl];
     for (u32 i = 0; i < max_uncoalesced_array_extents_tested && current != (u32)-1; i++)
     {
-        const u64 freed_first_byte = (u64)current * 16;
+        const usize freed_first_byte = (usize)current * 16;
         const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + freed_first_byte);
-        const u64 start = (u64)h.start * 16, end = (u64)h.end * 16;
-        const u64 first = (start + alignment - 1) / alignment * alignment, last = first + bytes;
+        const usize start = (usize)h.start * 16, end = (usize)h.end * 16;
+        const u64 first = ((u64)start + alignment - 1) / alignment * alignment, last = first + bytes;
         // find_extent() must find the same bounds from the new first and bytes.
         if (first - start >= bytes_per_pagemap_entry || last > end || end - last >= bytes_per_pagemap_entry)
         {
@@ -586,7 +586,7 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
             }
             a.num_uncoalesced_array_extents--;
             a.uncoalesced_array_extent_bytes -= end - start;
-            const u64 unit = (freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+            const usize unit = (freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
             const u32 old_slab = exchange_slab_index(a, unit, arena::array_extent_marker);
             fm_assert(old_slab == arena::freed_array_extent_marker);
 #ifndef FM_NO_DEBUG3
@@ -609,7 +609,7 @@ void coalesce_array_extents(arena& a)
             while (first != (u32)-1)
             {
                 const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + (usize)first * 16);
-                put_extent_on_free_list(a, (u64)h.start * 16, (u64)h.end * 16);
+                put_extent_on_free_list(a, (usize)h.start * 16, (usize)h.end * 16);
                 first = h.next;
             }
         }
@@ -641,9 +641,9 @@ void free_pending_extents(arena& a)
         u32 first = atomic_exchange(&a.first_pending_extent, (u32)-1, memory_order::acquire);
         while (first != (u32)-1)
         {
-            const u64 first_byte = (u64)first * 16;
+            const usize first_byte = (usize)first * 16;
             const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
-            const u64 unit = (first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+            const usize unit = (first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
             if (h.slab == arena::array_extent_marker)
             {
                 fm_assert(slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker);
@@ -661,18 +661,18 @@ void free_pending_extents(arena& a)
     }
 }
 
-void decommit_free_extent_pages(arena& a, u64 begin, u64 end)
+void decommit_free_extent_pages(arena& a, usize begin, usize end)
 {
     const usize base_offset = (usize)(a.base - a.memory.data());
 #ifdef _WIN32
     if (a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages)
-        a.memory.decommit(base_offset + (usize)begin, (usize)(end - begin));
+        a.memory.decommit(base_offset + begin, end - begin);
     else
     {
         if (begin < a.bytes_until_superpages)
-            a.memory.decommit(base_offset + (usize)begin, a.bytes_until_superpages - (usize)begin);
-        const u64 start = begin < a.bytes_until_superpages ? a.bytes_until_superpages : begin;
-        const u32 first = (u32)(round_up((usize)(start - a.bytes_until_superpages), superpage_bytes)
+            a.memory.decommit(base_offset + begin, a.bytes_until_superpages - begin);
+        const usize start = begin < a.bytes_until_superpages ? a.bytes_until_superpages : begin;
+        const u32 first = (u32)(round_up(start - a.bytes_until_superpages, superpage_bytes)
                                  / superpage_bytes);
         const u32 last = (u32)((end - a.bytes_until_superpages) / superpage_bytes);
         for (u32 i = first; i < last; i++)
@@ -685,7 +685,7 @@ void decommit_free_extent_pages(arena& a, u64 begin, u64 end)
             }
     }
 #else
-    a.memory.decommit(base_offset + (usize)begin, (usize)(end - begin));
+    a.memory.decommit(base_offset + begin, end - begin);
 #endif
 }
 
@@ -707,9 +707,9 @@ void maybe_decommit_free_extents(arena& a, bool is_forced = false)
                 auto h = load_free_extent_header(a, first);
                 if ((u64)h.size * 16 >= min_extent_bytes_for_decommit)
                 {
-                    const u64 start = (u64)first * 16, end = start + (u64)h.size * 16;
-                    const u64 begin = round_up((usize)start + 16, page);
-                    const u64 last = (end - 16) / page * page;
+                    const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
+                    const usize begin = round_up(start + 16, page);
+                    const usize last = (end - 16) / page * page;
                     if (begin < last)
                     {
                         decommit_free_extent_pages(a, begin, last);
@@ -760,7 +760,7 @@ void reserve_arena_addr_range(arena& a)
     fm_assert(!a.base);
     if (is_valgrind() && a.arena_reservation_bytes > usize{256} << 20)
         a.arena_reservation_bytes = usize{256} << 20;
-    const u64 max_offset = a.arena_reservation_bytes / 16;
+    const usize max_offset = a.arena_reservation_bytes / 16;
     a.max_bump_offset = max_offset < (u32)-1 ? (u32)max_offset : (u32)-1;
     const usize usable_bytes = (usize)a.max_bump_offset * 16;
     const u64 boundary_offset = a.bytes_until_superpages == no_superpages ? 0 : a.bytes_until_superpages;
@@ -889,18 +889,18 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
         f = take_last_extent_if_free(a);
     if (f.end)
     {
-        const u64 first = (f.start + alignment - 1) / alignment * alignment, last = first + bytes;
+        const u64 first = ((u64)f.start + alignment - 1) / alignment * alignment, last = first + bytes;
         if (last <= f.end)
         {
-            const u64 start = first - f.start >= bytes_per_pagemap_entry ? first : f.start;
-            const u64 end = f.end - last >= bytes_per_pagemap_entry ? last : f.end;
+            const usize start = first - f.start >= bytes_per_pagemap_entry ? (usize)first : f.start;
+            const usize end = f.end - last >= bytes_per_pagemap_entry ? (usize)last : f.end;
             if (f.has_decommitted_pages)
             {
-                recommit_arena_bytes(a, (usize)start, (usize)end);
+                recommit_arena_bytes(a, start, end);
                 if (start > f.start)
-                    recommit_arena_bytes(a, (usize)start - 16, (usize)start);
+                    recommit_arena_bytes(a, start - 16, start);
                 if (end < f.end)
-                    recommit_arena_bytes(a, (usize)end, (usize)end + 16);
+                    recommit_arena_bytes(a, end, end + 16);
             }
             write_extent_pagemap_entries(a, start, end, slab);
             if (start > f.start)
@@ -916,14 +916,14 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
         }
     }
 
-    const u64 bump = (u64)a.bump_offset * 16;
-    const u64 start = f.end ? f.start : bump;
-    const u64 first = (start + alignment - 1) / alignment * alignment;
+    const usize bump = (usize)a.bump_offset * 16;
+    const usize start = f.end ? f.start : bump;
+    const u64 first = ((u64)start + alignment - 1) / alignment * alignment;
     const u64 end = first + bytes;
     if (end > (u64)a.max_bump_offset * 16) [[unlikely]]
         fm_abort("slab::memory_resource: %zu-byte reservation used up", a.arena_reservation_bytes);
     if (f.has_decommitted_pages)
-        recommit_arena_bytes(a, (usize)f.start, (usize)bump);
+        recommit_arena_bytes(a, f.start, bump);
     const u32 first_superpage = a.num_superpage_commits_started;
     const u32 num_superpages = a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages
                                ? 0 : (u32)(round_up((usize)end - a.bytes_until_superpages, superpage_bytes)
@@ -957,16 +957,16 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
     // A free extent's header can't be written before its commit, so the bytes before first stay in use until then.
     const bool has_free_front = first - start >= bytes_per_pagemap_entry;
     if (has_free_front)
-        write_extent_pagemap_entries(a, start, first, arena::extent_commit_marker);
-    write_extent_pagemap_entries(a, has_free_front ? first : start, end, slab);
+        write_extent_pagemap_entries(a, start, (usize)first, arena::extent_commit_marker);
+    write_extent_pagemap_entries(a, has_free_front ? (usize)first : start, (usize)end, slab);
 #if fm_ASAN
     if (!has_free_front)
         __asan_poison_memory_region(a.base + start, first - start);
 #endif
     atomic_store(&a.bump_offset, (u32)(end / 16), memory_order::relaxed);
-    commit_arena_bytes(a, (usize)bump, (usize)end, first_superpage, num_superpages);
+    commit_arena_bytes(a, bump, (usize)end, first_superpage, num_superpages);
     if (has_free_front)
-        put_extent_on_free_list(a, start, first);
+        put_extent_on_free_list(a, start, (usize)first);
 #ifndef FM_NO_DEBUG3
     if (slab == arena::array_extent_marker)
         store_array_extent_size(a, (u32)(first / 16), array_bytes);
@@ -978,7 +978,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]] u32 array_bytes)
 {
     const u64 first_byte = (u64)first * 16;
-    const u64 unit = (first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    const usize unit = (usize)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
     fm_assert(first_byte + bytes <= (u64)atomic_load(&a.bump_offset, memory_order::relaxed) * 16);
 #ifdef FM_NO_DEBUG3
     fm_assert(slab_index(load_pagemap_entry(a, unit)) == slab);
@@ -1003,7 +1003,7 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     }
     else
     {
-        const extent_bounds e = find_extent(a, first_byte, bytes);
+        const extent_bounds e = find_extent(a, (usize)first_byte, bytes);
         put_extent_on_free_list(a, e.start, e.end);
     }
     a.bytes_freed_since_decommit += bytes;
@@ -1015,7 +1015,7 @@ void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] 
     fm_assert(a.thread_model != thread_model::single_threaded);
     const u64 first_byte = (u64)first * 16;
     fm_assert(first_byte + bytes <= (u64)atomic_load(&a.bump_offset, memory_order::relaxed) * 16);
-    const u64 unit = (first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    const usize unit = (usize)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
 #ifndef FM_NO_DEBUG3
     const u32 first_slab = slab_index(load_pagemap_entry(a, unit));
     fm_assert(first_slab == arena::array_extent_marker || first_slab == arena::array_extent_size_high_bit_marker);
