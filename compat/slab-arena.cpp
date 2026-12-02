@@ -490,7 +490,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
     }
 }
 
-extent_bounds take_fitting_free_extent_from_all_lists(arena& a, u32 bytes, u32 alignment)
+[[fm_noinline]] extent_bounds take_fitting_free_extent_from_all_lists(arena& a, u32 bytes, u32 alignment)
 {
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
@@ -876,17 +876,11 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
             f = take_fitting_free_extent(a, bytes, alignment);
         }
     }
-    if (!f.end)
-    {
-        const u64 bump = (u64)a.bump_offset * 16;
-        // The bounded lookup can miss fitting extents, so search all lists before the arena runs out of space.
-        if ((bump + alignment - 1) / alignment * alignment + bytes > (u64)a.max_bump_offset * 16)
-            f = take_fitting_free_extent_from_all_lists(a, bytes, alignment);
-    }
     // The bump path below starts at a free extent ending at bump_offset. That extent may hold the bytes, since
     // take_fitting_free_extent() can skip one that does.
     if (!f.end)
         f = take_last_extent_if_free(a);
+allocate_from_free_extent:
     if (f.end)
     {
         const u64 first = ((u64)f.start + alignment - 1) / alignment * alignment, last = first + bytes;
@@ -921,7 +915,15 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
     const u64 first = ((u64)start + alignment - 1) / alignment * alignment;
     const u64 end = first + bytes;
     if (end > (u64)a.max_bump_offset * 16) [[unlikely]]
+    {
+        if (f.end)
+            insert_into_free_list(a, (u32)(f.start / 16), (u32)(f.end / 16), f.has_decommitted_pages);
+        // The bounded lookup can miss fitting extents, so search all lists before the arena runs out of space.
+        f = take_fitting_free_extent_from_all_lists(a, bytes, alignment);
+        if (f.end)
+            goto allocate_from_free_extent;
         fm_abort("slab::memory_resource: %zu-byte reservation used up", a.arena_reservation_bytes);
+    }
     if (f.has_decommitted_pages)
         recommit_arena_bytes(a, f.start, bump);
     const u32 first_superpage = a.num_superpage_commits_started;
