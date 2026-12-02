@@ -24,14 +24,22 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_BASEDIR: ${{ github.workspace }}/source
     steps:
-    - name: Remove previous checkout
-      run: rm -rf -- "$GITHUB_WORKSPACE/source"
+    - name: Remove stale git locks
+      run: |
+        if [ -d "$GITHUB_WORKSPACE/source/.git" ]; then
+          find "$GITHUB_WORKSPACE/source/.git" -name '*.lock' -type f -delete
+        fi
 
     - uses: actions/checkout@v7
       with:
         path: source
         submodules: recursive
         persist-credentials: false
+        clean: true
+
+    - name: Clean submodules
+      working-directory: source
+      run: git submodule foreach --recursive --quiet git clean -ffdxq
 
     - name: Build
       working-directory: source
@@ -58,6 +66,23 @@ jobs:
       if: ${{ !cancelled() }}
       run: ccache --show-stats
 
-    - name: Remove checkout
+    - name: Collect git garbage
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      working-directory: source
+      env:
+        # actions/checkout sets gc.auto to 0 in each repository's local config.
+        GIT_CONFIG_COUNT: 2
+        GIT_CONFIG_KEY_0: gc.auto
+        GIT_CONFIG_VALUE_0: 6700
+        GIT_CONFIG_KEY_1: gc.autoDetach
+        GIT_CONFIG_VALUE_1: 'false'
+      run: |
+        exec 9</run/host-cpu.lock
+        flock -s -w 1800 -E 75 9
+        git gc --auto --quiet
+        git submodule foreach --recursive --quiet git gc --auto --quiet
+
+    - name: Remove build directory
       if: ${{ always() }}
-      run: rm -rf -- "$GITHUB_WORKSPACE/source"
+      run: rm -rf -- "$GITHUB_WORKSPACE/source/build"
