@@ -145,7 +145,7 @@ void test_pixel_to_point()
     }
 
     const Vector2i wins[] = { {640, 480}, {641, 481}, {1920, 1081}, {1279, 720}, };
-    constexpr auto a = 1 << 23, b = 1 << 24;
+    constexpr auto a = 1 << 22, b = 1 << 23;
     constexpr auto lo = most_negative_point_xy + 48, hi = most_positive_point_xy - 48;
     constexpr auto c = chunk_size<int>;
     const Vector3i centers[] = {

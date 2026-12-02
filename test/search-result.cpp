@@ -37,7 +37,7 @@ constexpr u32 num_threads = 4, num_rounds = 100'000, num_kept_results = 5, num_p
 
 point written_point(u32 job, u32 round, u32 tag, u32 i)
 {
-    return { chunk_coords_{(i16)job, (i16)(round & 0x7fff), 0}, local_coords{(u8)(round >> 15 & 15), (u8)tag},
+    return { chunk_coords_{(i16)job, (i16)(round & 0x3fff), 0}, local_coords{(u8)(round >> 14 & 15), (u8)tag},
              Vector2b{(i8)i, 0} };
 }
 

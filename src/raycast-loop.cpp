@@ -204,7 +204,8 @@ void traverse_line_cells(World& w, chunk_coords_ ch, const bresenham_line& line,
         for (int j = 0; j < 3; j++)
             for (int i = 0; i < 3; i++)
                 c.chunks[(usize)(j*3 + i)] = w.at(chunk_coords_{
-                    (i16)(ch.x + off.x() + i - 1), (i16)(ch.y + off.y() + j - 1), ch.z });
+                    floormat::detail::wrap_chunk_coord(ch.x + off.x() + i - 1),
+                    floormat::detail::wrap_chunk_coord(ch.y + off.y() + j - 1), ch.z });
         return c;
     };
     struct chunk_grids { Pass::ConstGrid pass; object_grid_type<World> objects; };
@@ -780,8 +781,8 @@ raycast_result_s do_raycasting(std::conditional_t<EnableDiagnostics, raycast_dia
                     for (int i = 0; i < 3; i++)
                     {
                         chunk_coords_ co {
-                            (i16)(from.chunk().x + chunk_off_x + i - 1),
-                            (i16)(from.chunk().y + chunk_off_y + j - 1),
+                            floormat::detail::wrap_chunk_coord(from.chunk().x + chunk_off_x + i - 1),
+                            floormat::detail::wrap_chunk_coord(from.chunk().y + chunk_off_y + j - 1),
                             from.chunk3().z };
                         last_nb[j*3 + i] = w.at(co);
                     }
@@ -789,8 +790,8 @@ raycast_result_s do_raycasting(std::conditional_t<EnableDiagnostics, raycast_dia
                 if constexpr(EnableDiagnostics)
                 {
                     chunk_coords_ ch_coord {
-                        (i16)(from.chunk().x + chunk_off_x),
-                        (i16)(from.chunk().y + chunk_off_y),
+                        floormat::detail::wrap_chunk_coord(from.chunk().x + chunk_off_x),
+                        floormat::detail::wrap_chunk_coord(from.chunk().y + chunk_off_y),
                         from.chunk3().z };
                     arrayAppend(diag.path, bbox{
                         point{ch_coord, intra_coord{chunk_size<Vector2i> / 2}},
