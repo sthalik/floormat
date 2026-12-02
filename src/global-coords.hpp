@@ -7,6 +7,17 @@
 
 namespace floormat {
 
+namespace detail {
+
+// Returns v wrapped into [chunk_xy_min, chunk_xy_max].
+constexpr i16 wrap_chunk_coord(i32 v)
+{
+    constexpr u32 shift = 32 - chunk_coord_bits;
+    return i16(i32(u32(v) << shift) >> shift);
+}
+
+} // namespace detail
+
 struct chunk_coords final {
     i16 x = 0, y = 0;
 
@@ -51,12 +62,12 @@ struct chunk_coords_ final {
     template<typename T> requires std::is_integral_v<T> constexpr chunk_coords_ operator+(Math::Vector2<T> off) const noexcept
     {
         [[assume(z >= chunk_z_min && z <= chunk_z_max)]];
-        return { i16(x + int{off.x()}), i16(y + int{off.y()}), z };
+        return { detail::wrap_chunk_coord(x + int{off.x()}), detail::wrap_chunk_coord(y + int{off.y()}), z };
     }
     template<typename T> requires std::is_integral_v<T> constexpr chunk_coords_ operator-(Math::Vector2<T> off) const noexcept
     {
         [[assume(z >= chunk_z_min && z <= chunk_z_max)]];
-        return { i16(x - int{off.x()}), i16(y - int{off.y()}), z };
+        return { detail::wrap_chunk_coord(x - int{off.x()}), detail::wrap_chunk_coord(y - int{off.y()}), z };
     }
     template<typename T> requires std::is_integral_v<T> constexpr chunk_coords_& operator+=(Math::Vector2<T> off) noexcept
     {
@@ -69,11 +80,13 @@ struct chunk_coords_ final {
 
     template<typename T> requires std::is_integral_v<T> constexpr chunk_coords_ operator+(Math::Vector3<T> off) const noexcept
     {
-        return { i16(x + int{off.x()}), i16(y + int{off.y()}), i8(z + int{off.z()}) };
+        return { detail::wrap_chunk_coord(x + int{off.x()}), detail::wrap_chunk_coord(y + int{off.y()}),
+                 i8(z + int{off.z()}) };
     }
     template<typename T> requires std::is_integral_v<T> constexpr chunk_coords_ operator-(Math::Vector3<T> off) const noexcept
     {
-        return { i16(x - int{off.x()}), i16(y - int{off.y()}), i8(z - int{off.z()}) };
+        return { detail::wrap_chunk_coord(x - int{off.x()}), detail::wrap_chunk_coord(y - int{off.y()}),
+                 i8(z - int{off.z()}) };
     }
     template<typename T> requires std::is_integral_v<T> constexpr chunk_coords_& operator+=(Math::Vector3<T> off) noexcept
     {

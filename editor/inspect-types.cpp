@@ -1,6 +1,5 @@
 #include "entity/metadata.hpp"
 #include "compat/limits.hpp"
-#include "compat/saturate-cast.hpp"
 #include "src/scenery.hpp"
 #include "src/anim-atlas.hpp"
 #include "src/tile-defs.hpp"
@@ -77,7 +76,8 @@ struct entity_accessors<object, inspect_intent_t> {
                 [](object& x, Vector3i cʹ) {
                     auto i  = x.index();
                     auto z  = (i8)Math::clamp(cʹ.z(), (int)chunk_z_min, (int)chunk_z_max);
-                    auto ch = chunk_coords_{saturate_cast<i16>(cʹ.x()), saturate_cast<i16>(cʹ.y()), z};
+                    auto xy = Math::clamp(cʹ.xy(), Vector2i{chunk_xy_min}, Vector2i{chunk_xy_max});
+                    auto ch = chunk_coords_{(i16)xy.x(), (i16)xy.y(), z};
                     auto g0 = x.coord;
                     auto g  = global_coords{ch, x.coord.local()};
                     if (g0 != g)

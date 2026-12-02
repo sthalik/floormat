@@ -20,12 +20,12 @@ namespace {
 using chunk_table_mlt = multi_level_table<chunk*, detail::chunk_table_params>;
 
 static_assert(move_only<chunk_table_mlt>);
-static_assert(top_bytes<chunk_table_mlt> == 4 << 20 &&sizeof(chunk*) << chunk_table_mlt::page_bits == 2 << 20);
+static_assert(top_bytes<chunk_table_mlt> == 4 << 20 && sizeof(chunk*) << chunk_table_mlt::page_bits == 2 << 20);
 
 static_assert(chunk_table_mlt::dims == 3 && chunk_table_mlt::key_bits == 37);
 static_assert(packs_to<chunk_table_mlt>({1, 0, 0}, 1) && packs_to<chunk_table_mlt>({0, 1, 0}, 1 << 9) && packs_to<chunk_table_mlt>({0, 0, 1}, 1 << 18));
-static_assert(packs_to<chunk_table_mlt>({1 << 9, 0, 0}, u64{1} << 23) && packs_to<chunk_table_mlt>({0, 1 << 9, 0}, u64{1} << 30));
-static_assert(packs_to<chunk_table_mlt>({0xffff, 0xffff, 0x1f}, (u64{1} << 37) - 1));
+static_assert(packs_to<chunk_table_mlt>({1 << 9, 0, 0}, u64{1} << 25) && packs_to<chunk_table_mlt>({0, 1 << 9, 0}, u64{1} << 31));
+static_assert(packs_to<chunk_table_mlt>({0x7fff, 0x7fff, 0x7f}, (u64{1} << 37) - 1));
 
 static_assert(space_deep_table::dims == 3 && space_deep_table::key_bits == 12);
 static_assert(packs_to<space_deep_table>({1, 0, 0}, 1) && packs_to<space_deep_table>({0, 1, 0}, 8) && packs_to<space_deep_table>({0, 0, 1}, 64));
@@ -54,8 +54,9 @@ void check_chunk_table()
         for (i16 v : coords)
         {
             fm_assert(t.chunk_at({v, v, z}) == fake(i++));
-            fm_assert(!t.chunk_at({i16(v + 1), v, z}) && !t.chunk_at({i16(v - 1), v, z}));
-            fm_assert(!t.chunk_at({v, i16(v + 1), z}) && !t.chunk_at({v, i16(v - 1), z}));
+            const i16 next = detail::wrap_chunk_coord(v + 1), prev = detail::wrap_chunk_coord(v - 1);
+            fm_assert(!t.chunk_at({next, v, z}) && !t.chunk_at({prev, v, z}));
+            fm_assert(!t.chunk_at({v, next, z}) && !t.chunk_at({v, prev, z}));
         }
 
     for (i8 z : zs)
@@ -156,16 +157,17 @@ chunk* fake_chunk(u32 i)
 }
 
 // The key layout, derived apart from make_key() so the test doesn't compare it with itself.
-constexpr u32 chunk_bias = (1u << 15) + (1u << 8);
+constexpr u32 chunk_bias = (1u << 14) + (1u << 8);
+constexpr u32 chunk_z_bits = std::bit_width(u32(chunk_z_count - 1));
 
 constexpr i16 chunk_coord(u32 outer, u32 side)
 {
-    return i16(u16((outer << 9 | side) - chunk_bias));
+    return i16(i32(((outer << 9 | side) - chunk_bias) << 17) >> 17);
 }
 
 constexpr u32 chunk_top_index(u32 oy, u32 ox, i8 z)
 {
-    return oy << 12 | ox << 5 | u32(z - chunk_z_min);
+    return oy << (6 + chunk_z_bits) | ox << chunk_z_bits | u32(z - chunk_z_min);
 }
 
 constexpr u32 chunk_slot(u32 ly, u32 lx)
@@ -173,7 +175,7 @@ constexpr u32 chunk_slot(u32 ly, u32 lx)
     return ly << 9 | lx;
 }
 
-static_assert(chunk_coord(64, 256) == 0 && chunk_coord(0, 256) == chunk_xy_min && chunk_coord(0, 255) == chunk_xy_max);
+static_assert(chunk_coord(32, 256) == 0 && chunk_coord(0, 256) == chunk_xy_min && chunk_coord(0, 255) == chunk_xy_max);
 
 void check_chunk_table_layout()
 {
@@ -181,7 +183,7 @@ void check_chunk_table_layout()
     const auto& mlt = t.raw_table();
     t.update_slot({0, 0, 0}, fake_chunk(0));
     fm_assert(mlt.page_count() == 1);
-    fm_assert(mlt.raw_pages()[0].top_index == chunk_top_index(64, 64, 0));
+    fm_assert(mlt.raw_pages()[0].top_index == chunk_top_index(32, 32, 0));
     chunk* const* page = mlt.raw_pages()[0].page;
     fm_assert(page[chunk_slot(256, 256)] == fake_chunk(0));
 
@@ -201,9 +203,9 @@ void check_chunk_table_layout()
     t.update_slot({0, 0, -1}, fake_chunk(10));
     fm_assert(mlt.page_count() == 7);
     const u32 tops[] = {
-        chunk_top_index(64, 64, 0), chunk_top_index(64, 63, 0), chunk_top_index(64, 65, 0),
-        chunk_top_index(63, 64, 0), chunk_top_index(65, 64, 0), chunk_top_index(64, 64, 1),
-        chunk_top_index(64, 64, -1),
+        chunk_top_index(32, 32, 0), chunk_top_index(32, 31, 0), chunk_top_index(32, 33, 0),
+        chunk_top_index(31, 32, 0), chunk_top_index(33, 32, 0), chunk_top_index(32, 32, 1),
+        chunk_top_index(32, 32, -1),
     };
     for (u32 top : tops)
         fm_assert(count_if(mlt.raw_pages(), [&](const auto& rec) { return rec.top_index == top; }) == 1);
@@ -212,7 +214,7 @@ void check_chunk_table_layout()
     t.update_slot({chunk_xy_min, 0, chunk_z_max}, fake_chunk(11));
     t.update_slot({chunk_xy_max, 0, chunk_z_max}, fake_chunk(12));
     fm_assert(mlt.page_count() == 1);
-    fm_assert(mlt.raw_pages()[0].top_index == chunk_top_index(64, 0, chunk_z_max));
+    fm_assert(mlt.raw_pages()[0].top_index == chunk_top_index(32, 0, chunk_z_max));
     page = mlt.raw_pages()[0].page;
     fm_assert(page[chunk_slot(256, 256)] == fake_chunk(11) && page[chunk_slot(256, 255)] == fake_chunk(12));
 }
@@ -233,12 +235,13 @@ void check_chunk_table_random()
     const auto random_z = [&] { return i8(chunk_z_min + i32(Random::next(rng) % u32(chunk_z_count))); };
     const auto random_coords = [&] {
         const u64 r = Random::next(rng);
-        return chunk_coords_{i16(r), i16(r >> 16), random_z()};
+        return chunk_coords_{chunk_coord(u32(r >> 9 & 63), u32(r & 511)), chunk_coord(u32(r >> 24 & 63), u32(r >> 15 & 511)),
+                             random_z()};
     };
     const auto near_corner = [&] {
         const u64 r = Random::next(rng);
-        const auto x = i16(chunk_coord(u32(r & 127), 0) - 8 + i32(r >> 8 & 15));
-        const auto y = i16(chunk_coord(u32(r >> 12 & 127), 0) - 8 + i32(r >> 20 & 15));
+        const auto x = detail::wrap_chunk_coord(chunk_coord(u32(r & 63), 0) - 8 + i32(r >> 8 & 15));
+        const auto y = detail::wrap_chunk_coord(chunk_coord(u32(r >> 12 & 63), 0) - 8 + i32(r >> 20 & 15));
         return chunk_coords_{x, y, random_z()};
     };
     const auto check_neighbors = [&](chunk_coords_ c) {
@@ -251,8 +254,8 @@ void check_chunk_table_random()
         for (const auto& rec : mlt.raw_pages())
         {
             fm_assert(!rec.zero_index);
-            const u32 oy = rec.top_index >> 12, ox = rec.top_index >> 5 & 127;
-            const auto z = i8(i32(rec.top_index & 31) + chunk_z_min);
+            const u32 oy = rec.top_index >> (6 + chunk_z_bits), ox = rec.top_index >> chunk_z_bits & 63;
+            const auto z = i8(i32(rec.top_index & ((1u << chunk_z_bits) - 1)) + chunk_z_min);
             for (u32 i = 0; i < 1u << 18; i++)
                 if (chunk* c = rec.page[i])
                 {

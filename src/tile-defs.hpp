@@ -24,12 +24,12 @@ constexpr inline i32 tile_size_z  = 192;
 constexpr inline u32 chunk_size_xy = chunk_size<u32>;
 static_assert((chunk_size_xy & (chunk_size_xy - 1)) == 0, "chunk_size_xy must be a power of two");
 
-constexpr inline i8  chunk_z_min = -6, chunk_z_max = 14;
+constexpr inline i8  chunk_z_min = -42, chunk_z_max = 42;
 constexpr inline i32 chunk_z_count = chunk_z_max - chunk_z_min + 1;
 
-constexpr inline u32 chunk_coord_bits = 16;
-constexpr inline i32 chunk_xy_max =  (1 << (chunk_coord_bits-1)) - 1; // 32767 = INT16_MAX
-constexpr inline i32 chunk_xy_min = -(1 << (chunk_coord_bits-1));     // -32768 = INT16_MIN
+constexpr inline u32 chunk_coord_bits = 15;
+constexpr inline i32 chunk_xy_max =  (1 << (chunk_coord_bits-1)) - 1;
+constexpr inline i32 chunk_xy_min = -(1 << (chunk_coord_bits-1));
 
 constexpr inline i32 most_positive_point_xy = (1 << (chunk_coord_bits-1)) * chunk_size<i32> - (half_tile<i32> + 1);
 constexpr inline i32 most_positive_point_z  = tile_size_z * chunk_z_max;
