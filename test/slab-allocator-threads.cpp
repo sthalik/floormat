@@ -47,7 +47,8 @@ template<slab::thread_model Model, u32 Size, u32 Align = 1, bool GiveBack = true
 void test_first_slab()
 {
     struct alignas(Align) T { char bytes[Size]; };
-    constexpr slab::tunables settings{.bytes_until_superpages = slab::tunables::no_superpages,
+    constexpr slab::tunables settings{.max_first_slab_bytes = 8 << 10,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = GiveBack};
     using R = slab::memory_resource<tag_first_slab, settings>;
@@ -881,7 +882,7 @@ void test_concurrent_reclamation()
     fm_assert(r.num_allocated_buffers<small_bytes, 16>() == 0);
 }
 
-template<slab::thread_model Model, u32 Align>
+template<slab::thread_model Model, u32 Align, bool HasFreeLastExtent = false>
 void test_fitting_free_extents_at_capacity()
 {
     constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20, .max_slab_bytes = 8192,
@@ -894,8 +895,14 @@ void test_fitting_free_extents_at_capacity()
         {
             R r;
             // Both freed sizes share a size class. The third array starts at an 8192-byte boundary.
-            const u32 sizes[] = {bytes - 16, 40944, bytes,
-                                 (u32)settings.arena_reservation_bytes - 2 * bytes - 40928};
+            constexpr u32 tail_bytes = 16384;
+            std::array<u32, HasFreeLastExtent ? 5 : 4> sizes = {
+                bytes - 16, 40944, bytes,
+                (u32)settings.arena_reservation_bytes - 2 * bytes - 40928 -
+                    (HasFreeLastExtent ? tail_bytes : 0),
+            };
+            if constexpr (HasFreeLastExtent)
+                sizes[4] = tail_bytes;
             char* p[std::size(sizes)];
             for (u32 i = 0; i < std::size(p); i++)
             {
@@ -912,10 +919,20 @@ void test_fitting_free_extents_at_capacity()
                 r.template deallocate_array<16>(p[0], sizes[0]);
                 r.template deallocate_array<16>(p[2], sizes[2]);
             }
+            if constexpr (HasFreeLastExtent)
+                r.template deallocate_array<16>(p[4], sizes[4]);
             r.release_unused_memory();
             char* const q = static_cast<char*>(r.template allocate_array<Align>(bytes));
             fm_assert((uptr)q % Align == 0);
             write_pattern(q, bytes, 1009);
+            if constexpr (HasFreeLastExtent)
+            {
+                p[0] = static_cast<char*>(r.template allocate_array<16>(sizes[0]));
+                p[4] = static_cast<char*>(r.template allocate_array<16>(sizes[4]));
+                write_pattern(p[0], sizes[0], 193);
+                write_pattern(p[4], sizes[4], 197);
+                fm_assert(r.arena().free_extent_bytes == 0);
+            }
             for (u32 i : std::array{1u, 3u})
             {
                 fm_assert(has_pattern(p[i], sizes[i], 193 + i));
@@ -923,6 +940,12 @@ void test_fitting_free_extents_at_capacity()
             }
             fm_assert(has_pattern(q, bytes, 1009));
             r.template deallocate_array<Align>(q, bytes);
+            if constexpr (HasFreeLastExtent)
+                for (u32 i : std::array{0u, 4u})
+                {
+                    fm_assert(has_pattern(p[i], sizes[i], 193 + i));
+                    r.template deallocate_array<16>(p[i], sizes[i]);
+                }
             r.release_unused_memory();
         }
 }
@@ -1149,6 +1172,12 @@ void Test::test_slab_allocator_threads()
     test_fitting_free_extents_at_capacity<single_threaded, 8192>();
     test_fitting_free_extents_at_capacity<single_allocating_thread, 8192>();
     test_fitting_free_extents_at_capacity<multi_threaded, 8192>();
+    test_fitting_free_extents_at_capacity<single_threaded, 16, true>();
+    test_fitting_free_extents_at_capacity<single_allocating_thread, 16, true>();
+    test_fitting_free_extents_at_capacity<multi_threaded, 16, true>();
+    test_fitting_free_extents_at_capacity<single_threaded, 8192, true>();
+    test_fitting_free_extents_at_capacity<single_allocating_thread, 8192, true>();
+    test_fitting_free_extents_at_capacity<multi_threaded, 8192, true>();
     test_array_extents_freed_by_other_thread<single_allocating_thread>();
     test_array_extents_freed_by_other_thread<multi_threaded>();
     test_array_freed_during_give_back<single_allocating_thread>();

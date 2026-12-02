@@ -55,12 +55,12 @@ void commit_slab_bitmap_page(pool_state& s, const u64* word)
 }
 
 // The levels must lie in the pages that committed_slab_bitmap_pages tracks.
-void set_bit_with_summaries(pool_state& s, u64* const* levels, u32 num_levels, u32 i)
+void set_bit_with_summaries([[maybe_unused]] pool_state& s, u64* const* levels, u32 num_levels, u32 i)
 {
     for (u32 level = 0; level < num_levels; level++, i /= 64)
     {
         u64* const word = &levels[level][i / 64];
-        fm_assert(is_slab_bitmap_page_committed(s, word));
+        fm_debug3_assert(is_slab_bitmap_page_committed(s, word));
         const u64 old = *word;
         *word = old | u64{1} << (i % 64);
         if (old)
@@ -95,11 +95,13 @@ u32 find_lowest_set_bit(u64* const* levels, u32 num_levels)
 template<u32 NumWords>
 bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f, u32 slab)
 {
-    const u32 num_buffers = slab ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
     if constexpr (NumWords > 1)
-        return f.num_free_buffers == num_buffers;
+        return f.num_allocated_buffers == 0;
     else
+    {
+        const u32 num_buffers = slab ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
         return f.words[0] == mask_trailing_ones(num_buffers);
+    }
 }
 
 template<u32 NumWords>
@@ -177,7 +179,7 @@ void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
     if constexpr (NumWords > 1)
     {
         f->summary = mask_trailing_ones((b + 63) / 64);
-        f->num_free_buffers = b;
+        f->num_allocated_buffers = 0;
     }
     if (P.is_deallocation_lock_free())
     {
@@ -236,7 +238,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
         {
             auto& f = F[k];
             auto& d = D[k];
-            fm_assert(f.first_buffer_offset != (u32)-1);
+            fm_debug3_assert(f.first_buffer_offset != (u32)-1);
             // Read before the exchange, since a deallocate() that then finds it zero pushes the slab again.
             const u32 next = d.next_slab_to_merge;
             u32 num_bits = 0;
@@ -250,7 +252,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
                     const u32 w = (u32)std::countr_zero(summary);
                     summary &= summary - 1;
                     const u64 bits = atomic_exchange(&d.words[w], u64{0}, memory_order::acq_rel);
-                    fm_assert(!(f.words[w] & bits));
+                    fm_debug3_assert(!(f.words[w] & bits));
                     if (bits)
                     {
                         f.words[w] |= bits;
@@ -263,13 +265,13 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
             {
                 had_free_buffer = f.words[0] != 0;
                 const u64 bits = atomic_exchange(&d.words[0], u64{0}, memory_order::acq_rel);
-                fm_assert(!(f.words[0] & bits));
+                fm_debug3_assert(!(f.words[0] & bits));
                 f.words[0] |= bits;
                 num_bits = (u32)std::popcount(bits);
             }
             s.num_allocated_buffers -= num_bits;
             if constexpr (NumWords > 1)
-                f.num_free_buffers += num_bits;
+                f.num_allocated_buffers -= num_bits;
             if (!had_free_buffer && num_bits)
                 add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
             if (num_bits && is_slab_empty<NumWords>(P, f, k))
@@ -299,7 +301,9 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
     clear_bit_with_summaries(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
     if (unit == s.lowest_nonfull_slab_unit)
     {
-        const u32 lowest = find_lowest_set_bit(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels);
+        const u64 word = s.nonfull_slab_bitmap[0][unit / 64];
+        const u32 lowest = word ? unit / 64 * 64 + (u32)std::countr_zero(word)
+                                : find_lowest_set_bit(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels);
         if (lowest == (u32)-1)
             s.lowest_nonfull_slab = (u32)-1;
         else

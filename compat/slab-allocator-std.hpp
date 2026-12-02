@@ -10,7 +10,7 @@ class std_allocator
 {
     Resource* _resource;
 
-    static consteval bool has_slab_pool_for_objects();
+    static void deallocate_buffer(Resource* resource, T* p) noexcept;
 
 public:
     using value_type = T;
@@ -77,36 +77,18 @@ constexpr std_allocator<T, Resource>::std_allocator(const std_allocator<U, Resou
 }
 
 template<typename T, typename Resource>
-consteval bool std_allocator<T, Resource>::has_slab_pool_for_objects()
+[[fm_noinline]] void std_allocator<T, Resource>::deallocate_buffer(Resource* resource, T* p) noexcept
 {
-    if constexpr (requires { Resource::has_slabs; })
-        return Resource::has_slabs && Resource::size_class_index(sizeof(T), alignof(T)) != (u32)-1;
-    else
-        return false;
+    resource->template deallocate<sizeof(T), alignof(T), T>(p);
 }
 
+// Keep allocation out of line so libc++ can inline its vector growth lambda.
 template<typename T, typename Resource>
-T* std_allocator<T, Resource>::allocate(usize n)
+[[fm_noinline]] T* std_allocator<T, Resource>::allocate(usize n)
 {
     static_assert(alignof(T) <= Resource::max_alignment);
     if (n == 1)
-    {
-        if constexpr (has_slab_pool_for_objects())
-        {
-            [[maybe_unused]] const auto collision_check = _resource->template check_thread_collision<true>();
-            using U = std::conditional_t<Resource::template has_own_pool<T>, T, void>;
-            constexpr auto& P = Resource::template pool_constants<sizeof(T), alignof(T)>;
-            auto* pool = _resource->template find_pool<sizeof(T), alignof(T), U>();
-            if (!pool) [[unlikely]]
-                pool = _resource->template find_or_create_pool<sizeof(T), alignof(T), U>();
-            char* const p = detail::allocate_buffer_in_pool<P.num_bitmap_words_per_slab,
-                                                            P.is_deallocation_lock_free()>(*pool, P.buffer_bytes);
-            detail::unpoison_memory_region(p, sizeof(T));
-            return static_cast<T*>(assume_aligned<P.buffer_align>(static_cast<void*>(p)));
-        }
-        else
-            return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
-    }
+        return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
     else
     {
         fm_assert(n <= (usize)-1 / sizeof(T));
@@ -118,23 +100,7 @@ template<typename T, typename Resource>
 void std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
 {
     if (n == 1)
-    {
-        if constexpr (has_slab_pool_for_objects())
-        {
-            [[maybe_unused]] const auto collision_check = _resource->template check_thread_collision<false>();
-            using U = std::conditional_t<Resource::template has_own_pool<T>, T, void>;
-            constexpr auto& P = Resource::template pool_constants<sizeof(T), alignof(T)>;
-            constexpr bool is_lock_free = P.is_deallocation_lock_free();
-            auto* const pool = _resource->template find_pool<sizeof(T), alignof(T), U>();
-            fm_assert(pool);
-            detail::deallocate_buffer_in_pool<P.num_bitmap_words_per_slab, is_lock_free,
-                                              !is_lock_free && P.is_slab_of_last_deallocation_cached,
-                                              P.is_empty_slab_given_back>(
-                pool->P, pool->s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab);
-        }
-        else
-            _resource->template deallocate<sizeof(T), alignof(T), T>(p);
-    }
+        deallocate_buffer(_resource, p);
     else
         _resource->template deallocate_array<alignof(T)>(p, n * sizeof(T));
 }

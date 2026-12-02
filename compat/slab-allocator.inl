@@ -86,7 +86,7 @@ template<u32 NumWords>
     char* const p = s.arena_base + (usize)f.first_buffer_offset * 16 + (usize)i * buffer_bytes;
     f.words[w] = word & (word - 1);
     if constexpr (NumWords > 1)
-        f.num_free_buffers--;
+        f.num_allocated_buffers++;
     s.num_allocated_buffers++;
     if (!f.words[w]) [[unlikely]]
     {
@@ -98,7 +98,8 @@ template<u32 NumWords>
         }
         if (is_slab_used_up)
             remove_from_nonfull_slab_bitmap(P, s, s.lowest_nonfull_slab_unit);
-        if (is_deallocation_lock_free)
+        if (is_deallocation_lock_free &&
+            atomic_load(&s.first_slab_to_merge, memory_order::relaxed) != (u32)-1)
             merge_deallocated_bits<NumWords>(P, s);
     }
     return p;
@@ -106,7 +107,7 @@ template<u32 NumWords>
 
 template<u32 NumWords>
 [[fm_always_inline]] inline void deallocate_buffer(const pool_constants& P, pool_state& s, void* p,
-                                                   u32 buffer_bytes, u32 buffer_index_multiplier, u32 slab_bytes,
+                                                   [[maybe_unused]] u32 buffer_bytes, u32 buffer_index_multiplier, u32 slab_bytes,
                                                    u32 num_buffers_per_slab, bool is_lock_free,
                                                    bool is_slab_of_last_deallocation_cached,
                                                    bool is_empty_slab_given_back) noexcept
@@ -119,7 +120,7 @@ template<u32 NumWords>
     };
 
     const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
-    fm_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
+    fm_debug3_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
     u32 k = is_slab_of_last_deallocation_cached ? s.slab_of_last_deallocation : (u32)-1;
@@ -133,7 +134,7 @@ template<u32 NumWords>
         if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
             entry = load_value(s.pagemap[unit + 1]);
         k = entry >> arena::num_extent_start_bits;
-        fm_assert(k < load_value(s.num_slabs_created));
+        fm_debug3_assert(k < load_value(s.num_slabs_created));
         first_buffer_offset = is_lock_free ? D[k].first_buffer_offset : F[k].first_buffer_offset;
         if (is_slab_of_last_deallocation_cached)
         {
@@ -145,11 +146,9 @@ template<u32 NumWords>
 
     // In u64, since a slab given back to the arena has first_buffer_offset (u32)-1.
     const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-    fm_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
-    if (!k)
-        num_buffers_per_slab = P.num_buffers_in_first_slab;
+    fm_debug3_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
     const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
-    fm_assert(i * buffer_bytes == (u32)offset_in_slab);
+    fm_debug3_assert(i * buffer_bytes == (u32)offset_in_slab);
     const u32 w = i / 64;
     const u64 mask = u64{1} << (i % 64);
 
@@ -158,7 +157,7 @@ template<u32 NumWords>
     {
         auto& f = F[k];
         const u64 old = f.words[w];
-        fm_assert(!(old & mask));
+        fm_debug3_assert(!(old & mask));
         f.words[w] = old | mask;
         bool had_free_buffer = old != 0;
         if constexpr (NumWords > 1)
@@ -171,9 +170,13 @@ template<u32 NumWords>
         s.num_allocated_buffers--;
         bool is_slab_empty;
         if constexpr (NumWords > 1)
-            is_slab_empty = ++f.num_free_buffers == num_buffers_per_slab;
+            is_slab_empty = --f.num_allocated_buffers == 0;
         else
+        {
+            if (!k)
+                num_buffers_per_slab = P.num_buffers_in_first_slab;
             is_slab_empty = f.words[0] == ~u64{0} >> (64 - num_buffers_per_slab);
+        }
         if (is_slab_empty) [[unlikely]]
         {
             if (is_empty_slab_given_back)
@@ -186,7 +189,7 @@ template<u32 NumWords>
     {
         auto& d = D[k];
         const u64 old = atomic_fetch_or(&d.words[w], mask, memory_order::acq_rel);
-        fm_assert(!(old & mask));
+        fm_debug3_assert(!(old & mask));
         bool needs_push = !old;
         if constexpr (NumWords > 1)
             if (!old)
@@ -528,7 +531,7 @@ template<usize Size, usize Align, typename T>
     {
         constexpr auto& P = pool_constants<Size, Align>;
         pool_type* const pool = find_pool<Size, Align, T>();
-        fm_assert(pool);
+        fm_debug3_assert(pool);
         if constexpr (!has_slabs)
         {
             deallocate_without_slabs(p, Size, alignment_without_slabs<Align>);
@@ -617,7 +620,7 @@ template<usize Align>
     if (index != (u32)-1)
     {
         pool_type* const pool = find_pool(index);
-        fm_assert(pool);
+        fm_debug3_assert(pool);
         if constexpr (!has_slabs)
         {
             deallocate_without_slabs(p, bytes, alignment_without_slabs<Align>);

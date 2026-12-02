@@ -218,7 +218,9 @@ static_assert(slab::detail::pool_constants{7172, 4, slab::tunables{}}.buffer_byt
 static_assert(slab::detail::pool_constants{48, 16, slab::tunables{}}.num_bitmap_words_per_slab == 32);
 static_assert(slab::detail::pool_constants{6000, 16, slab::tunables{}}.num_bitmap_words_per_slab == 1);
 static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.buffer_bytes == 16);
-static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.max_slabs == (sizeof(void*) == 8 ? 1048576 : 4096));
+static_assert(slab::detail::pool_constants{1, 1, slab::tunables{}}.max_slabs == (sizeof(void*) == 8 ? 1048575 : 4096));
+static_assert(slab::detail::pool_constants{1, 1, slab::tunables{.max_first_slab_bytes = 8 << 10}}.max_slabs ==
+              (sizeof(void*) == 8 ? 1048576 : 4096));
 
 using default_resource = slab::memory_resource<tag_size_classes>;
 static_assert(default_resource::size_class_index(1, 1) == default_resource::size_class_index(16, 16));
