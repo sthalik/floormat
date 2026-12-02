@@ -19,7 +19,7 @@ CORRADE_ALWAYS_INLINE usize do_xxhash(const void* __restrict buf, usize size) no
 {
 #ifdef __AVX2__
     return XXH3_64bits(buf, size);
-#elif defined __SSE2__ || defined _MSC_VER && defined _M_AMD64
+#elif defined __SSE2__ || defined _MSC_VER && (defined _M_AMD64 || defined _M_ARM64)
     return XXH3_64bits(buf, size);
 #else
     constexpr auto seed = std::bit_cast<usize>(iota_array<u8, sizeof nullptr>);
