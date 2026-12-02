@@ -1281,6 +1281,7 @@ ok:
         visit(x, r);
         visit(y, r);
         visit(z, r);
+        fm_soft_assert(x >= chunk_xy_min && x <= chunk_xy_max && y >= chunk_xy_min && y <= chunk_xy_max);
         fm_soft_assert(z >= chunk_z_min && z <= chunk_z_max);
         auto& c = w[chunk_coords_{x, y, z}];
 

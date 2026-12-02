@@ -334,6 +334,9 @@ void reader_state::read_chunks(reader_t& s)
         cy << s;
         if (PROTO >= 10) [[likely]]
             cz << s;
+        if (cx < chunk_xy_min || cx > chunk_xy_max || cy < chunk_xy_min || cy > chunk_xy_max
+            || cz < chunk_z_min || cz > chunk_z_max)
+            fm_throw("chunk coordinates out of range");
         const chunk_coords_ ch{cx, cy, cz};
         auto& c = (*_world)[ch];
         c.mark_modified();

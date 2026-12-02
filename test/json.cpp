@@ -58,7 +58,11 @@ void Test::test_json() // NOLINT(readability-convert-member-functions-to-static)
         const auto g = global_coords{chunk_coords_{-3, 4, chunk_z_min}, local_coords{15, 0}};
         const nlohmann::json j = g;
         fm_assert(j.get<global_coords>() == g);
-        expect_throw([] { (void)nlohmann::json::parse(R"([{"x":0,"y":0},{"x":0,"y":0},15])").get<global_coords>(); });
+        expect_throw([] {
+            auto j = nlohmann::json::parse(R"([{"x":0,"y":0},{"x":0,"y":0},0])");
+            j[2] = chunk_z_max + 1;
+            (void)j.get<global_coords>();
+        });
         expect_throw([] { (void)nlohmann::json{{"x", chunk_xy_min - 1}, {"y", 0}, {"z", 0}}.get<chunk_coords_>(); });
         const auto g2 = global_coords{chunk_coords_{chunk_xy_min, chunk_xy_max, chunk_z_max}, local_coords{0, 15}};
         fm_assert(nlohmann::json(g2).get<global_coords>() == g2);
