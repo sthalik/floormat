@@ -92,6 +92,32 @@ void rebuild_passability(world& w)
     }
 }
 
+void add_floors(world& w, point from, u32 max_dist, u32 cell)
+{
+    const auto floor = tile_image_proto{ loader.ground_atlas("tiles"), 0 };
+    const auto reach = Vector2i{(int)(max_dist + cell)};
+    const auto lo = (from - reach).chunk(), hi = (from + reach).chunk();
+    for (auto j = lo.y; j <= hi.y; j++)
+        for (auto i = lo.x; i <= hi.x; i++)
+        {
+            auto& c = w[{i, j, 0}];
+            for (auto y = 0u; y < TILE_MAX_DIM; y++)
+                for (auto x = 0u; x < TILE_MAX_DIM; x++)
+                    c[{x, y}].ground() = floor;
+            c.mark_passability_modified();
+            c.ensure_passability();
+        }
+}
+
+void add_walls_around_tile(world& w, global_coords tile)
+{
+    const auto wall = wall_image_proto{loader.wall_atlas("empty"), 0};
+    tile_at(w, tile).wall_north() = wall;
+    tile_at(w, tile).wall_west() = wall;
+    tile_at(w, tile + Vector2i{1, 0}).wall_west() = wall;
+    tile_at(w, tile + Vector2i{0, 1}).wall_north() = wall;
+}
+
 void Dijkstra(benchmark::State& state)
 {
     (void)loader.wall_atlas_list();
@@ -107,20 +133,7 @@ void Dijkstra(benchmark::State& state)
     constexpr auto own_size = Vector2ui{16};
     const auto cell = Pass::Params{astar::default_div_size, own_size.x(), pass_mode::pass}.div_size();
 
-    // Same floors as add_floors() in test/dijkstra.cpp.
-    const auto floor = tile_image_proto{ loader.ground_atlas("tiles"), 0 };
-    const auto reach = Vector2i{(int)(max_dist + cell)};
-    const auto lo = (from - reach).chunk(), hi = (from + reach).chunk();
-    for (auto j = lo.y; j <= hi.y; j++)
-        for (auto i = lo.x; i <= hi.x; i++)
-        {
-            auto& c = w[{i, j, 0}];
-            for (auto y = 0u; y < TILE_MAX_DIM; y++)
-                for (auto x = 0u; x < TILE_MAX_DIM; x++)
-                    c[{x, y}].ground() = floor;
-            c.mark_passability_modified();
-            c.ensure_passability();
-        }
+    add_floors(w, from, max_dist, cell);
 
     auto& ch = w[wch];
     auto metal2 = wall_image_proto{loader.wall_atlas("empty", loader_policy::warn), 0};
@@ -171,6 +184,36 @@ void Dijkstra(benchmark::State& state)
         run.operator()<0>();
 }
 
+// The target is walled in one tile east of the start, so the search adds every node with f under max_dist.
+// Successors with their parent's f were nearly all reached earlier, so skipping the queue for them only adds cost.
+void Dijkstra_Walled_In_Target_Beside_Start(benchmark::State& state)
+{
+    constexpr auto max_dist = 3*chunk_size_xy;
+    constexpr auto own_size = Vector2ui{16};
+    const auto from = point{ch, local_coords{8, 8}, {}};
+    const auto to_tile = global_coords{ch, local_coords{9, 8}};
+    const auto to = point{to_tile, {}};
+
+    auto w = world();
+    add_floors(w, from, max_dist, astar::default_div_size);
+    add_walls_around_tile(w, to_tile);
+    rebuild_passability(w);
+
+    auto A = astar();
+    const auto run = [&] {
+        return A.Dijkstra(w, from, to, max_dist, own_size, Search::without_critters);
+    };
+    const auto res = run();
+    fm_assert(!res.is_found());
+    fm_assert(res.distance() < tile_size_xy);
+    const auto added_node_count = A.last_node_count();
+    for (int i = 0; i < 2; i++)
+        run();
+    for (auto _ : state)
+        run();
+    state.counters["added_node_count"] = added_node_count;
+}
+
 template<typename F>
 void time_spot_tests_call(benchmark::State& st, F&& find_path)
 {
@@ -181,13 +224,7 @@ void time_spot_tests_call(benchmark::State& st, F&& find_path)
     auto w = world();
     make_search_area(w, dist, scenery);
     if (walled_in)
-    {
-        const auto wall = wall_image_proto{loader.wall_atlas("empty"), 0};
-        tile_at(w, to_tile).wall_north() = wall;
-        tile_at(w, to_tile).wall_west() = wall;
-        tile_at(w, to_tile + Vector2i{1, 0}).wall_west() = wall;
-        tile_at(w, to_tile + Vector2i{0, 1}).wall_north() = wall;
-    }
+        add_walls_around_tile(w, to_tile);
     rebuild_passability(w);
 
     critter_proto p;
@@ -569,6 +606,7 @@ void target_exposed_args(benchmark::Benchmark* b)
 } // namespace
 
 BENCHMARK(Dijkstra)->Unit(benchmark::kMillisecond);
+BENCHMARK(Dijkstra_Walled_In_Target_Beside_Start)->Unit(benchmark::kMillisecond);
 BENCHMARK(Dijkstra_Path_To)->Apply(spot_tests_args);
 BENCHMARK(Dijkstra_Reachable_Without_Critters)->Apply(spot_tests_args);
 BENCHMARK(Dijkstra_Path_To)->Apply(cover_search_args);
