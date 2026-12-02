@@ -99,7 +99,12 @@ constexpr Vector2i operator-(basic_intra_coord<T> a, basic_intra_coord<T> b)
     return a._v - b._v;
 }
 
-constexpr point::point(chunk_coords_ coord, intra_coord ic) : point{coord, ic.local(), ic.offset()} {}
+// coord and ic were range-checked when constructed, so the pixel needs no check.
+constexpr point::point(chunk_coords_ coord, intra_coord ic) :
+    _bits{global_coords::pack_point({coord.x*chunk_size<i32> + ic.x() - half_tile<i32>,
+                                     coord.y*chunk_size<i32> + ic.y() - half_tile<i32>,
+                                     coord.z*tile_size_z})}
+{}
 
 template<intra_coord_base::Type TYPE>
 constexpr basic_intra_coord<TYPE> point::intra() const { return basic_intra_coord<TYPE>{*this}; }
