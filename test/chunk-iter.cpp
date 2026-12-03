@@ -202,9 +202,9 @@ void test_member_pointer_visitors()
     chunk& c = Test::make_test_chunk(w, ch);
     chunk& c2 = w[ch2];
     w.make_object<hole>(w.make_id(), {ch, {1, 1}}, hole_proto{});
-    const auto gen = c2.neighbor_pass_gen();
+    const auto gen = c2.pass_gen_without_marking_grids();
     c.objects().visit<hole>(&object::mark_modified_with_neighbors);
-    fm_assert(c2.neighbor_pass_gen() != gen);
+    fm_assert(c2.pass_gen_without_marking_grids() != gen);
     c.objects().visit_lists(&object_list_base::size);
     check_invariants(c);
 }

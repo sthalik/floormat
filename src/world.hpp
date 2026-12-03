@@ -48,8 +48,8 @@ class world final
     void register_chunk(chunk* c) noexcept;
     void unregister_chunk(chunk* c) noexcept;
     chunk& make_chunk_(chunk_coords_ coord);
-    /// Allocate the next stamp for chunk::_pass_gen, _objects_gen or _neighbor_pass_gen. Monotonic, so a
-    /// chunk reused at a recycled address can't collide (ABA).
+    /// Allocate the next stamp for chunk::_pass_gen, _objects_gen or _pass_gen_without_marking_grids. Monotonic,
+    /// so a chunk reused at a recycled address can't collide (ABA).
     u64 next_pass_gen() noexcept;
 
     [[noreturn]] static void throw_on_wrong_object_type(object_id id, object_type actual, object_type expected);
@@ -108,8 +108,8 @@ public:
     Ns game_time() const;
     void advance_game_time(Ns dt);
     u64 pass_gen() const noexcept;
-    /// @return The largest chunk::pass_gen() or neighbor_pass_gen() within @p radius chunks of @p ch on each axis.
-    /// Ignores objects_gen().
+    /// @return The largest chunk::pass_gen() or pass_gen_without_marking_grids() within @p radius chunks of @p ch
+    /// on each axis. Ignores objects_gen().
     u64 max_pass_gen(chunk_coords_ ch, u32 radius) const noexcept;
     /// @return As max_pass_gen(), counting chunk::objects_gen() too: each change to what blocks a shot or a path.
     u64 max_collider_gen(chunk_coords_ ch, u32 radius) const noexcept;

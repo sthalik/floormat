@@ -91,7 +91,7 @@ public:
     u64 objects_gen() const noexcept;
     /// @return The stamp of the last mark_modified_by_neighbor() or world::collect() deleting a chunk within 2,
     /// or 0. Only world::max_pass_gen() and max_collider_gen() read it.
-    u64 neighbor_pass_gen() const noexcept;
+    u64 pass_gen_without_marking_grids() const noexcept;
     RTree* rtree() noexcept;
     const RTree* rtree() const noexcept;
     RTree* hole_rtree() noexcept;
@@ -142,7 +142,7 @@ private:
     chunk* _next = nullptr;
     chunk* _prev = nullptr;
     chunk_coords_ _coord;
-    u64 _pass_gen, _objects_gen = 0, _neighbor_pass_gen = 0;
+    u64 _pass_gen, _objects_gen = 0, _pass_gen_without_marking_grids = 0;
 
     bool _maybe_empty      : 1 = true,
          _ground_modified  : 1 = true,

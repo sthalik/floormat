@@ -176,7 +176,7 @@ void world::collect(bool force, bool quiet)
             for (auto dy = -2; dy <= 2; dy++)
                 for (auto dx = -2; dx <= 2; dx++)
                     if (auto* nb = dx || dy ? at(coord + Vector2i{dx, dy}) : nullptr)
-                        nb->_neighbor_pass_gen = next_pass_gen();
+                        nb->_pass_gen_without_marking_grids = next_pass_gen();
             Grid::detail::mark_grids_stale(*this, coord);
             deleted++;
         }
@@ -420,7 +420,7 @@ u64 world::max_pass_gen(chunk_coords_ ch, u32 radius) const noexcept
     for (auto y = -n; y <= n; y++)
         for (auto x = -n; x <= n; x++)
             if (const auto* c = at(ch + Vector2i{x, y}))
-                gen = Math::max(gen, Math::max(c->pass_gen(), c->neighbor_pass_gen()));
+                gen = Math::max(gen, Math::max(c->pass_gen(), c->pass_gen_without_marking_grids()));
     return gen;
 }
 
@@ -432,7 +432,7 @@ u64 world::max_collider_gen(chunk_coords_ ch, u32 radius) const noexcept
         for (auto x = -n; x <= n; x++)
             if (const auto* c = at(ch + Vector2i{x, y}))
                 gen = Math::max(Math::max(gen, c->pass_gen()),
-                                Math::max(c->neighbor_pass_gen(), c->objects_gen()));
+                                Math::max(c->pass_gen_without_marking_grids(), c->objects_gen()));
     return gen;
 }
 
