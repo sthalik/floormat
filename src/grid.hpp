@@ -7,6 +7,7 @@
 #include <array>
 #include <concepts>
 #include <cr/Array.h>
+#include <mg/Range.h>
 
 namespace floormat {
 class chunk;
@@ -18,6 +19,12 @@ namespace floormat::Grid::detail {
 
 struct GridBase;
 struct PoolBase;
+
+struct rtree_entry
+{
+    Range2Di rect;
+    u64 data;
+};
 
 // Returns div_count² rounded up to a multiple of 64, so clear_rect_*() never accesses past a small grid's end.
 constexpr u32 bitmask_size(u32 div_count)
@@ -40,7 +47,7 @@ struct GridBase
     chunk* c;
     chunk_coords_ coord;
     std::array<chunk*, 8> neighbors{};
-    u64 built_pass_gen = 0; // world::pass_gen() after the last build, or 0 while marked stale
+    u64 built_pass_gen = 0; // world::pass_gen() after the last build or in-place change, or 0 while marked stale
     u64 build_no = 0;
     u32 in_use_index = (u32)-1;
     // True when a read-only lookup found this grid since reuse or GridRegistry::list_requested_stale_grids()
@@ -49,6 +56,8 @@ struct GridBase
     // True while the grid is in GridRegistry's list of grids to build or of cover grids to fill. Only the main
     // thread reads or writes it.
     bool is_listed_to_be_built = false;
+    // True while update_grids_in_place() runs, after it changed this pass grid's bits or is_all_empty().
+    bool is_changed_in_place = false;
 
     explicit GridBase(chunk& ch);
     fm_DISABLE_MOVE_COPY(GridBase);
@@ -113,6 +122,10 @@ struct PoolBase
     Array<GridBase*> grids_in_use;
     const u32 slot_index;
     bool reads_ring2 = false;
+    // Updates grid after an object's entries in the rtree() of the chunk at coord changed, and returns true when
+    // it changed the grid's contents. Null for object pools, whose grids hold critters only.
+    bool (*update_grid_in_place)(GridBase* grid, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                                 ArrayView<const rtree_entry> new_entries) = nullptr;
 
     PoolBase();
     ~PoolBase() noexcept;
@@ -127,6 +140,10 @@ struct PoolBase
 
 /// @brief Call after writing a new pass_gen() stamp into the chunk at @p coord.
 void mark_grids_stale(world& w, chunk_coords_ coord) noexcept;
+/// @brief Recomputes the pass grid cells the changed entries block and drops the cover octants that read a changed
+/// pass grid, marking no grid stale. Call after updating rtree() and stamping pass_gen_without_marking_grids().
+void update_grids_in_place(world& w, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                           ArrayView<const rtree_entry> new_entries);
 void cascade_mark_neighbors_stale(chunk_coords_ coord, function_view<GridBase*(chunk_coords_)> find);
 
 template <typename T> struct Pool;

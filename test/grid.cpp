@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "compat/any-of.hpp"
+#include "compat/array-size.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/debug.hpp"
 #include "compat/enumerate.hpp"
@@ -17,7 +18,8 @@
 #include "src/point.inl"
 #include "src/raycast.hpp"
 #include "src/hole.hpp"
-#include "src/spatial-index.h"
+#include "src/spatial-index.hpp"
+#include "src/collision.hpp"
 #include "src/search.hpp"
 #include "src/world.hpp"
 #include "src/chunk.hpp"
@@ -27,6 +29,7 @@
 #include "src/tile-bbox.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
+#include "random/random.hpp"
 #include "src/hwy.hpp"
 #include <mg/Functions.h>
 #include <mg/Range.h>
@@ -3148,8 +3151,8 @@ void test_registry_grids_after_door_changes()
             }
         });
     };
-    // A door's changes stamp pass_gen(), so every grid within one chunk of a stamped one goes stale, and every cover
-    // grid within two.
+    // Placing, moving, turning or removing a door stamps pass_gen(), so every grid within one chunk of a stamped
+    // one goes stale, and every cover grid within two.
     const auto door_changed = [&](std::initializer_list<chunk_coords_> stamped) {
         for_chunks([&](chunk& c, i16 x, i16 y) {
             auto dist = (int)limits<i16>::max;
@@ -3214,13 +3217,14 @@ void test_registry_grids_after_door_changes()
             door.update(doorʹ, i, Second);
         }
     };
+    // door_scenery::update() changes the grids in place, so none goes stale.
     toggle();
     fm_assert(door.pass == pass_mode::pass);
-    door_changed({COORD_E});
+    changed({});
     check("opened");
     toggle();
     fm_assert(door.pass == pass_mode::blocked);
-    door_changed({COORD_E});
+    changed({});
     check("closed");
 
     door.chunk().remove_object(door, door.index());
@@ -3244,6 +3248,881 @@ void test_registry_grids_after_door_changes()
     check_pass("critter moved");
     fm_assert(w[COORD].pass_gen() == pass_gen && w[COORD_E].pass_gen() == pass_gen_e);
     fm_assert(w[COORD].objects_gen() > objects_gen && w[COORD_E].objects_gen() > objects_gen_e);
+}
+
+constexpr i16 door_world_radius = 2;
+constexpr u32 door_world_width = 2*door_world_radius + 1;
+constexpr u32 door_world_chunk_count = door_world_width*door_world_width;
+
+constexpr Pass::Params door_pass_params[] = {
+    {16, 32, pass_mode::pass},
+    {16, pass_mode::shoot_through},
+    {32, pass_mode::shoot_through},
+    {16, pass_mode::see_through},
+};
+constexpr Pass::Params door_unregistered_pass_params[] = {
+    {16, 32, pass_mode::pass},
+    {16, pass_mode::see_through},
+};
+constexpr u32 num_door_pass_pools = array_size(door_pass_params) + array_size(door_unregistered_pass_params);
+constexpr Grid::Cover::Params door_cover_params[] = { Grid::Cover::Params{16}, Grid::Cover::Params{32} };
+// The door_pass_params index of the shoot_through pool each cover pool reads.
+constexpr u32 door_cover_pass_pool_index[] = { 1, 2 };
+
+i32 chebyshev_distance(chunk_coords_ a, chunk_coords_ b)
+{
+    return Math::max(Math::abs(a.x - b.x), Math::abs(a.y - b.y));
+}
+
+bool has_octant(u32 octants, u32 k)
+{
+    return (octants >> k & 1u) != 0;
+}
+
+struct rtree_entry
+{
+    Range2Di rect;
+    object_id data;
+};
+
+std::array<i64, 5> sort_key(const rtree_entry& e)
+{
+    return { e.rect.min().x(), e.rect.min().y(), e.rect.max().x(), e.rect.max().y(), (i64)e.data };
+}
+
+void sort_entries(Array<rtree_entry>& entries)
+{
+    std::sort(entries.begin(), entries.end(), [](const rtree_entry& a, const rtree_entry& b) {
+        return sort_key(a) < sort_key(b);
+    });
+}
+
+Array<rtree_entry> sorted_entries(chunk::RTree& tree)
+{
+    Array<rtree_entry> entries;
+    arrayReserve(entries, Math::max(tree.Count(), 16u));
+    const auto lo = Vector2{-2*(float)chunk_size_xy}, hi = Vector2{3*(float)chunk_size_xy};
+    tree.Search(lo.data(), hi.data(), [&](object_id data, const chunk::RTree::Rect& r) {
+        arrayAppend(entries, rtree_entry{Range2Di{r}, data});
+        return true;
+    });
+    sort_entries(entries);
+    return entries;
+}
+
+Array<rtree_entry> door_rtree_entries(door_scenery& door)
+{
+    Array<rtree_entry> entries;
+    arrayReserve(entries, 16);
+    const auto lo = Vector2{-2*(float)chunk_size_xy}, hi = Vector2{3*(float)chunk_size_xy};
+    door.chunk().rtree()->Search(lo.data(), hi.data(), [&](object_id data, const chunk::RTree::Rect& r) {
+        const auto x = std::bit_cast<collision_data>(data);
+        if (x.type == (u64)collision_type::scenery && x.id == door.id)
+            arrayAppend(entries, rtree_entry{Range2Di{r}, data});
+        return true;
+    });
+    sort_entries(entries);
+    return entries;
+}
+
+bool has_same_entries(ArrayView<const rtree_entry> a, ArrayView<const rtree_entry> b)
+{
+    if (a.size() != b.size())
+        return false;
+    else
+    {
+        for (auto i = 0u; i < a.size(); i++)
+            if (a[i].rect != b[i].rect || a[i].data != b[i].data)
+                return false;
+        return true;
+    }
+}
+
+// True when the entries of a and b whose pass mode is below min_pass have the same rects.
+bool has_same_blocking_rects(ArrayView<const rtree_entry> a, ArrayView<const rtree_entry> b, pass_mode min_pass)
+{
+    const auto is_blocking = [&](const rtree_entry& e) {
+        return (pass_mode)std::bit_cast<collision_data>(e.data).pass < min_pass;
+    };
+    u32 i = 0, j = 0;
+    for (;;)
+    {
+        while (i < a.size() && !is_blocking(a[i]))
+            i++;
+        while (j < b.size() && !is_blocking(b[j]))
+            j++;
+        if (i == a.size() || j == b.size())
+            return i == a.size() && j == b.size();
+        else if (a[i].rect != b[j].rect)
+            return false;
+        else
+        {
+            i++;
+            j++;
+        }
+    }
+}
+
+// Rebuilds every chunk's R-trees. That moves world::max_pass_gen() without marking any grid stale.
+void check_same_as_rebuild(world& w)
+{
+    for (auto& c : w.chunks())
+    {
+        const auto entries = sorted_entries(*c.rtree()), holes = sorted_entries(*c.hole_rtree());
+        c.mark_modified_by_neighbor();
+        c.ensure_passability();
+        const auto rebuilt_entries = sorted_entries(*c.rtree()), rebuilt_holes = sorted_entries(*c.hole_rtree());
+        if (!has_same_entries(entries, rebuilt_entries) || !has_same_entries(holes, rebuilt_holes)) [[unlikely]]
+        {
+            ERR << "!!! fatal: chunk" << c.coord().x << c.coord().y << "holds" << entries.size()
+                << "entries, a rebuild" << rebuilt_entries.size();
+            fm_abort("an in-place door change left a chunk's R-trees unlike a rebuild's");
+        }
+    }
+}
+
+bptr<scenery> make_closed_door(world& w, global_coords pos)
+{
+    auto proto = loader.scenery("door1");
+    proto.pass = pass_mode::blocked;
+    proto.frame = (u16)(proto.atlas->info().nframes - 1);
+    auto s = w.make_scenery(w.make_id(), pos, move(proto));
+    fm_assert(s->scenery_type() == scenery_type::door);
+    return s;
+}
+
+bptr<scenery> make_door_in_wall_gap(world& w, chunk_coords_ ch)
+{
+    auto& c = w[ch];
+    for (auto i = 0u; i < TILE_MAX_DIM; i++)
+        if (i != 8)
+            add_wall_north(c, {(u8)i, 8});
+    rebuild_passability(c);
+    return make_closed_door(w, {ch, local_coords{8, 8}});
+}
+
+void advance_door_one_frame(const bptr<scenery>& s)
+{
+    auto& door = static_cast<door_scenery&>(*s);
+    auto i = door.index();
+    if (!door.active)
+        fm_assert(door.activate(i));
+    door.update(s, i, door.atlas->frame_duration());
+}
+
+// check_after_change() compares the grids and stamps with what record_grids() saved before one door change.
+struct door_world
+{
+    struct saved_grid
+    {
+        Array<usize> bits;
+        u64 build_no = 0, built_pass_gen = 0;
+        u32 built_octants = 0;
+        bool is_all_empty = false, was_marked_stale = false;
+    };
+
+    world w;
+    Grid::GridRegistry reg;
+    Pass::Pool unregistered[array_size(door_unregistered_pass_params)] = {
+        Pass::Pool{door_unregistered_pass_params[0]},
+        Pass::Pool{door_unregistered_pass_params[1]},
+    };
+    u32 octants_to_fill;
+    u32 change_number = 0;
+    // Set by a test that calls mark_modified_by_neighbor() on the door's chunk after record_grids().
+    bool is_door_chunk_marked_by_neighbor = false;
+
+    saved_grid pass_grids[num_door_pass_pools][door_world_chunk_count];
+    saved_grid object_grids[array_size(door_pass_params)][door_world_chunk_count];
+    saved_grid cover_grids[array_size(door_cover_params)][door_world_chunk_count];
+    Array<rtree_entry> door_entries_before;
+    u64 chunk_pass_gens[door_world_chunk_count] = {};
+    u64 max_pass_gens[door_world_chunk_count][door_world_radius + 1] = {};
+    u64 max_collider_gens[door_world_chunk_count][door_world_radius + 1] = {};
+    u64 world_pass_gen = 0;
+    u32 octant_fills[array_size(door_cover_params)] = {};
+    Vector2b door_offset, door_bbox_offset;
+    Vector2ub door_bbox_size;
+    pass_mode door_pass = pass_mode::pass;
+
+    // Written by check_after_change() for the tests' own assertions.
+    bool is_pass_grid_recomputed[num_door_pass_pools][door_world_chunk_count] = {};
+    bool is_pass_grid_changed[num_door_pass_pools][door_world_chunk_count] = {};
+    u32 cleared_octants[array_size(door_cover_params)][door_world_chunk_count] = {};
+
+    explicit door_world(u32 octants_to_fill): octants_to_fill{octants_to_fill}
+    {
+        for (auto i = 0u; i < door_world_chunk_count; i++)
+            add_ground_all(w[coords_of_chunk(i)]);
+        for (const auto& p : door_pass_params)
+            (void)reg.object_pool(p);
+        for (const auto& p : door_cover_params)
+            (void)reg.cover_pool(p);
+        arrayReserve(door_entries_before, 16);
+    }
+
+    static chunk_coords_ coords_of_chunk(u32 i)
+    {
+        return { (i16)((i32)(i % door_world_width) - door_world_radius),
+                 (i16)((i32)(i / door_world_width) - door_world_radius), 0 };
+    }
+
+    static u32 index_of_chunk(chunk_coords_ ch)
+    {
+        return (u32)(ch.y + door_world_radius) * door_world_width + (u32)(ch.x + door_world_radius);
+    }
+
+    static bool is_in_world(chunk_coords_ ch)
+    {
+        return Math::abs((i32)ch.x) <= door_world_radius && Math::abs((i32)ch.y) <= door_world_radius;
+    }
+
+    static const Pass::Params& pass_pool_params(u32 j)
+    {
+        return j < array_size(door_pass_params) ? door_pass_params[j]
+                                                : door_unregistered_pass_params[j - array_size(door_pass_params)];
+    }
+
+    Pass::Pool& pass_pool(u32 j)
+    {
+        return j < array_size(door_pass_params) ? reg.pass_pool(door_pass_params[j])
+                                                : unregistered[j - array_size(door_pass_params)];
+    }
+
+    chunk& chunk_at(u32 i) { return *w.at(coords_of_chunk(i)); }
+
+    void expect(bool value, const char* what, const char* failure, u32 pool, u32 i) const
+    {
+        if (!value) [[unlikely]]
+        {
+            const auto ch = coords_of_chunk(i);
+            ERR << "!!! fatal:" << what << "change" << change_number << "pool" << pool << "chunk" << ch.x << ch.y;
+            fm_abort("%s", failure);
+        }
+    }
+
+    void build_all_grids()
+    {
+        for (auto i = 0u; i < door_world_chunk_count; i++)
+        {
+            auto& c = chunk_at(i);
+            for (auto j = 0u; j < num_door_pass_pools; j++)
+                pass_pool(j)[c].build_if_stale();
+            for (const auto& p : door_pass_params)
+                reg.object_pool(p)[c].build_if_stale();
+            for (const auto& p : door_cover_params)
+            {
+                auto g = reg.cover_pool(p)[c];
+                g.build_if_stale();
+                for (auto k = 0u; k < Grid::Cover::octant_count; k++)
+                    if (has_octant(octants_to_fill, k))
+                        (void)g.ensure_octant(k);
+            }
+        }
+    }
+
+    void record_grids(door_scenery& door)
+    {
+        for (auto i = 0u; i < door_world_chunk_count; i++)
+        {
+            const auto ch = coords_of_chunk(i);
+            auto& c = chunk_at(i);
+            fm_assert(!c.is_passability_modified());
+            chunk_pass_gens[i] = c.pass_gen();
+            for (auto r = 0u; r <= (u32)door_world_radius; r++)
+            {
+                max_pass_gens[i][r] = w.max_pass_gen(ch, r);
+                max_collider_gens[i][r] = w.max_collider_gen(ch, r);
+            }
+            for (auto j = 0u; j < num_door_pass_pools; j++)
+            {
+                auto g = pass_pool(j)[c];
+                auto& s = pass_grids[j][i];
+                s.build_no = g.build_no();
+                s.was_marked_stale = g.is_marked_stale();
+                if (!s.was_marked_stale)
+                {
+                    fm_assert(!g.is_stale());
+                    s.built_pass_gen = g.built_pass_gen();
+                    s.is_all_empty = g.is_all_empty();
+                    const auto bits = Pass::ConstGrid{g.raw()}.bits();
+                    arrayClear(s.bits);
+                    arrayReserve(s.bits, bits.size());
+                    arrayAppend(s.bits, bits);
+                }
+            }
+            for (auto j = 0u; j < array_size(door_pass_params); j++)
+            {
+                auto g = reg.object_pool(door_pass_params[j])[c];
+                auto& s = object_grids[j][i];
+                s.build_no = g.build_no();
+                s.built_pass_gen = g.built_pass_gen();
+                s.was_marked_stale = g.is_marked_stale() || g.is_stale() || pass_grids[j][i].was_marked_stale;
+            }
+            for (auto j = 0u; j < array_size(door_cover_params); j++)
+            {
+                auto g = reg.cover_pool(door_cover_params[j])[c];
+                auto& s = cover_grids[j][i];
+                s.build_no = g.build_no();
+                s.was_marked_stale = g.is_marked_stale();
+                if (!s.was_marked_stale)
+                {
+                    fm_assert(!g.is_stale());
+                    s.built_pass_gen = g.built_pass_gen();
+                    s.built_octants = g.built_octants();
+                }
+            }
+        }
+        door_offset = door.offset;
+        door_bbox_offset = door.bbox_offset;
+        door_bbox_size = door.bbox_size;
+        door_pass = door.pass;
+        door_entries_before = door_rtree_entries(door);
+        world_pass_gen = w.pass_gen();
+        for (auto j = 0u; j < array_size(door_cover_params); j++)
+            octant_fills[j] = reg.cover_pool(door_cover_params[j]).octant_fills();
+        is_door_chunk_marked_by_neighbor = false;
+    }
+
+    void build_and_record(door_scenery& door)
+    {
+        build_all_grids();
+        record_grids(door);
+    }
+
+    // The chunks read are the ones CoverGrid::chunks_read_by_octant_fill() returns.
+    bool is_octant_reading_changed_pass_grid(u32 cover_pool, chunk_coords_ ch, u32 k) const
+    {
+        const auto sign = Math::sign(Grid::Cover::octant_direction(k));
+        const auto sx = (i32)sign.x(), sy = (i32)sign.y();
+        const chunk_coords_ chunks_read[] = {
+            ch, ch + Vector2i{sx, 0}, ch + Vector2i{0, sy}, ch + Vector2i{sx, sy},
+        };
+        const auto j = door_cover_pass_pool_index[cover_pool];
+        for (auto r : chunks_read)
+            if (is_in_world(r) && is_pass_grid_changed[j][index_of_chunk(r)])
+                return true;
+        return false;
+    }
+
+    void check_pass_grids(const char* what, chunk_coords_ door_ch, ArrayView<const rtree_entry> door_entries,
+                          bool is_door_stamped)
+    {
+        for (auto j = 0u; j < num_door_pass_pools; j++)
+        {
+            auto& pool = pass_pool(j);
+            const bool has_same_blockers = has_same_blocking_rects(door_entries_before, door_entries,
+                                                                   pool.params().min_pass);
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                auto g = pool[chunk_at(i)];
+                const auto& s = pass_grids[j][i];
+                is_pass_grid_recomputed[j][i] = false;
+                is_pass_grid_changed[j][i] = false;
+                if (s.was_marked_stale)
+                {
+                    expect(g.is_marked_stale(), what, "a pass grid marked stale lost its mark", j, i);
+                    // The cover grids that read it can't tell whether the door changed it.
+                    is_pass_grid_changed[j][i] =
+                        is_door_stamped && chebyshev_distance(coords_of_chunk(i), door_ch) <= 1;
+                }
+                else
+                {
+                    expect(!g.is_marked_stale() && !g.is_stale(), what, "a pass grid went stale", j, i);
+                    expect(g.build_no() == s.build_no, what, "a pass grid was rebuilt", j, i);
+                    const auto bits = Pass::ConstGrid{g.raw()}.bits();
+                    bool is_changed = g.is_all_empty() != s.is_all_empty;
+                    for (auto k = 0u; k < bits.size(); k++)
+                        is_changed |= bits[k] != s.bits[k];
+                    const bool is_recomputed = g.built_pass_gen() != s.built_pass_gen;
+                    const bool is_recompute_needed = is_door_stamped && !has_same_blockers &&
+                                                     chebyshev_distance(coords_of_chunk(i), door_ch) <= 1;
+                    expect(!is_changed || is_recomputed, what, "a pass grid changed but kept built_pass_gen()", j, i);
+                    expect(!is_recomputed || is_recompute_needed, what, "a pass grid was recomputed without need",
+                           j, i);
+                    expect(!is_recomputed || g.built_pass_gen() == w.pass_gen(), what,
+                           "a recomputed pass grid didn't take the door's stamp", j, i);
+                    expect(g.is_stale(s.built_pass_gen) == is_recomputed, what,
+                           "a pass grid's is_stale(u64) disagrees with built_pass_gen()", j, i);
+                    is_pass_grid_recomputed[j][i] = is_recomputed;
+                    is_pass_grid_changed[j][i] = is_changed;
+                }
+            }
+        }
+    }
+
+    void check_object_grids(const char* what)
+    {
+        for (auto j = 0u; j < array_size(door_pass_params); j++)
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                auto g = reg.object_pool(door_pass_params[j])[chunk_at(i)];
+                const auto& s = object_grids[j][i];
+                if (!s.was_marked_stale)
+                {
+                    expect(!g.is_marked_stale() && !g.is_stale(), what, "an object grid went stale", j, i);
+                    expect(g.build_no() == s.build_no && g.built_pass_gen() == s.built_pass_gen, what,
+                           "an object grid was rebuilt or took a stamp", j, i);
+                }
+            }
+    }
+
+    void check_cover_grids(const char* what)
+    {
+        for (auto j = 0u; j < array_size(door_cover_params); j++)
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                auto g = reg.cover_pool(door_cover_params[j])[chunk_at(i)];
+                const auto& s = cover_grids[j][i];
+                cleared_octants[j][i] = 0;
+                if (s.was_marked_stale)
+                    expect(g.is_marked_stale(), what, "a cover grid marked stale lost its mark", j, i);
+                else
+                {
+                    expect(!g.is_marked_stale() && !g.is_stale(), what, "a cover grid went stale", j, i);
+                    expect(g.build_no() == s.build_no, what, "a cover grid was rebuilt", j, i);
+                    u32 cleared = 0;
+                    const auto ch = coords_of_chunk(i);
+                    for (auto k = 0u; k < Grid::Cover::octant_count; k++)
+                        if (has_octant(s.built_octants, k) && is_octant_reading_changed_pass_grid(j, ch, k))
+                            cleared |= 1u << k;
+                    expect(g.built_octants() == (s.built_octants & ~cleared), what,
+                           "a cover grid didn't lose exactly the octants reading a changed pass grid", j, i);
+                    const bool is_recomputed = g.built_pass_gen() != s.built_pass_gen;
+                    expect(is_recomputed == (cleared != 0), what,
+                           "a cover grid's built_pass_gen() disagrees with its cleared octants", j, i);
+                    expect(!is_recomputed || g.built_pass_gen() == w.pass_gen(), what,
+                           "a cover grid that lost octants didn't take the door's stamp", j, i);
+                    expect(g.is_stale(s.built_pass_gen) == is_recomputed, what,
+                           "a cover grid's is_stale(u64) disagrees with built_pass_gen()", j, i);
+                    cleared_octants[j][i] = cleared;
+                }
+            }
+    }
+
+    void check_stamps(const char* what, chunk_coords_ door_ch, bool is_stamped)
+    {
+        const auto door_i = index_of_chunk(door_ch);
+        expect(is_stamped ? w.pass_gen() > world_pass_gen : w.pass_gen() == world_pass_gen, what,
+               "world::pass_gen() disagrees with whether the change took a stamp", 0, door_i);
+        for (auto i = 0u; i < door_world_chunk_count; i++)
+        {
+            const auto ch = coords_of_chunk(i);
+            for (auto r = 0u; r <= (u32)door_world_radius; r++)
+            {
+                const bool is_new = is_stamped && chebyshev_distance(ch, door_ch) <= (i32)r;
+                expect(w.max_pass_gen(ch, r) == (is_new ? w.pass_gen() : max_pass_gens[i][r]), what,
+                       "world::max_pass_gen() disagrees with the door's stamp", r, i);
+                expect(w.max_collider_gen(ch, r) == (is_new ? w.pass_gen() : max_collider_gens[i][r]), what,
+                       "world::max_collider_gen() disagrees with the door's stamp", r, i);
+            }
+        }
+    }
+
+    void check_builds_after_change(const char* what)
+    {
+        for (auto j = 0u; j < num_door_pass_pools; j++)
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                auto g = pass_pool(j)[chunk_at(i)];
+                g.build_if_stale();
+                expect((g.build_no() != pass_grids[j][i].build_no) == pass_grids[j][i].was_marked_stale, what,
+                       "build_if_stale() rebuilt a current pass grid, or kept a marked one", j, i);
+            }
+        for (auto j = 0u; j < array_size(door_pass_params); j++)
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                auto g = reg.object_pool(door_pass_params[j])[chunk_at(i)];
+                g.build_if_stale();
+                expect(object_grids[j][i].was_marked_stale || g.build_no() == object_grids[j][i].build_no, what,
+                       "build_if_stale() rebuilt a current object grid", j, i);
+            }
+        for (auto j = 0u; j < array_size(door_cover_params); j++)
+        {
+            auto& pool = reg.cover_pool(door_cover_params[j]);
+            u32 num_octants_to_refill = 0;
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                auto g = pool[chunk_at(i)];
+                const auto& s = cover_grids[j][i];
+                g.build_if_stale();
+                expect((g.build_no() != s.build_no) == s.was_marked_stale, what,
+                       "build_if_stale() rebuilt a current cover grid, or kept a marked one", j, i);
+                const auto octants = s.was_marked_stale ? octants_to_fill | 1u : s.built_octants;
+                num_octants_to_refill += (u32)std::popcount(s.was_marked_stale ? octants : cleared_octants[j][i]);
+                for (auto k = 0u; k < Grid::Cover::octant_count; k++)
+                    if (has_octant(octants, k))
+                        (void)g.ensure_octant(k);
+                expect(g.built_octants() == octants, what, "a cover grid misses octants after ensure_octant()", j, i);
+            }
+            expect(pool.octant_fills() - octant_fills[j] == num_octants_to_refill, what,
+                   "octant_fills() grew by other than the octants cleared", j, 0);
+        }
+    }
+
+    void compare_pass_grids_with_fresh(const char* what, chunk_coords_ center, i32 radius)
+    {
+        Grid::GridRegistry fresh;
+        for (auto j = 0u; j < num_door_pass_pools; j++)
+        {
+            auto& pool = pass_pool(j);
+            auto& fresh_pool = fresh.pass_pool(pool.params());
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+                if (chebyshev_distance(coords_of_chunk(i), center) <= radius)
+                {
+                    auto& c = chunk_at(i);
+                    auto g = pool[c], fresh_g = fresh_pool[c];
+                    g.build_if_stale();
+                    fresh_g.build_if_stale();
+                    const auto a = Pass::ConstGrid{g.raw()}.bits(), b = Pass::ConstGrid{fresh_g.raw()}.bits();
+                    bool is_same = g.is_all_empty() == fresh_g.is_all_empty();
+                    for (auto k = 0u; k < a.size(); k++)
+                        is_same &= a[k] == b[k];
+                    expect(is_same, what, "a pass grid differs from a fresh one", j, i);
+                }
+        }
+    }
+
+    void compare_cover_grids_with_fresh(const char* what, chunk_coords_ center, i32 radius)
+    {
+        Grid::GridRegistry fresh;
+        for (auto j = 0u; j < array_size(door_cover_params); j++)
+        {
+            auto& pool = reg.cover_pool(door_cover_params[j]);
+            auto& fresh_pool = fresh.cover_pool(door_cover_params[j]);
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+                if (chebyshev_distance(coords_of_chunk(i), center) <= radius)
+                {
+                    auto& c = chunk_at(i);
+                    auto g = pool[c], fresh_g = fresh_pool[c];
+                    fresh_g.build_if_stale();
+                    const auto octants = g.built_octants(), dc = g.div_count();
+                    bool is_same = true;
+                    for (auto k = 0u; k < Grid::Cover::octant_count; k++)
+                        if (has_octant(octants, k))
+                        {
+                            (void)fresh_g.ensure_octant(k);
+                            for (auto cell = 0u; cell < dc*dc; cell++)
+                                is_same &= g.distance(cell, k) == fresh_g.distance(cell, k);
+                        }
+                    expect(is_same, what, "a cover grid differs from a fresh one", j, i);
+                }
+        }
+    }
+
+    void check_after_change(const char* what, door_scenery& door, bool needs_fresh_comparison)
+    {
+        const auto door_ch = door.chunk().coord();
+        const auto door_i = index_of_chunk(door_ch);
+        const bool is_door_changed = door.offset != door_offset || door.bbox_offset != door_bbox_offset ||
+                                     door.bbox_size != door_bbox_size || door.pass != door_pass;
+        const bool has_collider = Vector2ui(door_bbox_size).product() > 0 || Vector2ui(door.bbox_size).product() > 0;
+        const bool is_door_stamped = is_door_changed && has_collider;
+        for (auto i = 0u; i < door_world_chunk_count; i++)
+        {
+            const auto& c = chunk_at(i);
+            expect(!c.is_passability_modified() || is_door_chunk_marked_by_neighbor && i == door_i, what,
+                   "an in-place door change marked a chunk modified", 0, i);
+            expect(c.pass_gen() == chunk_pass_gens[i], what, "a chunk's pass_gen() moved", 0, i);
+        }
+        const auto door_entries = door_rtree_entries(door);
+        check_pass_grids(what, door_ch, door_entries, is_door_stamped);
+        check_object_grids(what);
+        check_cover_grids(what);
+        check_stamps(what, door_ch, is_door_stamped || is_door_chunk_marked_by_neighbor);
+        check_builds_after_change(what);
+        if (is_door_stamped || needs_fresh_comparison)
+            compare_pass_grids_with_fresh(what, door_ch, 1);
+        if (needs_fresh_comparison)
+            compare_cover_grids_with_fresh(what, door_ch, 2);
+    }
+};
+
+template<typename F>
+void swing_door(door_world& d, const bptr<scenery>& s, const char* what, F&& check_frame)
+{
+    auto& door = static_cast<door_scenery&>(*s);
+    for (auto n = 0u; ; n++)
+    {
+        fm_assert(n < 100);
+        d.build_and_record(door);
+        const auto pass_before = door.pass;
+        advance_door_one_frame(s);
+        d.check_after_change(what, door, door.pass != pass_before);
+        check_frame(pass_before, door.pass);
+        if (!door.active)
+            break;
+    }
+}
+
+void test_door_pass_mode_changes_in_place()
+{
+    door_world d{~0u};
+    const auto s = make_door_in_wall_gap(d.w, COORD);
+    const auto door_i = door_world::index_of_chunk(COORD);
+    // Far from COORD's border, the door changes only COORD's pass grids. Cover grids lose the octants reading
+    // COORD's: all 32 in COORD, 15 in an edge neighbor and 7 in a corner neighbor.
+    const auto check_pass_mode_change = [&](pass_mode from, pass_mode to) {
+        for (auto j = 0u; j < num_door_pass_pools; j++)
+        {
+            const auto& p = door_world::pass_pool_params(j);
+            const bool is_blocking_changed = (from < p.min_pass) != (to < p.min_pass);
+            for (auto i = 0u; i < door_world_chunk_count; i++)
+            {
+                fm_assert_equal(is_blocking_changed && i == door_i, d.is_pass_grid_recomputed[j][i]);
+                if (p.div_size() == 16)
+                    fm_assert_equal(is_blocking_changed && i == door_i, d.is_pass_grid_changed[j][i]);
+            }
+        }
+        const bool is_shoot_through_changed = (from < pass_mode::shoot_through) != (to < pass_mode::shoot_through);
+        for (auto i = 0u; i < door_world_chunk_count; i++)
+        {
+            const auto ch = door_world::coords_of_chunk(i);
+            const auto dx = Math::abs(ch.x - COORD.x), dy = Math::abs(ch.y - COORD.y);
+            auto num_cleared = 0;
+            if (is_shoot_through_changed && dx <= 1 && dy <= 1)
+                num_cleared = dx + dy == 0 ? 32 : dx + dy == 1 ? 15 : 7;
+            fm_assert_equal(num_cleared, std::popcount(d.cleared_octants[0][i]));
+        }
+    };
+    swing_door(d, s, "opening", check_pass_mode_change);
+    fm_assert(s->pass == pass_mode::pass);
+    swing_door(d, s, "closing", check_pass_mode_change);
+    fm_assert(s->pass == pass_mode::blocked);
+}
+
+void test_door_blocks_cover_grid()
+{
+    constexpr u32 octant_north = 24;
+    door_world d{1u << octant_north};
+    const auto s = make_door_in_wall_gap(d.w, COORD);
+    // Cell (33, 46) lies 14 cells south of the door, and cells (33, 31) to (34, 32) lie under it.
+    const auto check_cover_distances = [&](pass_mode, pass_mode) {
+        auto g = d.reg.cover_pool(door_cover_params[0])[d.w[COORD]];
+        (void)g.ensure_octant(octant_north);
+        const auto dc = g.div_count();
+        const bool is_open = s->pass == pass_mode::pass;
+        const auto dist = g.distance(Grid::Cover::Grid::get_cell_index(33, 46, dc), octant_north);
+        if (is_open)
+            fm_assert(dist > 40 && dist != Grid::Cover::blocked);
+        else
+            fm_assert(dist < 20);
+        for (auto y : { 31u, 32u })
+            for (auto x : { 33u, 34u })
+            {
+                const auto dist_under_door = g.distance(Grid::Cover::Grid::get_cell_index(x, y, dc), octant_north);
+                fm_assert_equal(!is_open, dist_under_door == Grid::Cover::blocked);
+            }
+    };
+    d.build_and_record(static_cast<door_scenery&>(*s));
+    check_cover_distances(pass_mode::blocked, pass_mode::blocked);
+    swing_door(d, s, "opening", check_cover_distances);
+    swing_door(d, s, "closing", check_cover_distances);
+}
+
+void add_hole(world& w, global_coords pos, Vector2b bbox_offset, Vector2ub bbox_size, pass_mode pass)
+{
+    auto proto = hole_proto{};
+    proto.bbox_offset = bbox_offset;
+    proto.bbox_size = bbox_size;
+    proto.pass = pass;
+    (void)w.make_object<hole>(w.make_id(), pos, proto);
+}
+
+void test_door_changes_in_place()
+{
+    door_world d{0x11111111u};
+    auto& w = d.w;
+    constexpr chunk_coords_ ch_corner{-1, 1, 0}, ch_see_through_hole{1, 0, 0}, ch_pass_hole{1, -1, 0},
+                            ch_blocked_ground{-1, 0, 0}, ch_beside_missing_chunk{2, 0, 0};
+    // A door at tile (8, 8) spans y 472 to 488, so a 64-px hole 32 px north of the tile covers it.
+    add_hole(w, {ch_see_through_hole, {8, 8}}, {0, -32}, {64, 64}, pass_mode::see_through);
+    add_hole(w, {ch_pass_hole, {8, 8}}, {0, -32}, {64, 64}, pass_mode::pass);
+    {
+        auto& c = w[ch_blocked_ground];
+        for (auto pos : { local_coords{8, 7}, local_coords{8, 8} })
+            c[pos].ground() = tile_image_proto{ loader.ground_atlas("texel"), 0 };
+        rebuild_passability(c);
+    }
+    {
+        auto p = scenery_proto(loader.scenery("chair4"));
+        p.bbox_offset = {-24, -16};
+        p.bbox_size = {16, 16};
+        p.pass = pass_mode::blocked;
+        (void)w.make_scenery(w.make_id(), {COORD, {8, 8}}, move(p));
+    }
+    const bptr<scenery> doors[] = {
+        make_door_in_wall_gap(w, COORD),
+        make_closed_door(w, {ch_corner, {15, 0}}),
+        make_closed_door(w, {ch_see_through_hole, {8, 8}}),
+        make_closed_door(w, {ch_pass_hole, {8, 8}}),
+        make_closed_door(w, {ch_blocked_ground, {8, 8}}),
+        make_closed_door(w, {ch_beside_missing_chunk, {15, 8}}),
+    };
+    const char* const door_names[] = {
+        "in the wall gap", "at a chunk corner", "under a see_through hole", "under a pass hole",
+        "over blocked ground", "beside a missing chunk",
+    };
+    static_assert(array_size(doors) == array_size(door_names));
+    auto& door_in_gap = static_cast<door_scenery&>(*doors[0]);
+
+    for (auto j = 0u; j < array_size(doors); j++)
+    {
+        // Blocked ground lies under every cell the door can clear, so no grid's bits change.
+        const auto check_frame = [&](pass_mode from, pass_mode to) {
+            if (j == 4)
+            {
+                const auto door_i = door_world::index_of_chunk(ch_blocked_ground);
+                for (auto k = 0u; k < num_door_pass_pools; k++)
+                {
+                    const auto min_pass = door_world::pass_pool_params(k).min_pass;
+                    fm_assert_equal((from < min_pass) != (to < min_pass), d.is_pass_grid_recomputed[k][door_i]);
+                    for (auto i = 0u; i < door_world_chunk_count; i++)
+                        fm_assert(!d.is_pass_grid_changed[k][i]);
+                }
+                for (const auto& x : d.cleared_octants)
+                    for (auto octants : x)
+                        fm_assert(octants == 0);
+            }
+        };
+        swing_door(d, doors[j], door_names[j], check_frame);
+        swing_door(d, doors[j], door_names[j], check_frame);
+    }
+
+    for (auto n = 0u; ; n++)
+    {
+        fm_assert(n < 100);
+        d.build_all_grids();
+        d.reg.cover_pool(door_cover_params[0])[w[COORD]].mark_stale();
+        d.reg.pass_pool(door_pass_params[0])[w[chunk_coords_{1, 1, 0}]].mark_stale();
+        d.reg.pass_pool(door_pass_params[1])[w[chunk_coords_{-1, 0, 0}]].mark_stale();
+        d.record_grids(door_in_gap);
+        const auto pass_before = door_in_gap.pass;
+        advance_door_one_frame(doors[0]);
+        d.check_after_change("grids marked stale before the change", door_in_gap, door_in_gap.pass != pass_before);
+        if (!door_in_gap.active)
+            break;
+    }
+    for (auto n = 0u; ; n++)
+    {
+        fm_assert(n < 100);
+        d.build_and_record(door_in_gap);
+        door_in_gap.chunk().mark_modified_by_neighbor();
+        d.is_door_chunk_marked_by_neighbor = true;
+        const auto pass_before = door_in_gap.pass;
+        advance_door_one_frame(doors[0]);
+        d.check_after_change("the door's chunk marked by a neighbor before the change", door_in_gap,
+                             door_in_gap.pass != pass_before);
+        check_same_as_rebuild(w);
+        if (!door_in_gap.active)
+            break;
+    }
+
+    struct bbox_change { Vector2b offset, bbox_offset; Vector2ub bbox_size; pass_mode pass; };
+    constexpr bbox_change bbox_changes[] = {
+        { {4, -4}, {8, -24}, {48, 24}, pass_mode::see_through },
+        { {4, -4}, {8, -24}, {48, 24}, pass_mode::shoot_through },
+        { {-6, 2}, {-20, -36}, {80, 12}, pass_mode::pass },
+        { {-6, 2}, {-20, -36}, {0, 12}, pass_mode::blocked },
+        { {0, 0}, {0, -32}, {0, 0}, pass_mode::see_through },
+        { {0, 0}, {0, -32}, {64, 16}, pass_mode::blocked },
+    };
+    for (const auto& s : doors)
+    {
+        auto& door = static_cast<door_scenery&>(*s);
+        for (const auto& x : bbox_changes)
+        {
+            d.build_and_record(door);
+            door.set_bbox_in_place(x.offset, x.bbox_offset, x.bbox_size, x.pass);
+            d.check_after_change("set_bbox_in_place()", door, true);
+        }
+    }
+    check_same_as_rebuild(w);
+
+    Random::xoshiro256starstar rng;
+    Random::seed(rng, 41);
+    const auto rnd = [&](u32 k) { return (u32)(Random::next(rng) % k); };
+    const auto rnd_between = [&](i32 lo, i32 hi) { return lo + (i32)rnd((u32)(hi - lo + 1)); };
+    constexpr u32 num_changes = 300;
+    for (auto n = 0u; n < num_changes; n++)
+    {
+        d.change_number = n + 1;
+        const auto& s = doors[rnd(array_size(doors))];
+        auto& door = static_cast<door_scenery&>(*s);
+        d.build_all_grids();
+        const auto kind = rnd(10);
+        if (kind == 8)
+        {
+            const auto ch = door.chunk().coord() + Vector2i{(i32)rnd(3) - 1, (i32)rnd(3) - 1};
+            if (door_world::is_in_world(ch))
+            {
+                if (rnd(2) == 0)
+                    d.reg.cover_pool(door_cover_params[rnd(2)])[w[ch]].mark_stale();
+                else
+                    d.reg.pass_pool(door_pass_params[rnd(array_size(door_pass_params))])[w[ch]].mark_stale();
+            }
+        }
+        d.record_grids(door);
+        if (kind == 9)
+        {
+            door.chunk().mark_modified_by_neighbor();
+            d.is_door_chunk_marked_by_neighbor = true;
+        }
+        if (rnd(3) == 0)
+        {
+            const auto offset = Vector2b{(i8)rnd_between(-8, 8), (i8)rnd_between(-8, 8)};
+            const auto bbox_offset = Vector2b{(i8)rnd_between(-40, 40), (i8)rnd_between(-40, 40)};
+            const auto bbox_size = rnd(8) == 0 ? Vector2ub{0, (u8)rnd_between(1, 64)}
+                                               : Vector2ub{(u8)rnd_between(1, 96), (u8)rnd_between(1, 96)};
+            door.set_bbox_in_place(offset, bbox_offset, bbox_size, (pass_mode)rnd(4));
+        }
+        else
+            advance_door_one_frame(s);
+        const bool needs_fresh_comparison = n % 16 == 15 || n + 1 == num_changes;
+        d.check_after_change("random change", door, needs_fresh_comparison);
+        if (needs_fresh_comparison)
+            check_same_as_rebuild(w);
+    }
+
+    d.change_number = 0;
+    const auto check_door_chunk_marked = [&] {
+        fm_assert(door_in_gap.chunk().is_passability_modified());
+        for (const auto& p : door_pass_params)
+            fm_assert(d.reg.pass_pool(p)[w[COORD]].is_marked_stale());
+        for (const auto& p : door_cover_params)
+            fm_assert(d.reg.cover_pool(p)[w[COORD]].is_marked_stale());
+    };
+    d.build_and_record(door_in_gap);
+    door_in_gap.set_bbox(door_in_gap.offset, door_in_gap.bbox_offset, {64, 16},
+                         door_in_gap.pass == pass_mode::pass ? pass_mode::blocked : pass_mode::pass);
+    check_door_chunk_marked();
+    d.build_all_grids();
+    auto i = door_in_gap.index();
+    door_in_gap.rotate(i, door_in_gap.r == rotation::W ? rotation::N : rotation::W);
+    check_door_chunk_marked();
+}
+
+void test_door_change_without_collider()
+{
+    door_world d{1u};
+    const auto s = make_door_in_wall_gap(d.w, COORD);
+    auto& door = static_cast<door_scenery&>(*s);
+    d.build_and_record(door);
+    door.set_bbox_in_place(door.offset, door.bbox_offset, door.bbox_size, door.pass);
+    d.check_after_change("set_bbox_in_place() with the door's own values", door, true);
+    d.build_and_record(door);
+    door.set_bbox_in_place(door.offset, door.bbox_offset, Vector2ub{0, door.bbox_size.y()}, door.pass);
+    d.check_after_change("bbox width set to 0", door, true);
+    fm_assert(door_rtree_entries(door).isEmpty());
+    const auto num_entries = door.chunk().rtree()->Count();
+    for (auto p : { pass_mode::see_through, pass_mode::pass, pass_mode::blocked })
+    {
+        d.build_and_record(door);
+        door.set_bbox_in_place(door.offset, door.bbox_offset, door.bbox_size, p);
+        d.check_after_change("pass mode changed with bbox width 0", door, false);
+        fm_assert(door.chunk().rtree()->Count() == num_entries);
+        fm_assert(door_rtree_entries(door).isEmpty());
+    }
 }
 
 // A critter's changes stamp only objects_gen(), so pass and cover grids stay current, and object grids go stale
@@ -3810,6 +4689,10 @@ void test_grid()
     test_is_stale_lifecycle();
     test_cover_octant_fills_include_rebuild();
     test_registry_grids_after_door_changes();
+    test_door_pass_mode_changes_in_place();
+    test_door_blocks_cover_grid();
+    test_door_changes_in_place();
+    test_door_change_without_collider();
     test_grids_after_critter_changes();
     test_object_grid_matches_positions(8, 32);
     test_object_grid_matches_positions(16, 16);

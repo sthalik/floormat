@@ -218,6 +218,36 @@ void mark_grids_stale(world& w, chunk_coords_ coord) noexcept
         }
 }
 
+void update_grids_in_place(world& w, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                           ArrayView<const rtree_entry> new_entries)
+{
+    fm_assert(!w.is_thread_pool_running());
+    const auto for_each_grid = [&](i32 radius, auto&& f) {
+        for (auto dy = -radius; dy <= radius; dy++)
+            for (auto dx = -radius; dx <= radius; dx++)
+                if (auto* ch = w.at(coord + Vector2i{dx, dy}); ch && ch->_grid_slots)
+                    for (auto* g : ch->_grid_slots->slots)
+                        if (g && g->pool->update_grid_in_place)
+                            f(g);
+    };
+    // A cover grid reads the changes of the pass grids around it, so those go first.
+    for_each_grid(1, [&](GridBase* g) {
+        // Pass::Grid::mark_stale() leaves unmarked the cover grids that read this grid.
+        if (!g->pool->reads_ring2 && g->is_marked_stale())
+            g->is_changed_in_place = true;
+        else if (!g->pool->reads_ring2)
+        {
+            fm_debug3_assert(g->is_current());
+            g->is_changed_in_place = g->pool->update_grid_in_place(g, coord, old_entries, new_entries);
+        }
+    });
+    for_each_grid(2, [&](GridBase* g) {
+        if (g->pool->reads_ring2 && !g->is_marked_stale())
+            (void)g->pool->update_grid_in_place(g, coord, old_entries, new_entries);
+    });
+    for_each_grid(1, [](GridBase* g) { g->is_changed_in_place = false; });
+}
+
 void cascade_mark_neighbors_stale(
     chunk_coords_ coord,
     function_view<GridBase*(chunk_coords_)> find)

@@ -10,6 +10,7 @@
 #include "compat/function-view.hpp"
 #include <bit>
 #include <array>
+#include <cr/Algorithms.h>
 #include <mg/Functions.h>
 
 //#define FLOORMAT_GRID_PASS_DEBUG 1
@@ -51,6 +52,27 @@ void clear_rect_whole_rows(usize* bits, u32 div_count, u32 i_lo, u32 i_hi, u32 j
         for (auto k = w0 + 1; k < w1; k++)
             bits[row + k] = 0;
         bits[row + w1] &= ~m_hi;
+    }
+}
+
+void set_rect(usize* bits, u32 div_count, const cell_range& cr)
+{
+    constexpr auto word_bits = (u32)(sizeof(usize)*8);
+    for (auto j = (u32)cr.j_lo; j <= (u32)cr.j_hi; j++)
+    {
+        const auto lo = j * div_count + (u32)cr.i_lo, hi = j * div_count + (u32)cr.i_hi;
+        const auto w0 = lo / word_bits, w1 = hi / word_bits;
+        const usize m_lo = ~usize{0} << lo % word_bits;
+        const usize m_hi = ~usize{0} >> (word_bits - 1 - hi % word_bits);
+        if (w0 == w1)
+            bits[w0] |= m_lo & m_hi;
+        else
+        {
+            bits[w0] |= m_lo;
+            for (auto k = w0 + 1; k < w1; k++)
+                bits[k] = ~usize{0};
+            bits[w1] |= m_hi;
+        }
     }
 }
 
@@ -134,6 +156,8 @@ struct PassGrid : GridBase
 
     void build_impl(chunk* self);
     static void build_grid(GridBase* grid, Array<u32>& scratch_runs);
+    static bool update_grid_in_place(GridBase* grid, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                                     ArrayView<const rtree_entry> new_entries);
     static constexpr job_kind build_job_kind = job_kind::build_grids;
 };
 
@@ -259,8 +283,142 @@ template struct Pool<PassGrid>;
 
 struct PassPool final : Pool<PassGrid>
 {
-    using Pool<PassGrid>::Pool;
+    Array<usize> bitmask_slice_before_recompute;
+
+    explicit PassPool(Params p);
 };
+
+PassPool::PassPool(Params p): Pool<PassGrid>{p}
+{
+    arrayReserve(bitmask_slice_before_recompute, 16);
+}
+
+bool PassGrid::update_grid_in_place(GridBase* grid, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                                    ArrayView<const rtree_entry> new_entries)
+{
+    auto& g = *static_cast<PassGrid*>(grid);
+    const auto& p = g.params;
+    const auto min_pass = (u64)p.min_pass;
+    const auto dc = p.div_count;
+    const inflated_cells cells_of{p};
+    const auto is_blocking = [&](const rtree_entry& e) {
+        return std::bit_cast<collision_data>(e.data).pass < min_pass;
+    };
+    const auto has_blocking_rect = [&](ArrayView<const rtree_entry> entries, const Range2Di& r) {
+        for (const auto& e : entries)
+            if (e.rect == r && is_blocking(e))
+                return true;
+        return false;
+    };
+
+    // Must equal build_impl()'s search region, which decides all_empty.
+    const auto bbox_lo = (float)(p.bbox_size / 2), bbox_hi = (float)p.bbox_size - bbox_lo;
+    const auto region_min = -half_tile<float> - bbox_lo;
+    const auto region_max = chunk_size<float> - half_tile<float> + bbox_hi;
+    const auto coord_offset = Vector2(Vector2i{coord.x - g.coord.x, coord.y - g.coord.y}) * chunk_size<float>;
+    cell_range changed_cells{(i32)dc, -1, (i32)dc, -1};
+    bool has_old_blocker_in_region = false, has_new_blocker_in_region = false;
+    const auto add_changed_rect = [&](const Range2Di& r, bool& has_blocker_in_region) {
+        const auto lo = Vector2(r.min()) + coord_offset, hi = Vector2(r.max()) + coord_offset;
+        if (lo.x() > region_max || lo.y() > region_max || hi.x() < region_min || hi.y() < region_min)
+            return;
+        has_blocker_in_region = true;
+        const auto cr = cells_of(lo.x(), lo.y(), hi.x(), hi.y());
+        if (!cr.is_empty())
+            changed_cells = { Math::min(changed_cells.i_lo, cr.i_lo), Math::max(changed_cells.i_hi, cr.i_hi),
+                              Math::min(changed_cells.j_lo, cr.j_lo), Math::max(changed_cells.j_hi, cr.j_hi) };
+    };
+    for (const auto& e : old_entries)
+        if (is_blocking(e) && !has_blocking_rect(new_entries, e.rect))
+            add_changed_rect(e.rect, has_old_blocker_in_region);
+    for (const auto& e : new_entries)
+        if (is_blocking(e) && !has_blocking_rect(old_entries, e.rect))
+            add_changed_rect(e.rect, has_new_blocker_in_region);
+    if (!has_old_blocker_in_region && !has_new_blocker_in_region)
+        return false;
+
+    chunk* const chunks[9] = {
+        g.c,
+        g.neighbors[0], g.neighbors[1], g.neighbors[2], g.neighbors[3],
+        g.neighbors[4], g.neighbors[5], g.neighbors[6], g.neighbors[7],
+    };
+    // f gets each blocking rect in this grid's frame, and returning false stops the search.
+    const auto search_blockers = [&](Vector2 qmin, Vector2 qmax, auto&& f) {
+        for (auto n = 0u; n < 9; n++)
+        {
+            auto* c = chunks[n];
+            if (!c)
+                continue;
+            const auto off = n ? Vector2(world::neighbor_offsets[n-1]) * chunk_size<float> : Vector2{};
+            const float pmin[2] = { qmin.x() - off.x(), qmin.y() - off.y() };
+            const float pmax[2] = { qmax.x() - off.x(), qmax.y() - off.y() };
+            bool is_stopped = false;
+            c->rtree()->Search(pmin, pmax, [&](object_id data, const auto& r) {
+                const auto x = std::bit_cast<collision_data>(data);
+                if (x.pass >= min_pass || Search::is_dynamic_object(*c, x))
+                    return true;
+                is_stopped = !f(Range2D{Vector2(r.min()) + off, Vector2(r.max()) + off});
+                return !is_stopped;
+            });
+            if (is_stopped)
+                return;
+        }
+    };
+
+    bool is_changed = false;
+    if (!changed_cells.is_empty())
+    {
+        constexpr auto word_bits = (u32)(sizeof(usize)*8);
+        const auto first_word = ((u32)changed_cells.j_lo * dc + (u32)changed_cells.i_lo) / word_bits;
+        const auto last_word = ((u32)changed_cells.j_hi * dc + (u32)changed_cells.i_hi) / word_bits;
+        const auto num_words = last_word + 1 - first_word;
+        auto& saved = static_cast<PassPool*>(g.pool)->bitmask_slice_before_recompute;
+        if (arrayCapacity(saved) < num_words)
+            arrayReserve(saved, num_words + num_words/2);
+        arrayResize(saved, NoInit, num_words);
+        const auto words = g.bitmask.sliceSize(first_word, num_words);
+        Utility::copy(words, saved);
+
+        usize* const bits = g.bitmask.data();
+        set_rect(bits, dc, changed_cells);
+        // A rect clearing a cell's bit lies within bbox_size + div_size of the cell.
+        const auto div_size = (float)p.div_size(), reach = (float)p.bbox_size + div_size;
+        const auto qmin = Vector2{(float)changed_cells.i_lo, (float)changed_cells.j_lo} * div_size
+                          - Vector2{half_tile<float> + reach};
+        const auto qmax = Vector2{(float)changed_cells.i_hi + 1, (float)changed_cells.j_hi + 1} * div_size
+                          - Vector2{half_tile<float> - reach};
+        search_blockers(qmin, qmax, [&](const Range2D& r) {
+            auto cr = cells_of(r.min().x(), r.min().y(), r.max().x(), r.max().y());
+            cr = { Math::max(cr.i_lo, changed_cells.i_lo), Math::min(cr.i_hi, changed_cells.i_hi),
+                   Math::max(cr.j_lo, changed_cells.j_lo), Math::min(cr.j_hi, changed_cells.j_hi) };
+            if (cr.is_empty())
+                return true;
+            if (sizeof(usize)*8 % dc == 0)
+                clear_rect_in_word(bits, dc, (u32)cr.i_lo, (u32)cr.i_hi, (u32)cr.j_lo, (u32)cr.j_hi);
+            else
+                clear_rect_whole_rows(bits, dc, (u32)cr.i_lo, (u32)cr.i_hi, (u32)cr.j_lo, (u32)cr.j_hi);
+            return true;
+        });
+        for (auto k = 0u; k < num_words; k++)
+            is_changed |= words[k] != saved[k];
+    }
+
+    const bool was_all_empty = g.all_empty;
+    if (has_new_blocker_in_region)
+        g.all_empty = false;
+    else if (has_old_blocker_in_region && !g.all_empty)
+    {
+        bool has_blocker = false;
+        search_blockers(Vector2{region_min}, Vector2{region_max}, [&](const Range2D&) {
+            has_blocker = true;
+            return false;
+        });
+        g.all_empty = !has_blocker;
+    }
+    is_changed |= g.all_empty != was_all_empty;
+    g.built_pass_gen = g.c->world().pass_gen();
+    return is_changed;
+}
 
 namespace {
 
@@ -329,6 +487,12 @@ ConstGrid Pool::find_built_grid(const chunk& c) const
 }
 
 bool Pool::has_grid_attached_to(const chunk& c) const { return pool->find(c) != nullptr; }
+
+bool Pool::is_grid_changed_in_place(const chunk& c) const
+{
+    const auto* g = pool->find(c);
+    return g && g->is_changed_in_place;
+}
 
 Grid::~Grid() noexcept = default;
 

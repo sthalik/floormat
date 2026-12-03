@@ -12,11 +12,13 @@
 #include "rotation.inl"
 #include "tile-bbox.hpp"
 #include "wall-atlas.hpp"
+#include "grid.hpp"
 #include "compat/function-view.hpp"
 #include "compat/constantly.hpp"
 #include "compat/zip.hpp"
 #include <bit>
 #include <utility>
+#include <cr/GrowableArray.h>
 #include <cr/StructuredBindings.h>
 #include <cr/Optional.h>
 #include <cr/Pair.h>
@@ -398,6 +400,42 @@ void chunk::_replace_bbox_dynamic(const bbox& x0, const bbox& x, bool b0, bool b
 void chunk::_replace_bbox_static(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b)
 {
     _replace_bbox_impl<false>(e, x0, x, b0, b);
+}
+
+void chunk::_replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0, bool b)
+{
+    fm_assert(!_world->is_thread_pool_running());
+    fm_debug_assert(b0 || b);
+    _pass_gen_without_marking_grids = _world->next_pass_gen();
+
+    auto& entries = _world->_rtree_entries_of_changed_object;
+    arrayClear(entries);
+    const auto id = x.data.id;
+    // A hole cuts the object's collider into pieces within its rect, each with the object's id.
+    const auto append_entries_within = [&](const RTree& t, const Range2Di& r) {
+        t.Search(r.min(), r.max(), [&](object_id data, const RTree::Rect& rect) {
+            const auto e = std::bit_cast<collision_data>(data);
+            if (e.type == (u64)collision_type::scenery && e.id == id)
+                arrayAppend(entries, Grid::detail::rtree_entry{Range2Di{rect}, data});
+            return true;
+        });
+    };
+    if (b0)
+        append_entries_within(*_rtree, x0.pos);
+    const auto num_old_entries = (u32)entries.size();
+    // While _pass_modified is set, the next rtree() call rebuilds the index from the object's new fields.
+    if (!_pass_modified)
+    {
+        for (auto i = 0u; i < num_old_entries; i++)
+            _rtree->Remove(RTree::Rect{entries[i].rect}, entries[i].data);
+        if (b)
+            filter_bbox_through_holes(*_rtree, *_hole_rtree, std::bit_cast<object_id>(x.data), Range2D{x.pos},
+                                      pass_mode(x.data.pass), _hole_rtree->Count() != 0);
+    }
+    if (b)
+        append_entries_within(*rtree(), x.pos);
+    Grid::detail::update_grids_in_place(*_world, _coord, entries.prefix(num_old_entries),
+                                        entries.exceptPrefix(num_old_entries));
 }
 
 void chunk::_replace_bbox_(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b, bool upd)

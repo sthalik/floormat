@@ -8,6 +8,7 @@
 #include "scenery-proto.hpp"
 #include "light.hpp"
 #include "hole.hpp"
+#include "grid.hpp"
 #include "grid-order.hpp"
 #include "search-astar.hpp"
 #include "update-world.hpp"
@@ -34,6 +35,7 @@ world::world() : _unique_id{InPlace}
     arrayReserve(arrayAppend(_thread_grid_orders, InPlaceInit), 16);
     arrayReserve(_thinking_critters, 16);
     arrayReserve(_pass_modified_chunks, 16);
+    arrayReserve(_rtree_entries_of_changed_object, 16);
 }
 
 world::world(world&& w) noexcept :
@@ -54,6 +56,7 @@ world::world(world&& w) noexcept :
     _thread_astars{move(w._thread_astars)},
     _thinking_critters{move(w._thinking_critters)},
     _pass_modified_chunks{move(w._pass_modified_chunks)},
+    _rtree_entries_of_changed_object{move(w._rtree_entries_of_changed_object)},
     _running_job_kind{w._running_job_kind},
     _teardown{w._teardown},
     _script_initialized{w._script_initialized},
@@ -130,6 +133,7 @@ world& world::operator=(world&& w) noexcept
     _thread_astars = std::exchange(w._thread_astars, {});
     _thinking_critters = std::exchange(w._thinking_critters, {});
     _pass_modified_chunks = std::exchange(w._pass_modified_chunks, {});
+    _rtree_entries_of_changed_object = std::exchange(w._rtree_entries_of_changed_object, {});
     _check_objects_each_frame = w._check_objects_each_frame;
     return *this;
 }

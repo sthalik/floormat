@@ -25,6 +25,7 @@ struct thinking_critter;
 class astar;
 class ThreadPool;
 namespace Grid { class GridRegistry; }
+namespace Grid::detail { struct rtree_entry; }
 
 // What the jobs of a running world::thread_pool() may write.
 enum class job_kind : u8
@@ -63,6 +64,7 @@ class world final
     Array<thinking_critter> _thinking_critters;
     // Empty outside ensure_passability().
     Array<chunk*> _pass_modified_chunks;
+    Array<Grid::detail::rtree_entry> _rtree_entries_of_changed_object;
     job_kind _running_job_kind = job_kind::make_critters_think;
     bool _teardown : 1 = false;
     bool _script_initialized : 1 = false;

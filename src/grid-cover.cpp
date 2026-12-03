@@ -301,6 +301,8 @@ struct CoverGrid : GridBase
     template<typename T> void fill_non_octilinear_octant(u32 k, const std::array<chunk_pass_bits, 4>& pass_bits,
                                                          u32 num_neighbor_columns, u32 num_neighbor_rows);
     bool fill_next_unfilled_octant(chunk& self);
+    static bool update_grid_in_place(GridBase* grid, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                                     ArrayView<const rtree_entry> new_entries);
 
     static constexpr job_kind build_job_kind = job_kind::fill_cover_octants;
 };
@@ -730,6 +732,47 @@ bool CoverGrid::is_stale() const
 bool CoverGrid::is_stale(u64 pass_gen) const
 {
     return pass_gen != built_pass_gen || !is_current() || !is_ring2_current();
+}
+
+bool CoverGrid::update_grid_in_place(GridBase* grid, chunk_coords_, ArrayView<const rtree_entry>,
+                                     ArrayView<const rtree_entry>)
+{
+    auto& g = *static_cast<CoverGrid*>(grid);
+    fm_debug3_assert(g.is_current() && g.is_ring2_current());
+    const auto& pass_pool = static_cast<CoverPool*>(g.pool)->pass_pool;
+    const auto index_of_offset = [](i32 dx, i32 dy) { return (u32)((dy + 1)*3 + dx + 1); };
+    std::array<bool, 9> is_pass_grid_changed{};
+    is_pass_grid_changed[index_of_offset(0, 0)] = pass_pool.is_grid_changed_in_place(*g.c);
+    for (auto n = 0u; n < 8; n++)
+        if (const auto* ch = g.neighbors[n])
+        {
+            const auto off = Vector2i{world::neighbor_offsets[n]};
+            is_pass_grid_changed[index_of_offset(off.x(), off.y())] = pass_pool.is_grid_changed_in_place(*ch);
+        }
+    bool has_changed_pass_grid = false;
+    for (bool x : is_pass_grid_changed)
+        has_changed_pass_grid |= x;
+    if (!has_changed_pass_grid)
+        return false;
+
+    u32 cleared_octants = 0;
+    for (auto k = 0u; k < octant_count; k++)
+    {
+        const auto sign = Math::sign(Vector2i{octant_steps[k]});
+        const auto is_changed_at = [&](i32 dx, i32 dy) { return is_pass_grid_changed[index_of_offset(dx, dy)]; };
+        if (is_changed_at(0, 0) || is_changed_at(sign.x(), 0) || is_changed_at(0, sign.y()) ||
+            is_changed_at(sign.x(), sign.y()))
+            cleared_octants |= 1u << k;
+    }
+    cleared_octants &= g.built_octants;
+    if (!cleared_octants)
+        return false;
+    else
+    {
+        g.built_octants &= ~cleared_octants;
+        g.built_pass_gen = g.c->world().pass_gen();
+        return true;
+    }
 }
 
 bool CoverGrid::fill_octant(u32 k, chunk& self, cover_grid_to_fill* job_entry)

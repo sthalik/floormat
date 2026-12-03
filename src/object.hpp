@@ -97,6 +97,8 @@ public:
     bool can_move_to(Vector2i delta, global_coords coord, Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size,
                      const Search::pred& p) const;
     void set_bbox(Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size, pass_mode pass);
+    // Scenery only. Unlike set_bbox(), it marks no grid stale and leaves chunk::pass_gen() alone.
+    void set_bbox_in_place(Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size, pass_mode pass);
 
     object_type type_of() const noexcept;
 
