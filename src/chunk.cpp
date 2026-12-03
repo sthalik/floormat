@@ -115,10 +115,10 @@ void chunk::mark_modified_by_neighbor() noexcept
     _pass_modified = true;
     _walls_modified = true;
     _maybe_empty = true;
-    _neighbor_pass_gen = _world->next_pass_gen();
+    _pass_gen_without_marking_grids = _world->next_pass_gen();
 }
 
-u64 chunk::neighbor_pass_gen() const noexcept { return _neighbor_pass_gen; }
+u64 chunk::pass_gen_without_marking_grids() const noexcept { return _pass_gen_without_marking_grids; }
 
 bool chunk::is_passability_modified() const noexcept { return _pass_modified; }
 bool chunk::is_scenery_modified() const noexcept { return _scenery_modified; }
