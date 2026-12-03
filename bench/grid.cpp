@@ -10,11 +10,15 @@
 #include "src/world.hpp"
 #include "src/chunk.hpp"
 #include "src/critter.hpp"
+#include "src/scenery.hpp"
+#include "src/scenery-proto.hpp"
+#include "src/anim-atlas.hpp"
 #include "src/tile-image.hpp"
 #include "src/tile-defs.hpp"
 #include "loader/loader.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/function-view.hpp"
+#include "compat/nanosecond.hpp"
 #include <bit>
 #include <cr/Optional.h>
 #include <mg/Functions.h>
@@ -388,6 +392,75 @@ void find_args(benchmark::Benchmark* b)
 BENCHMARK(Cover_Find)->Apply(find_args)->Unit(benchmark::kMicrosecond);
 BENCHMARK(Cover_Find_Octants)->Apply(find_args)->Unit(benchmark::kMillisecond);
 BENCHMARK(Cover_Find_Fresh)->Apply(find_args)->Unit(benchmark::kMillisecond);
+
+// Reads every grid that mark_grids_stale() marks for the door's chunk, all 32 octants of each cover grid included.
+void Grids_After_Door_Swing(benchmark::State& state)
+{
+    auto w = world();
+    chunk* chunks_3x3[9];
+    chunk* chunks_5x5[25];
+    u32 num_chunks_3x3 = 0, num_chunks_5x5 = 0;
+    for (i16 y = -2; y <= 2; y++)
+        for (i16 x = -2; x <= 2; x++)
+        {
+            auto& c = w[chunk_coords_{x, y, 0}];
+            make_cover_chunk(w, c);
+            chunks_5x5[num_chunks_5x5++] = &c;
+            if (Math::abs(x) <= 1 && Math::abs(y) <= 1)
+                chunks_3x3[num_chunks_3x3++] = &c;
+        }
+    auto proto = loader.scenery("door1");
+    proto.pass = pass_mode::blocked;
+    proto.frame = (u16)(proto.atlas->info().nframes - 1);
+    const auto door_object = w.make_scenery(w.make_id(), {chunk_coords_{0, 0, 0}, {8, 5}}, move(proto));
+    auto& door = static_cast<door_scenery&>(*door_object);
+
+    const auto div_size = (u32)state.range(0);
+    Pass::Pool pass_pool{Pass::Params{div_size, pass_mode::pass}};
+    Grid::Object::Pool object_pool{pass_pool};
+    Pass::Pool shoot_through_pool{Pass::Params{div_size, pass_mode::shoot_through}};
+    Optional<Grid::Cover::Pool> cover_pool;
+    if (state.range(1))
+        cover_pool.emplace(Grid::Cover::Params{div_size}, shoot_through_pool);
+
+    const auto build_grids_and_octants = [&] {
+        for (auto* c : chunks_3x3)
+        {
+            auto pass_grid = pass_pool[*c];
+            pass_grid.build_if_stale();
+            auto object_grid = object_pool[*c];
+            object_grid.build_if_stale();
+        }
+        if (cover_pool)
+            for (auto* c : chunks_5x5)
+            {
+                auto cover_grid = (*cover_pool)[*c];
+                cover_grid.build_if_stale();
+                for (auto k = 0u; k < Grid::Cover::octant_count; k++)
+                    (void)cover_grid.ensure_octant(k);
+            }
+    };
+    build_grids_and_octants();
+    const auto octant_fills_before = cover_pool ? cover_pool->octant_fills() : 0u;
+    const auto frame_duration = door.atlas->frame_duration();
+    for (auto _ : state)
+    {
+        auto i = door_object->index();
+        fm_assert(door.activate(i));
+        do
+        {
+            door.update(door_object, i, frame_duration);
+            build_grids_and_octants();
+        }
+        while (door.active);
+    }
+    if (cover_pool)
+        state.counters["octant_fills"] = benchmark::Counter(
+            (double)(cover_pool->octant_fills() - octant_fills_before), benchmark::Counter::kAvgIterations);
+}
+
+BENCHMARK(Grids_After_Door_Swing)
+    ->ArgNames({"div", "cover"})->ArgsProduct({{16, 8}, {0, 1}})->Unit(benchmark::kMicrosecond);
 
 } // namespace
 

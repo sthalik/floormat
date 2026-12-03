@@ -12,8 +12,6 @@
 
 namespace floormat {
 
-namespace {
-
 void make_cover_chunk(world& w, chunk& c)
 {
     const auto floor = tile_image_proto{ loader.ground_atlas("tiles"), 0 };
@@ -41,8 +39,6 @@ void make_cover_chunk(world& w, chunk& c)
                 (void)w.make_object<critter>(w.make_id(), {ch, {i, j}}, critter_proto{});
         }
 }
-
-} // namespace
 
 void make_cover_world(world& w)
 {
