@@ -78,6 +78,7 @@ public:
                         ArrayView<const bool> entry_blocked) const;
 
     u32 div_count() const;
+    u64 build_no() const;
     /// @copydoc floormat::Grid::Pass::Grid::built_pass_gen()
     u64 built_pass_gen() const;
     /// @copydoc floormat::Grid::Pass::Grid::is_marked_stale()

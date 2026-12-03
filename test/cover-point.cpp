@@ -1592,19 +1592,19 @@ bptr<scenery> add_closed_door(world& w, local_coords tile, Optional<Vector2ub> b
     return door;
 }
 
-// Opens a door that add_closed_door made. That moves pass_gen().
+// Opens a door that add_closed_door made. That moves max_pass_gen().
 void open_door(world& w, const bptr<scenery>& doorʹ)
 {
     auto& door = static_cast<door_scenery&>(*doorʹ);
     auto i = door.index();
-    const auto pass_gen = w[ch].pass_gen();
+    const auto pass_gen = w.max_pass_gen(ch, 0);
     fm_assert(door.activate(i));
     for (auto n = 0u; door.active; n++)
     {
         fm_assert(n < 100);
         door.update(doorʹ, i, Second);
     }
-    fm_assert(door.pass == pass_mode::pass && w[ch].pass_gen() > pass_gen);
+    fm_assert(door.pass == pass_mode::pass && w.max_pass_gen(ch, 0) > pass_gen);
 }
 
 // cover_scene's npc, held hidden or exposed, stays without a body check while nothing changes. Its wall then goes
@@ -2217,7 +2217,7 @@ void test_cover_script_no_path_far_change()
 }
 
 // Two scenes of start_no_path_search with a closed door far from the npc's paths, which then opens in one.
-// That moves pass_gen(), so that search tries the walled-in spot once more and ends at the same cover.
+// That moves max_pass_gen(), so that search tries the walled-in spot once more and ends at the same cover.
 void test_cover_script_no_path_door_opens()
 {
     const point west{ch, {2, 8}, {}};
