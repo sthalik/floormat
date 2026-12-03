@@ -18,6 +18,7 @@ struct critter;
 struct critter_proto;
 struct scenery;
 struct scenery_proto;
+namespace Grid::detail { struct rtree_entry; }
 
 class world final
 {
@@ -36,6 +37,7 @@ class world final
     u64 _current_frame = 1; // zero is special for struct object
     Ns _game_time{};
     u64 _pass_gen = 0;
+    Array<Grid::detail::rtree_entry> _rtree_entries_of_changed_object;
     bool _teardown : 1 = false;
     bool _script_initialized : 1 = false;
     bool _script_finalized : 1 = false;

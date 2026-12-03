@@ -19,7 +19,10 @@ namespace floormat { class world; }
 namespace floormat::Grid::detail {
 struct grid_slots;
 struct PoolBase;
+struct rtree_entry;
 void mark_grids_stale(world& w, chunk_coords_ coord) noexcept;
+void update_grids_in_place(world& w, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
+                           ArrayView<const rtree_entry> new_entries);
 } // namespace floormat::Grid::detail
 
 namespace floormat {
@@ -38,6 +41,9 @@ public:
     friend class world;
     friend struct Grid::detail::PoolBase;
     friend void Grid::detail::mark_grids_stale(world& w, chunk_coords_ coord) noexcept;
+    friend void Grid::detail::update_grids_in_place(world& w, chunk_coords_ coord,
+                                                    ArrayView<const Grid::detail::rtree_entry> old_entries,
+                                                    ArrayView<const Grid::detail::rtree_entry> new_entries);
 
     tile_ref operator[](usize idx) noexcept;
     const_tile_ref operator[](usize idx) const noexcept;
@@ -64,8 +70,8 @@ public:
     void mark_walls_modified() noexcept;
     void mark_scenery_modified() noexcept;
     void mark_passability_modified() noexcept;
-    /// @brief Call after a critter is added, removed, moved, turned or changes pass mode. Scenery, doors included,
-    /// calls mark_passability_modified() instead.
+    /// @brief Call after a critter is added, removed, moved, turned or changes pass mode. Scenery calls
+    /// mark_passability_modified() instead, except in object::set_bbox_in_place().
     void mark_objects_modified() noexcept;
     /// Call on each neighbour of a chunk whose hole changed. It marks no grid, so that chunk also needs
     /// mark_walls_modified().
@@ -89,8 +95,8 @@ public:
     u64 pass_gen() const noexcept;
     /// @return The world::next_pass_gen() stamp of the last mark_objects_modified(), or 0 before the first.
     u64 objects_gen() const noexcept;
-    /// @return The stamp of the last mark_modified_by_neighbor() or world::collect() deleting a chunk within 2,
-    /// or 0. Only world::max_pass_gen() and max_collider_gen() read it.
+    /// @return The stamp of the last mark_modified_by_neighbor(), object::set_bbox_in_place() or world::collect()
+    /// deleting a chunk within 2, or 0. Only world::max_pass_gen() and max_collider_gen() read it.
     u64 pass_gen_without_marking_grids() const noexcept;
     RTree* rtree() noexcept;
     const RTree* rtree() const noexcept;
@@ -186,6 +192,8 @@ private:
     void _replace_bbox_(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b, bool upd);
     void _replace_bbox_dynamic(const bbox& x0, const bbox& x, bool b0, bool b);
     void _replace_bbox_static(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b);
+    // b0 and b are what _bbox_for_scenery() returned for x0 and x, at least one of them true.
+    void _replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0, bool b);
 
 };
 

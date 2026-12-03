@@ -319,6 +319,23 @@ void object::set_bbox(Vector2b offset_, Vector2b bb_offset_, Vector2ub bb_size_,
         c->mark_scenery_modified();
 }
 
+void object::set_bbox_in_place(Vector2b offset_, Vector2b bb_offset_, Vector2ub bb_size_, pass_mode pass_)
+{
+    fm_assert(_type == object_type::scenery);
+    bb_offset_ = clamp_bbox_offset(bb_offset_);
+    if (offset_ != offset || bb_offset_ != bbox_offset || bb_size_ != bbox_size || pass_ != pass)
+    {
+        chunk::bbox bb0, bb;
+        const bool b0 = c->_bbox_for_scenery(*this, bb0);
+        set_bbox_(offset_, bb_offset_, bb_size_, pass_);
+        const bool b = c->_bbox_for_scenery(*this, bb);
+        if (b0 || b)
+            c->_replace_bbox_static_in_place(bb0, bb, b0, b);
+        if (!is_dynamic())
+            c->mark_scenery_modified();
+    }
+}
+
 const class chunk& object::chunk() const { return *c; }
 const class world& object::world() const { return c->world(); }
 class chunk& object::chunk() { return *c; }

@@ -99,7 +99,7 @@ void door_scenery::update(const bptr<object>&, usize&, const Ns& dt)
         p = pass_mode::blocked;
     else
         p = pass_mode::see_through;
-    set_bbox(offset, bbox_offset, bbox_size, p);
+    set_bbox_in_place(offset, bbox_offset, bbox_size, p);
     const auto new_frame = (u16)Math::clamp(fr, 0, nframes-1);
     //Debug{} << "frame" << new_frame << nframes-1;
     frame = new_frame;

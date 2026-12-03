@@ -86,7 +86,7 @@ public:
 
     u32 div_count() const;
     u64 build_no() const;
-    /// @brief world::pass_gen() when build_if_stale() last rebuilt the grid, or 0 while it is marked stale.
+    /// @brief world::pass_gen() after the grid's last build or in-place update, or 0 while it is marked stale.
     u64 built_pass_gen() const;
     /// @brief True when the grid was marked stale and build_if_stale() hasn't rebuilt it since. A grid that
     /// Pool::operator[] creates starts out marked.
@@ -125,6 +125,8 @@ public:
     fm_DISABLE_MOVE_COPY(Pool);
 
     [[nodiscard]] Grid operator[](chunk& c);
+    // True while Grid::detail::update_grids_in_place() runs, after it changed c's grid's bits or is_all_empty().
+    bool is_grid_changed_in_place(const chunk& c) const;
 
     void build_if_stale_all();
 

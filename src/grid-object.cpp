@@ -407,6 +407,7 @@ void Grid::mask_pass_bits(ArrayView<const usize> pass_bits, ArrayView<usize> out
 }
 
 u32 Grid::div_count() const { return grid->params.div_count; }
+u64 Grid::build_no() const { return grid->build_no; }
 u64 Grid::built_pass_gen() const { return grid->built_pass_gen; }
 bool Grid::is_marked_stale() const { return grid->is_marked_stale(); }
 bool Grid::is_stale() const

@@ -47,6 +47,8 @@ template <typename T>
 Pool<T>::Pool(T::Params p) requires BitGrid<T>:
     params{p.validate()}
 {
+    if constexpr(requires { T::update_grid_in_place; })
+        update_grid_in_place = T::update_grid_in_place;
 }
 
 template <typename T>
