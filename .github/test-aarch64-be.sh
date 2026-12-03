@@ -10,13 +10,15 @@ case $vector_bits in
     *) echo 'FLOORMAT_SVE_BITS must be 128 or 512' >&2; exit 64 ;;
 esac
 vector_bytes=$((vector_bits / 8))
+# CI runs both widths at the same time.
+gdb_port=$((10000 + vector_bits))
 cd "$build_dir"
 unset DISPLAY WAYLAND_DISPLAY
 export MAGNUM_LOG=verbose
-timeout -k 30 -s QUIT 3540 taskset -c 0,3 qemu-aarch64_be \
+timeout -k 30 -s QUIT 3540 qemu-aarch64_be \
     -cpu "max,sve$vector_bits=on,sve-default-vector-length=$vector_bytes" -L "$sysroot" \
     -E LD_LIBRARY_PATH="$sysroot/usr/lib:$sysroot/usr/lib64:$sysroot/lib64" \
-    -g 1234 "$PWD/install/bin/floormat-test" --no-gl "$@" &
+    -g "$gdb_port" "$PWD/install/bin/floormat-test" --no-gl "$@" &
 qemu_pid=$!
 trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" 2>/dev/null || true' EXIT
 trap 'exit 130' INT
@@ -24,5 +26,5 @@ trap 'exit 143' TERM
 gdb -q -batch -ex 'set sysroot /' \
     -ex 'set auto-load python-scripts off' \
     -ex "set solib-search-path $sysroot/usr/lib:$sysroot/usr/lib64:$sysroot/lib:$sysroot/lib64:$PWD/install/lib" \
-    -ex 'target remote :1234' \
+    -ex "target remote :$gdb_port" \
     -x "$source_dir/.github/gdbscript.py" "$PWD/install/bin/floormat-test"
