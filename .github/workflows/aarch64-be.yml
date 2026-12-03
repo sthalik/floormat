@@ -10,15 +10,10 @@ permissions:
 
 jobs:
   test:
-    name: SVE${{ matrix.vector-bits }}
+    name: SVE128 and SVE512
     runs-on: [self-hosted, linux, x64, aarch64-be]
     timeout-minutes: 7200 # only for waiting for the job to start, not the job itself
-    strategy:
-      fail-fast: false
-      matrix:
-        vector-bits: [128, 512]
     env:
-      FLOORMAT_SVE_BITS: ${{ matrix.vector-bits }}
       CCACHE_DIR: /cache/ccache
       CCACHE_MAXSIZE: 10G
       CCACHE_COMPILERCHECK: content
@@ -50,16 +45,32 @@ jobs:
         cmake -G Ninja -S external/corrade -B build/native -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         cmake --build build/native --parallel 4 --target corrade-rc
-        cmake -G Ninja -S . -B build/aarch64-be --toolchain cmake/aarch64-be-linux-gnu.cmake \
-          -DCMAKE_BUILD_TYPE=Release -DCORRADE_RC_EXECUTABLE="$PWD/build/native/Release/bin/corrade-rc"
-        cmake --build build/aarch64-be --parallel 4 --target install
+        for bits in 128 512; do
+          export FLOORMAT_SVE_BITS=$bits
+          cmake -G Ninja -S . -B build/aarch64-be-sve$bits --toolchain cmake/aarch64-be-linux-gnu.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DCORRADE_RC_EXECUTABLE="$PWD/build/native/Release/bin/corrade-rc"
+          cmake --build build/aarch64-be-sve$bits --parallel 4 --target install
+        done
 
     - name: Test without a GL context
       working-directory: source
       run: |
         exec 9</run/host-cpu.lock
         flock -s -w 1800 -E 75 9
-        .github/test-aarch64-be.sh "$PWD/build/aarch64-be"
+        for bits in 128 512; do
+          {
+            FLOORMAT_SVE_BITS=$bits .github/test-aarch64-be.sh "$PWD/build/aarch64-be-sve$bits" 2>&1 && rc=0 || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/sve$bits.rc"
+          } | sed -u "s/^/[SVE$bits] /" &
+        done
+        wait
+        failed=
+        for bits in 128 512; do
+          rc=$(cat "$RUNNER_TEMP/sve$bits.rc")
+          echo "SVE$bits: exit status $rc"
+          [ "$rc" = 0 ] || failed=1
+        done
+        [ -z "$failed" ]
       timeout-minutes: 60
 
     - name: Compiler cache statistics
