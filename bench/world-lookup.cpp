@@ -3,6 +3,7 @@
 #include "src/light.hpp"
 #include "src/tile-defs.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include <array>
 #include <cr/Array.h>
 #include <benchmark/benchmark.h>
 
@@ -70,11 +71,15 @@ void World_Neighbors(benchmark::State& state)
         for (i16 x = -3; x <= 2; x++)
             w[chunk_coords_{i16(x0 + x), y, 0}];
 
+    // Built before the loop, so chunk_coords_'s range check isn't timed.
+    const std::array<chunk_coords_, 6> coords{{
+        {x0, -1, 0}, {i16(x0 - 1), -1, 0}, {x0, 0, 0}, {i16(x0 - 1), 0, 0}, {x0, 1, 0}, {i16(x0 - 1), 1, 0},
+    }};
+
     u32 i = 0;
     for (auto _ : state)
     {
-        const auto x = i16(x0 - i16(i & 1)), y = i16(i16(i >> 1) - 1);
-        auto nbs = w.neighbors(chunk_coords_{x, y, 0});
+        auto nbs = w.neighbors(coords[i]);
         benchmark::DoNotOptimize(nbs);
         i = i == 5 ? 0 : i + 1;
     }
