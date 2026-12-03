@@ -169,6 +169,7 @@ private:
     [[nodiscard]] static bool _bbox_for_scenery(const object& s, local_coords local, Vector2b offset,
                                                 Vector2b bbox_offset, Vector2ub bbox_size, bbox& value) noexcept;
 
+    void _rebuild_spatial_indexes() noexcept;
     static void _rtree_insert(RTree& t, const bbox& x);
     static void _rtree_remove(RTree& t, const bbox& x);
     static void _rtree_move(RTree& t, const bbox& x0, const bbox& x1);

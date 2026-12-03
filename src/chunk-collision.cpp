@@ -178,8 +178,14 @@ void chunk::ensure_passability() noexcept
 {
     fm_assert(_objects._sorted); // not strictly necessary
 
-    if (!_pass_modified)
-        return;
+    if (_pass_modified) [[unlikely]]
+        _rebuild_spatial_indexes();
+}
+
+// Inlined into ensure_passability(), this function's register saves would run on every call.
+[[fm_noinline]]
+void chunk::_rebuild_spatial_indexes() noexcept
+{
     fm_assert(!_world->is_thread_pool_running() || _world->running_job_kind() == job_kind::rebuild_rtrees);
     _pass_modified = false;
 
