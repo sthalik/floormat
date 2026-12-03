@@ -2764,7 +2764,7 @@ void test_hole_change_leaves_far_grids_current()
     Grid::Object::Pool* const object_pools[] = { &small_objects, &large_objects };
 
     const auto check = [&](const char* what, auto&& change) {
-        u64 build_no[6][3], pass_gen[6], neighbor_gen[6];
+        u64 build_no[6][3], pass_gen[6], pass_gen_without_marking_grids[6];
         for (auto x = -1; x <= 4; x++)
         {
             auto& c = w[at(x)];
@@ -2785,7 +2785,7 @@ void test_hole_change_leaves_far_grids_current()
             auto& c = w[at(x)];
             c.ensure_passability();
             pass_gen[x+1] = c.pass_gen();
-            neighbor_gen[x+1] = c.neighbor_pass_gen();
+            pass_gen_without_marking_grids[x+1] = c.pass_gen_without_marking_grids();
         }
         const auto gen = w.max_pass_gen(N, 0);
         change();
@@ -2795,7 +2795,7 @@ void test_hole_change_leaves_far_grids_current()
             const auto& c = w[at(x)];
             const auto d = Math::abs(x);
             if (c.is_passability_modified() != (d <= 1) || (c.pass_gen() != pass_gen[x+1]) != (d == 0) ||
-                (c.neighbor_pass_gen() != neighbor_gen[x+1]) != (d == 1))
+                (c.pass_gen_without_marking_grids() != pass_gen_without_marking_grids[x+1]) != (d == 1))
             {
                 ERR << "!!! fatal: chunk" << x << "has the wrong dirty flag or stamps after" << what;
                 fm_abort("a hole change touched the wrong chunks");

@@ -198,7 +198,7 @@ void test_script_lifecycle_through_base_ref()
 
 struct chunk_marks
 {
-    u64 pass_gen, neighbor_pass_gen, objects_gen;
+    u64 pass_gen, pass_gen_without_marking_grids, objects_gen;
     bool is_passability_modified, are_walls_modified;
 
     bool operator==(const chunk_marks&) const = default;
@@ -206,7 +206,8 @@ struct chunk_marks
 
 chunk_marks marks_of(const chunk& c)
 {
-    return { c.pass_gen(), c.neighbor_pass_gen(), c.objects_gen(), c.is_passability_modified(), c.are_walls_modified() };
+    return { c.pass_gen(), c.pass_gen_without_marking_grids(), c.objects_gen(), c.is_passability_modified(),
+             c.are_walls_modified() };
 }
 
 void test_mark_modified_through_base_ref()
@@ -249,12 +250,12 @@ void test_mark_modified_through_base_ref()
     static_cast<object&>(*holeʹ).mark_modified_with_neighbors();
     const auto after = marks();
     fm_assert_not_equal(before[0].pass_gen, after[0].pass_gen);
-    fm_assert_equal(before[0].neighbor_pass_gen, after[0].neighbor_pass_gen);
+    fm_assert_equal(before[0].pass_gen_without_marking_grids, after[0].pass_gen_without_marking_grids);
     fm_assert(after[0].is_passability_modified && after[0].are_walls_modified);
     for (auto k = 1u; k < 9; k++)
     {
         fm_assert_equal(before[k].pass_gen, after[k].pass_gen);
-        fm_assert_not_equal(before[k].neighbor_pass_gen, after[k].neighbor_pass_gen);
+        fm_assert_not_equal(before[k].pass_gen_without_marking_grids, after[k].pass_gen_without_marking_grids);
         fm_assert(after[k].is_passability_modified && after[k].are_walls_modified);
     }
     for (auto k = 0u; k < 9; k++)
