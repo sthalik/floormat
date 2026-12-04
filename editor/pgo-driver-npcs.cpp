@@ -140,7 +140,7 @@ task app::scene_npcs()
 
     object_id searcher = 0;
     const auto except_searcher = [&searcher](const chunk&, collision_data data) {
-        return data.type == (u64)collision_type::scenery && data.id == searcher
+        return data.type == (u64)collision_type::object && data.id == searcher
                ? path_search_continue::pass : path_search_continue::blocked;
     };
     const Search::pred except_searcher_pred{except_searcher};

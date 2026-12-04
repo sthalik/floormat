@@ -120,7 +120,7 @@ object_id app::get_object_colliding_with_cursor(bool virtual_objects)
                         if (Vector2ui(L.bbox_size).product() == 0)
                             continue;
                         const auto [min, max] = scenery_tile(L.coord.local(), L.offset, L.bbox_offset, L.bbox_size);
-                        const collision_data x{(u64)collision_type::scenery, (u64)L.pass, L.id};
+                        const collision_data x{(u64)collision_type::object, (u64)L.pass, L.id};
                         if (!pick(std::bit_cast<u64>(x), rect_type{Range2Di{min, max}}))
                             break;
                     }

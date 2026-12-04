@@ -186,7 +186,7 @@ struct raycast_test final : base_test
                 using enum collision_type;
                 default: type = "unknown?!"; break;
                 case none: type = "none?!"; break;
-                case scenery: type = "scenery"; break;
+                case object: type = "object"; break;
                 case geometry: type = "geometry"; break;
                 }
 
