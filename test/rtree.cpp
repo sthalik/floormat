@@ -611,7 +611,7 @@ void test_hole_pass_modes()
         (void)w.make_object<hole>(w.make_id(), pos, hp3);
 
         const auto e = entry_at(c, ctr);
-        fm_assert(e && e->type == (u64)collision_type::scenery && e->pass == (u64)pass_mode::shoot_through);
+        fm_assert(e && e->type == (u64)collision_type::object && e->pass == (u64)pass_mode::shoot_through);
         fm_assert(!passable_at(c, ctr));
         const auto s = entry_at(c, ctr - Vector2{12, 0});
         fm_assert(s && s->pass == (u64)pass_mode::blocked);
@@ -637,9 +637,9 @@ void test_hole_pass_modes()
         if (p == pass_mode::pass)
             fm_assert(!e);
         else
-            fm_assert(e && e->type == (u64)collision_type::scenery && e->pass == (u64)p);
+            fm_assert(e && e->type == (u64)collision_type::object && e->pass == (u64)p);
         const auto s = entry_at(c, ctr - Vector2{12, 0});
-        fm_assert(s && s->type == (u64)collision_type::scenery && s->pass == (u64)p);
+        fm_assert(s && s->type == (u64)collision_type::object && s->pass == (u64)p);
         u32 pieces = 0;
         const auto min = ctr - Vector2{32}, max = ctr + Vector2{32};
         c.rtree()->Search(min.data(), max.data(), [&](object_id, const chunk::RTree::Rect&) {

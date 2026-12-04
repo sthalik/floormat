@@ -272,7 +272,7 @@ bool chunk::_bbox_for_scenery(const object& s, local_coords local, Vector2b offs
                               Vector2b bbox_offset, Vector2ub bbox_size, bbox& value) noexcept
 {
     auto [start, end] = scenery_tile(local, offset, bbox_offset, bbox_size);
-    auto id = make_id_(collision_type::scenery, s.pass, s.id);
+    auto id = make_id_(collision_type::object, s.pass, s.id);
     value = { .data = id, .pos = { start, end } };
     return Vector2ui(bbox_size).product() > 0;
 }
@@ -415,7 +415,7 @@ void chunk::_replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0
     const auto append_entries_within = [&](const RTree& t, const Range2Di& r) {
         t.Search(r.min(), r.max(), [&](object_id data, const RTree::Rect& rect) {
             const auto e = std::bit_cast<collision_data>(data);
-            if (e.type == (u64)collision_type::scenery && e.id == id)
+            if (e.type == (u64)collision_type::object && e.id == id)
                 arrayAppend(entries, Grid::detail::rtree_entry{Range2Di{rect}, data});
             return true;
         });
