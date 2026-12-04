@@ -104,7 +104,7 @@ void test_world_ensure_passability()
     for (auto ch : wall_chunks)
         fm_assert(w.at(ch)->is_passability_modified());
     for (auto ch : scenery_chunks)
-        fm_assert(w.at(ch)->is_passability_modified());
+        fm_assert(!w.at(ch)->is_passability_modified());
 
     w.ensure_passability();
     assert_no_chunk_passability_modified(w);

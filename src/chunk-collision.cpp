@@ -282,20 +282,26 @@ bool chunk::_bbox_for_scenery(const object& s, bbox& value) noexcept
     return _bbox_for_scenery(s, s.coord.local(), s.offset, s.bbox_offset, s.bbox_size, value);
 }
 
-void chunk::_remove_bbox_static_(const bptr<object>& e)
+void chunk::_remove_bbox_static(const bptr<object>& e)
 {
     if (e->updates_passability())
         e->mark_modified_with_neighbors();
-    else
+    // A rebuild would read _objects, which still holds e.
+    else if (_pass_modified)
         mark_passability_modified();
+    else if (bbox x; _bbox_for_scenery(*e, x))
+        _replace_bbox_static_in_place(x, x, true, false);
 }
 
-void chunk::_add_bbox_static_(const bptr<object>& e)
+void chunk::_add_bbox_static(const bptr<object>& e)
 {
     if (e->updates_passability())
         e->mark_modified_with_neighbors();
-    else
+    // A rebuild would read _objects, which doesn't hold e yet.
+    else if (_pass_modified)
         mark_passability_modified();
+    else if (bbox x; _bbox_for_scenery(*e, x))
+        _replace_bbox_static_in_place(x, x, false, true);
 }
 
 void chunk::_rtree_remove(RTree& t, const bbox& x)
@@ -325,12 +331,6 @@ void chunk::_remove_bbox_dynamic(const bbox& x)
     //Debug{} << "bbox <<< dynamic" << x.data.pass << x.data.data << x.start << x.end << _rtree->Count();
 }
 
-void chunk::_remove_bbox_static(const bptr<object>& e, [[maybe_unused]] const bbox& x)
-{
-    _remove_bbox_static_(e);
-    //Debug{} << "bbox <<< static " << x.data.pass << x.data.data << x.start << x.end << _rtree->Count();
-}
-
 void chunk::_add_bbox_dynamic(const bbox& x)
 {
     fm_assert(!_world->is_thread_pool_running() || _world->running_job_kind() == job_kind::rebuild_rtrees);
@@ -338,104 +338,97 @@ void chunk::_add_bbox_dynamic(const bbox& x)
     //Debug{} << "bbox >>> dynamic" << x.data.pass << x.data.data << x.start << x.end << _rtree->Count();
 }
 
-void chunk::_add_bbox_static(const bptr<object>& e, [[maybe_unused]]const bbox& x)
-{
-    _add_bbox_static_(e);
-    //Debug{} << "bbox >>> static " << x.data.pass << x.data.data << x.start << x.end << _rtree->Count();
-}
-
-template<bool Dynamic>
-void chunk::_replace_bbox_impl(const bptr<object>& e, const bbox& x0, const bbox& x1, bool b0, bool b1)
-{
-    // the static branch only sets dirty flags, and one of them lands on the neighbor
-    // chunks, which _pass_modified doesn't cover. Same reasoning as add_object_pre().
-    if constexpr(Dynamic)
-        if (_pass_modified)
-            return;
-
-    unsigned i = (unsigned)b1 << 1 | (unsigned)b0 << 0;
-    CORRADE_ASSUME(i < 4u); (void)0;
-
-    switch (i)
-    {
-    case 1 << 1 | 1 << 0:
-        if (x1 == x0)
-            return;
-        if constexpr(Dynamic)
-        {
-            fm_assert(!_world->is_thread_pool_running());
-            _rtree_move(*_rtree, x0, x1);
-        }
-        else
-        {
-            _remove_bbox_static(e, x0);
-            _add_bbox_static(e, x1);
-        }
-        return;
-    case 1 << 1 | 0 << 0:
-        if constexpr(Dynamic)
-            _add_bbox_dynamic(x1);
-        else
-            _add_bbox_static(e, x1);
-        return;
-    case 0 << 1 | 1 << 0:
-        if constexpr(Dynamic)
-            _remove_bbox_dynamic(x0);
-        else
-            _remove_bbox_static(e, x0);
-        return;
-    case 0 << 1 | 0 << 0:
-        return;
-    default:
-        break;
-    }
-    fm_assert(false);
-}
-
 void chunk::_replace_bbox_dynamic(const bbox& x0, const bbox& x, bool b0, bool b)
 {
-    _replace_bbox_impl<true>(nullptr, x0, x, b0, b);
+    // While _pass_modified is set, the next rtree() call rebuilds the index.
+    if (!_pass_modified)
+    {
+        if (b0 && b && x0 != x)
+        {
+            fm_assert(!_world->is_thread_pool_running());
+            _rtree_move(*_rtree, x0, x);
+        }
+        else if (b0 && !b)
+            _remove_bbox_dynamic(x0);
+        else if (!b0 && b)
+            _add_bbox_dynamic(x);
+    }
 }
 
 void chunk::_replace_bbox_static(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b)
 {
-    _replace_bbox_impl<false>(e, x0, x, b0, b);
+    if (b0 != b || b && x0 != x)
+    {
+        if (e->updates_passability())
+            e->mark_modified_with_neighbors();
+        else
+            _replace_bbox_static_in_place(x0, x, b0, b);
+    }
 }
 
 void chunk::_replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0, bool b)
 {
     fm_assert(!_world->is_thread_pool_running());
     fm_debug_assert(b0 || b);
-    _pass_gen_without_marking_grids = _world->next_pass_gen();
-
-    auto& entries = _world->_rtree_entries_of_changed_object;
-    arrayClear(entries);
-    const auto id = x.data.id;
-    // A hole cuts the object's collider into pieces within its rect, each with the object's id.
-    const auto append_entries_within = [&](const RTree& t, const Range2Di& r) {
-        t.Search(r.min(), r.max(), [&](object_id data, const RTree::Rect& rect) {
-            const auto e = std::bit_cast<collision_data>(data);
-            if (e.type == (u64)collision_type::object && e.id == id)
-                arrayAppend(entries, Grid::detail::rtree_entry{Range2Di{rect}, data});
-            return true;
-        });
-    };
-    if (b0)
-        append_entries_within(*_rtree, x0.pos);
-    const auto num_old_entries = (u32)entries.size();
-    // While _pass_modified is set, the next rtree() call rebuilds the index from the object's new fields.
-    if (!_pass_modified)
+    // rtree() asserts that the objects are sorted.
+    if (!_objects._sorted) [[unlikely]]
+        mark_passability_modified();
+    else
     {
-        for (auto i = 0u; i < num_old_entries; i++)
-            _rtree->Remove(RTree::Rect{entries[i].rect}, entries[i].data);
+        _pass_gen_without_marking_grids = _world->next_pass_gen();
+
+        auto& entries = _world->_rtree_entries_of_changed_object;
+        arrayClear(entries);
+        const auto type = x.data.type, id = x.data.id;
+        // A hole cuts the collider into pieces within its rect, each with the collider's type and id.
+        const auto append_entries_within = [&](const RTree& t, const Range2Di& r) {
+            t.Search(r.min(), r.max(), [&](object_id data, const RTree::Rect& rect) {
+                const auto e = std::bit_cast<collision_data>(data);
+                if (e.type == type && e.id == id)
+                    arrayAppend(entries, Grid::detail::rtree_entry{Range2Di{rect}, data});
+                return true;
+            });
+        };
+        if (b0)
+            append_entries_within(*_rtree, x0.pos);
+        const auto num_old_entries = (u32)entries.size();
+        if (!_pass_modified)
+        {
+            for (auto i = 0u; i < num_old_entries; i++)
+                _rtree->Remove(RTree::Rect{entries[i].rect}, entries[i].data);
+            if (b)
+            {
+                auto min_pass = pass_mode(x.data.pass);
+                if (type == (u64)collision_type::geometry)
+                    min_pass = pass_mode((unsigned)min_pass + 1);
+                filter_bbox_through_holes(*_rtree, *_hole_rtree, std::bit_cast<object_id>(x.data),
+                                          Range2D{x.pos}, min_pass, _hole_rtree->Count() != 0);
+            }
+        }
         if (b)
-            filter_bbox_through_holes(*_rtree, *_hole_rtree, std::bit_cast<object_id>(x.data), Range2D{x.pos},
-                                      pass_mode(x.data.pass), _hole_rtree->Count() != 0);
+            append_entries_within(*rtree(), x.pos);
+        Grid::detail::update_grids_in_place(*_world, _coord, entries.prefix(num_old_entries),
+                                            entries.exceptPrefix(num_old_entries));
     }
-    if (b)
-        append_entries_within(*rtree(), x.pos);
-    Grid::detail::update_grids_in_place(*_world, _coord, entries.prefix(num_old_entries),
-                                        entries.exceptPrefix(num_old_entries));
+}
+
+void chunk::set_ground(local_coords pos, const tile_image_proto& img)
+{
+    const auto i = pos.to_index();
+    const auto* atlas0 = ground_atlas_at(i);
+    const auto pass0 = atlas0 ? atlas0->pass_mode() : pass_mode::pass;
+    const auto pass = img.atlas ? img.atlas->pass_mode() : pass_mode::pass;
+    operator[](i).ground() = img;
+    _ground_modified = true;
+    _maybe_empty = true;
+    if (pass0 != pass)
+    {
+        const auto [min, max] = whole_tile(i);
+        const auto tile = Range2Di{Vector2i{min}, Vector2i{max}};
+        const auto x0 = bbox{make_id_(collision_type::geometry, pass0, i+1), tile};
+        const auto x = bbox{make_id_(collision_type::geometry, pass, i+1), tile};
+        _replace_bbox_static_in_place(x0, x, pass0 != pass_mode::pass, pass != pass_mode::pass);
+    }
 }
 
 void chunk::_replace_bbox_(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b, bool upd)

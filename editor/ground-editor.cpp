@@ -171,10 +171,7 @@ tile_image_proto ground_editor::get_selected()
 
 void ground_editor::place_tile(world& w, global_coords pos, const tile_image_proto& img)
 {
-    auto& c = w[pos.chunk3()];
-    auto t = c[pos.local()];
-    c.mark_ground_modified();
-    t.ground() = img;
+    w[pos.chunk3()].set_ground(pos.local(), img);
 }
 
 auto ground_editor::check_snap(int mods) const -> editor_snap_mode
