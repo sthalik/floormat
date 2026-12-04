@@ -3,7 +3,7 @@
 namespace floormat {
 
 enum class collision_type : unsigned char {
-    none, object, scenery, geometry,
+    none, scenery, geometry,
 };
 
 constexpr inline usize collision_data_BITS = 60;
