@@ -3317,7 +3317,7 @@ Array<rtree_entry> door_rtree_entries(door_scenery& door)
     const auto lo = Vector2{-2*(float)chunk_size_xy}, hi = Vector2{3*(float)chunk_size_xy};
     door.chunk().rtree()->Search(lo.data(), hi.data(), [&](object_id data, const chunk::RTree::Rect& r) {
         const auto x = std::bit_cast<collision_data>(data);
-        if (x.type == (u64)collision_type::scenery && x.id == door.id)
+        if (x.type == (u64)collision_type::object && x.id == door.id)
             arrayAppend(entries, rtree_entry{Range2Di{r}, data});
         return true;
     });

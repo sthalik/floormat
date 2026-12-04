@@ -120,8 +120,7 @@ bool visit_colliders(const chunk* c0, const std::array<const chunk*, 8>& neighbo
 
 path_search_continue without_critters(const chunk& self, collision_data data)
 {
-    // 'scenery' covers all object types here, including critters
-    if (data.type == (u64)collision_type::scenery)
+    if (data.type == (u64)collision_type::object)
     {
         auto obj = self.world().find_object(data.id);
         fm_assert(obj);
@@ -143,7 +142,7 @@ bool is_dynamic_object(const object& o)
 
 bool is_dynamic_object(const chunk& c, collision_data x)
 {
-    if (x.type != (u64)collision_type::scenery)
+    if (x.type != (u64)collision_type::object)
         return false;
     const auto* obj = c.world().find_object(x.id);
     fm_assert(obj);
