@@ -66,12 +66,12 @@ public:
     chunk(chunk&&) noexcept = delete;
     chunk& operator=(chunk&&) noexcept = delete;
 
+    void set_ground(local_coords pos, const tile_image_proto& img);
     void mark_ground_modified() noexcept;
     void mark_walls_modified() noexcept;
     void mark_scenery_modified() noexcept;
     void mark_passability_modified() noexcept;
-    /// @brief Call after a critter is added, removed, moved, turned or changes pass mode. Scenery calls
-    /// mark_passability_modified() instead, except in object::set_bbox_in_place().
+    /// @brief Call after a critter is added, removed, moved, turned or changes pass mode.
     void mark_objects_modified() noexcept;
     /// Call on each neighbour of a chunk whose hole changed. It marks no grid, so that chunk also needs
     /// mark_walls_modified().
@@ -95,7 +95,7 @@ public:
     u64 pass_gen() const noexcept;
     /// @return The world::next_pass_gen() stamp of the last mark_objects_modified(), or 0 before the first.
     u64 objects_gen() const noexcept;
-    /// @return The stamp of the last mark_modified_by_neighbor(), object::set_bbox_in_place() or world::collect()
+    /// @return The last stamp of mark_modified_by_neighbor(), _replace_bbox_static_in_place() or world::collect()
     /// deleting a chunk within 2, or 0. Only world::max_pass_gen() and max_collider_gen() read it.
     u64 pass_gen_without_marking_grids() const noexcept;
     RTree* rtree() noexcept;
@@ -181,18 +181,16 @@ private:
     static void _rtree_move(RTree& t, const bbox& x0, const bbox& x1);
 
     void _remove_bbox_dynamic(const bbox& x);
-    void _remove_bbox_static(const bptr<object>& e, const bbox& x);
-    void _remove_bbox_static_(const bptr<object>& e);
+    void _remove_bbox_static(const bptr<object>& e);
 
     void _add_bbox_dynamic(const bbox& x);
-    void _add_bbox_static(const bptr<object>& e, const bbox& x);
-    void _add_bbox_static_(const bptr<object>& e);
+    void _add_bbox_static(const bptr<object>& e);
 
-    template<bool Dynamic> void _replace_bbox_impl(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b);
     void _replace_bbox_(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b, bool upd);
     void _replace_bbox_dynamic(const bbox& x0, const bbox& x, bool b0, bool b);
     void _replace_bbox_static(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b);
-    // b0 and b are what _bbox_for_scenery() returned for x0 and x, at least one of them true.
+    // b0 is true when x0 is a collider, b when x is, and one of them must be. While _pass_modified is set, the
+    // chunk's objects and tiles must already hold x, since rtree() rebuilds from them.
     void _replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0, bool b);
 
 };
