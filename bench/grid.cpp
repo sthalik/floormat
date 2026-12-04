@@ -17,6 +17,7 @@
 #include "src/tile-image.hpp"
 #include "src/tile-defs.hpp"
 #include "loader/loader.hpp"
+#include "loader/scenery-cell.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/function-view.hpp"
 #include "compat/nanosecond.hpp"
@@ -416,12 +417,25 @@ BENCHMARK(Cover_Find_Read_Only)->Apply(find_args)->Unit(benchmark::kMicrosecond)
 BENCHMARK(Cover_Find_Octants)->Apply(find_args)->Unit(benchmark::kMillisecond);
 BENCHMARK(Cover_Find_Fresh)->Apply(find_args)->Unit(benchmark::kMillisecond);
 
-// Reads every grid that mark_grids_stale() marks for the door's chunk, all 32 octants of each cover grid included.
-void Grids_After_Door_Swing(benchmark::State& state)
+struct cover_world_5x5
 {
-    auto w = world();
+    world w;
     chunk* chunks_3x3[9];
     chunk* chunks_5x5[25];
+    Pass::Pool pass_pool;
+    Grid::Object::Pool object_pool;
+    Pass::Pool shoot_through_pool;
+    Optional<Grid::Cover::Pool> cover_pool;
+
+    cover_world_5x5(u32 div_size, bool has_cover_grids);
+    void build_grids_and_octants();
+};
+
+cover_world_5x5::cover_world_5x5(u32 div_size, bool has_cover_grids):
+    pass_pool{Pass::Params{div_size, pass_mode::pass}},
+    object_pool{pass_pool},
+    shoot_through_pool{Pass::Params{div_size, pass_mode::shoot_through}}
+{
     u32 num_chunks_3x3 = 0, num_chunks_5x5 = 0;
     for (i16 y = -2; y <= 2; y++)
         for (i16 x = -2; x <= 2; x++)
@@ -432,39 +446,42 @@ void Grids_After_Door_Swing(benchmark::State& state)
             if (Math::abs(x) <= 1 && Math::abs(y) <= 1)
                 chunks_3x3[num_chunks_3x3++] = &c;
         }
+    if (has_cover_grids)
+        cover_pool.emplace(Grid::Cover::Params{div_size}, shoot_through_pool);
+}
+
+void cover_world_5x5::build_grids_and_octants()
+{
+    for (auto* c : chunks_3x3)
+    {
+        auto pass_grid = pass_pool[*c];
+        pass_grid.build_if_stale();
+        auto object_grid = object_pool[*c];
+        object_grid.build_if_stale();
+    }
+    if (cover_pool)
+        for (auto* c : chunks_5x5)
+        {
+            auto cover_grid = (*cover_pool)[*c];
+            cover_grid.build_if_stale();
+            for (auto k = 0u; k < Grid::Cover::octant_count; k++)
+                (void)cover_grid.ensure_octant(k);
+        }
+}
+
+// Reads every grid that mark_grids_stale() marks for the door's chunk, all 32 octants of each cover grid included.
+void Grids_After_Door_Swing(benchmark::State& state)
+{
+    cover_world_5x5 cw{(u32)state.range(0), state.range(1) != 0};
+    auto& w = cw.w;
     auto proto = loader.scenery("door1");
     proto.pass = pass_mode::blocked;
     proto.frame = (u16)(proto.atlas->info().nframes - 1);
     const auto door_object = w.make_scenery(w.make_id(), {chunk_coords_{0, 0, 0}, {8, 5}}, move(proto));
     auto& door = static_cast<door_scenery&>(*door_object);
 
-    const auto div_size = (u32)state.range(0);
-    Pass::Pool pass_pool{Pass::Params{div_size, pass_mode::pass}};
-    Grid::Object::Pool object_pool{pass_pool};
-    Pass::Pool shoot_through_pool{Pass::Params{div_size, pass_mode::shoot_through}};
-    Optional<Grid::Cover::Pool> cover_pool;
-    if (state.range(1))
-        cover_pool.emplace(Grid::Cover::Params{div_size}, shoot_through_pool);
-
-    const auto build_grids_and_octants = [&] {
-        for (auto* c : chunks_3x3)
-        {
-            auto pass_grid = pass_pool[*c];
-            pass_grid.build_if_stale();
-            auto object_grid = object_pool[*c];
-            object_grid.build_if_stale();
-        }
-        if (cover_pool)
-            for (auto* c : chunks_5x5)
-            {
-                auto cover_grid = (*cover_pool)[*c];
-                cover_grid.build_if_stale();
-                for (auto k = 0u; k < Grid::Cover::octant_count; k++)
-                    (void)cover_grid.ensure_octant(k);
-            }
-    };
-    build_grids_and_octants();
-    const auto octant_fills_before = cover_pool ? cover_pool->octant_fills() : 0u;
+    cw.build_grids_and_octants();
+    const auto octant_fills_before = cw.cover_pool ? cw.cover_pool->octant_fills() : 0u;
     const auto frame_duration = door.atlas->frame_duration();
     for (auto _ : state)
     {
@@ -473,17 +490,73 @@ void Grids_After_Door_Swing(benchmark::State& state)
         do
         {
             door.update(door_object, i, frame_duration);
-            build_grids_and_octants();
+            cw.build_grids_and_octants();
         }
         while (door.active);
     }
-    if (cover_pool)
+    if (cw.cover_pool)
         state.counters["octant_fills"] = benchmark::Counter(
-            (double)(cover_pool->octant_fills() - octant_fills_before), benchmark::Counter::kAvgIterations);
+            (double)(cw.cover_pool->octant_fills() - octant_fills_before), benchmark::Counter::kAvgIterations);
 }
 
 BENCHMARK(Grids_After_Door_Swing)
     ->ArgNames({"div", "cover"})->ArgsProduct({{16, 8}, {0, 1}})->Unit(benchmark::kMicrosecond);
+
+// Each iteration puts the objects on other tiles, so that the branch predictor can't learn a single input.
+// An object on a tile that make_cover_chunk() already blocked would change no grid.
+void Grids_After_Adding_And_Removing_Scenery(benchmark::State& state)
+{
+    cover_world_5x5 cw{(u32)state.range(0), state.range(1) != 0};
+    auto& w = cw.w;
+    scenery_proto proto;
+    proto.atlas     = loader.invalid_scenery_atlas().proto->atlas;
+    proto.subtype   = generic_scenery_proto{};
+    proto.bbox_size = {24, 24};
+    proto.pass      = pass_mode::blocked;
+
+    constexpr auto ch = chunk_coords_{0, 0, 0};
+    local_coords free_tiles[TILE_COUNT];
+    u32 num_free_tiles = 0;
+    for (auto j = 0u; j < TILE_MAX_DIM; j++)
+        for (auto i = 0u; i < TILE_MAX_DIM; i++)
+        {
+            const auto pt = point{ch, local_coords{i, j}, {}};
+            const auto min = Vector2(pt.intra().center_shifted() - Vector2i(proto.bbox_size)/2);
+            if (Search::is_passable(w, ch, Range2D::fromSize(min, Vector2(proto.bbox_size))))
+                free_tiles[num_free_tiles++] = local_coords{i, j};
+        }
+    fm_assert(num_free_tiles > 0);
+
+    const auto num_objects = (u32)state.range(2);
+    bptr<scenery> objects[16];
+    fm_assert(num_objects <= std::size(objects));
+    u32 iteration = 0;
+    const auto add_and_remove_objects = [&] {
+        for (auto k = 0u; k < num_objects; k++)
+        {
+            const auto tile = free_tiles[(iteration*37 + k*11) % num_free_tiles];
+            objects[k] = w.make_scenery(w.make_id(), {ch, tile}, scenery_proto{proto});
+        }
+        cw.build_grids_and_octants();
+        for (auto k = num_objects; k-- > 0; )
+            objects[k]->chunk().remove_object(*objects[k], objects[k]->index());
+        cw.build_grids_and_octants();
+        iteration++;
+    };
+
+    cw.build_grids_and_octants();
+    add_and_remove_objects();
+    const auto octant_fills_before = cw.cover_pool ? cw.cover_pool->octant_fills() : 0u;
+    for (auto _ : state)
+        add_and_remove_objects();
+    if (cw.cover_pool)
+        state.counters["octant_fills"] = benchmark::Counter(
+            (double)(cw.cover_pool->octant_fills() - octant_fills_before), benchmark::Counter::kAvgIterations);
+}
+
+BENCHMARK(Grids_After_Adding_And_Removing_Scenery)
+    ->ArgNames({"div", "cover", "objects"})->ArgsProduct({{16, 8}, {0, 1}, {1, 16}})
+    ->Unit(benchmark::kMicrosecond);
 
 } // namespace
 
