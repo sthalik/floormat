@@ -171,10 +171,11 @@ void object::teleport_to(usize& i, global_coords coord_, Vector2b offset_, rotat
 
     if (coord_.chunk3() == coord.chunk3())
     {
-        c->_replace_bbox_(eʹ, bb0, bb1, b0, b1, upd_pass);
         non_const(coord) = coord_;
         set_bbox_(offset_, bb_offset, bb_size, pass);
         non_const(r) = new_r;
+        // A rebuild in _replace_bbox_() reads the new fields.
+        c->_replace_bbox_(eʹ, bb0, bb1, b0, b1, upd_pass);
         if (!dyn)
         {
             c->mark_scenery_modified();
@@ -311,29 +312,12 @@ void object::set_bbox(Vector2b offset_, Vector2b bb_offset_, Vector2ub bb_size_,
         c->mark_objects_modified();
         c->_replace_bbox_dynamic(bb0, bb, b0, b);
     }
-    else if (!is_virtual())
-        c->mark_passability_modified();
+    else if (!is_virtual() && (b0 || b))
+        c->_replace_bbox_static_in_place(bb0, bb, b0, b);
     if (!c->are_walls_modified() && upd_walls)
         c->mark_walls_modified();
     if (!dyn && !is_virtual())
         c->mark_scenery_modified();
-}
-
-void object::set_bbox_in_place(Vector2b offset_, Vector2b bb_offset_, Vector2ub bb_size_, pass_mode pass_)
-{
-    fm_assert(_type == object_type::scenery);
-    bb_offset_ = clamp_bbox_offset(bb_offset_);
-    if (offset_ != offset || bb_offset_ != bbox_offset || bb_size_ != bbox_size || pass_ != pass)
-    {
-        chunk::bbox bb0, bb;
-        const bool b0 = c->_bbox_for_scenery(*this, bb0);
-        set_bbox_(offset_, bb_offset_, bb_size_, pass_);
-        const bool b = c->_bbox_for_scenery(*this, bb);
-        if (b0 || b)
-            c->_replace_bbox_static_in_place(bb0, bb, b0, b);
-        if (!is_dynamic())
-            c->mark_scenery_modified();
-    }
 }
 
 const class chunk& object::chunk() const { return *c; }

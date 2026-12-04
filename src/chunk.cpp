@@ -171,8 +171,6 @@ void chunk::add_object_pre(const bptr<object>& e)
     const bool upd_walls = e->updates_walls();
     if (!dyn)
         mark_scenery_modified();
-    // the static path isn't gated on _pass_modified because it only sets dirty flags,
-    // and one of them lands on the neighbor chunks
     if (Search::is_dynamic_object(*e))
     {
         if (bbox bb; !_pass_modified && _bbox_for_scenery(*e, bb)) [[likely]]
@@ -180,7 +178,7 @@ void chunk::add_object_pre(const bptr<object>& e)
         mark_objects_modified();
     }
     else if (!e->is_virtual() || upd_passability)
-        _add_bbox_static_(e);
+        _add_bbox_static(e);
     if (upd_walls && !_walls_modified)
         mark_walls_modified();
 }
@@ -225,7 +223,7 @@ void chunk::remove_object(const object& e, usize i)
         mark_objects_modified();
     }
     else if (!e.is_virtual() || upd_passability)
-        _remove_bbox_static_(eʹ);
+        _remove_bbox_static(eʹ);
     if (upd_walls && !_walls_modified)
         mark_walls_modified();
 
