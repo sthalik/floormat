@@ -1,6 +1,9 @@
 #include "json-helper.hpp"
+#include "compat/assert.hpp"
+#include "compat/atomic.hpp"
 #include "compat/exception.hpp"
 #include "compat/strerror.hpp"
+#include "compat/thread-id.hpp"
 #include <concepts>
 #include <fstream>
 
@@ -9,6 +12,16 @@ namespace floormat {
 constinit never_destroyed<slab::memory_resource<json_tag>> json_memory_resource;
 
 namespace {
+
+constinit volatile u64 first_caller_thread_id = 0;
+
+void assert_on_first_caller_thread()
+{
+    const u64 id = curthread_id();
+    u64 expected = 0;
+    if (!atomic_compare_exchange(&first_caller_thread_id, expected, id, memory_order::relaxed) && expected != id)
+        fm_abort("json_helper called from two threads, but json_memory_resource is single_threaded");
+}
 
 template<std::derived_from<std::basic_ios<char>> T, std::ios_base::openmode mode>
 T open_stream(StringView filename)
@@ -29,6 +42,7 @@ T open_stream(StringView filename)
 
 auto json_helper::from_json_(StringView filename) noexcept(false) -> nlohmann_json
 {
+    assert_on_first_caller_thread();
     nlohmann_json j;
     auto s = open_stream<std::ifstream, std::ios_base::in>(filename);
     s >> j;
@@ -42,6 +56,7 @@ auto json_helper::from_json_(StringView filename) noexcept(false) -> nlohmann_js
 
 void json_helper::to_json_(const nlohmann_json& j, StringView filename) noexcept(false)
 {
+    assert_on_first_caller_thread();
     auto s = open_stream<std::ofstream, std::ios_base::out | std::ios_base::binary>(filename);
     s << j.dump(2, ' ') << "\n";
     s.flush();
