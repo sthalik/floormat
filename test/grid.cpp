@@ -559,6 +559,7 @@ void test_chunk_pass_gen_monotonic_after_move_ctor()
     auto b = world(move(a));
     const auto old = max_pass_gen(b);
     auto& c = b[COORD];
+    c.ensure_passability();
     c.mark_passability_modified();
     fm_assert(c.pass_gen() > old);
 }
@@ -572,6 +573,7 @@ void test_chunk_pass_gen_monotonic_after_move_assign()
     b = move(a);
     const auto old = max_pass_gen(b);
     auto& c = b[COORD];
+    c.ensure_passability();
     c.mark_passability_modified();
     fm_assert(c.pass_gen() > old);
 }
@@ -2940,6 +2942,10 @@ void test_cover_grids_after_static_changes()
     });
     check("a west wall", [&] {
         w[COORD].set_wall_west({15, 6}, wall_proto());
+    });
+    check("a north wall after mark_modified_by_neighbor()", [&] {
+        w[COORD].mark_modified_by_neighbor();
+        w[COORD].set_wall_north({15, 12}, wall_proto());
     });
 
     auto p = scenery_proto(loader.scenery("chair4"));
