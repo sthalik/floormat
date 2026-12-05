@@ -36,7 +36,7 @@ class SpriteBatch;
 class chunk final
 {
 public:
-    template<typename Chunk> friend struct tile_ref_;
+    friend struct tile_ref;
     friend struct object;
     friend class world;
     friend struct Grid::detail::PoolBase;
@@ -45,16 +45,12 @@ public:
                                                     ArrayView<const Grid::detail::rtree_entry> old_entries,
                                                     ArrayView<const Grid::detail::rtree_entry> new_entries);
 
-    tile_ref operator[](usize idx) noexcept;
-    const_tile_ref operator[](usize idx) const noexcept;
-    tile_ref operator[](local_coords xy) noexcept;
-    const_tile_ref operator[](local_coords xy) const noexcept;
+    tile_ref operator[](usize idx) const noexcept;
+    tile_ref operator[](local_coords xy) const noexcept;
 
     chunk_coords_ coord() const noexcept;
-    Optional<tile_ref> at_offset(local_coords pos, Vector2i off);
-    Optional<tile_ref> at_offset(tile_ref r, Vector2i off);
-    Optional<const_tile_ref> at_offset(local_coords pos, Vector2i off) const;
-    Optional<const_tile_ref> at_offset(const_tile_ref r, Vector2i off) const;
+    Optional<tile_ref> at_offset(local_coords pos, Vector2i off) const;
+    Optional<tile_ref> at_offset(tile_ref r, Vector2i off) const;
 
     bool empty() const noexcept;
     bool empty(bool force) noexcept;
@@ -139,6 +135,8 @@ public:
         std::array<bptr<wall_atlas>, 2*TILE_COUNT> atlases;
         std::array<variant_t, 2*TILE_COUNT> variants;
     };
+
+    void set_tiles(Pointer<ground_stuff>&& ground, Pointer<wall_stuff>&& walls);
 
 private:
     SpriteList scenery_static_mesh;

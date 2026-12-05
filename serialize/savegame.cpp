@@ -1285,30 +1285,30 @@ ok:
         fm_soft_assert(z >= chunk_z_min && z <= chunk_z_max);
         auto& c = w[chunk_coords_{x, y, z}];
 
+        auto ground = Pointer<chunk::ground_stuff>{InPlaceInit};
+        auto walls = Pointer<chunk::wall_stuff>{InPlaceInit};
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<atlasid>([&](u32 t, u32 id) {
-                c.set_ground(t, { get_atlas_pair(id, atlas_type::ground).ground, (variant_t)-1 });
+                ground->atlases[t] = get_atlas_pair(id, atlas_type::ground).ground;
+                ground->variants[t] = (variant_t)-1;
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<atlasid>([&](u32 t, u32 id) {
-                c.set_wall_north(t, { get_atlas_pair(id, atlas_type::wall).wall, (variant_t)-1 });
+                walls->atlases[t*2+0] = get_atlas_pair(id, atlas_type::wall).wall;
+                walls->variants[t*2+0] = (variant_t)-1;
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<atlasid>([&](u32 t, u32 id) {
-                c.set_wall_west(t, { get_atlas_pair(id, atlas_type::wall).wall, (variant_t)-1 });
+                walls->atlases[t*2+1] = get_atlas_pair(id, atlas_type::wall).wall;
+                walls->variants[t*2+1] = (variant_t)-1;
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
-            deserialize_tile_part<variant_t>([&](u32 t, variant_t id) {
-                c.set_ground(t, { c[t].ground_atlas(), id });
-            }, i, r);
+            deserialize_tile_part<variant_t>([&](u32 t, variant_t id) { ground->variants[t] = id; }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
-            deserialize_tile_part<variant_t>([&](u32 t, variant_t id) {
-                c.set_wall_north(t, { c[t].wall_north_atlas(), id });
-            }, i, r);
+            deserialize_tile_part<variant_t>([&](u32 t, variant_t id) { walls->variants[t*2+0] = id; }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
-            deserialize_tile_part<variant_t>([&](u32 t, variant_t id) {
-                c.set_wall_west(t, { c[t].wall_west_atlas(), id });
-            }, i, r);
+            deserialize_tile_part<variant_t>([&](u32 t, variant_t id) { walls->variants[t*2+1] = id; }, i, r);
+        c.set_tiles(move(ground), move(walls));
 
         deserialize_objects_(c, r);
     }

@@ -5,7 +5,6 @@
 #include "spatial-index.h"
 #include "grid.hpp"
 #include "ground-atlas.hpp"
-#include "compat/non-const.hpp"
 #include <cr/Optional.h>
 #include <utility>
 
@@ -38,23 +37,12 @@ bool chunk::empty(bool force) noexcept
 
 ground_atlas* chunk::ground_atlas_at(usize i) const noexcept { return _ground ? _ground->atlases[i].get() : nullptr; }
 
-tile_ref chunk::operator[](usize idx) noexcept { return { *this, u8(idx) }; }
-const_tile_ref chunk::operator[](usize idx) const noexcept { return { *this, u8(idx) }; }
-tile_ref chunk::operator[](local_coords xy) noexcept { return operator[](xy.to_index()); }
-const_tile_ref chunk::operator[](local_coords xy) const noexcept { return operator[](xy.to_index()); }
+tile_ref chunk::operator[](usize idx) const noexcept { return { *this, u8(idx) }; }
+tile_ref chunk::operator[](local_coords xy) const noexcept { return operator[](xy.to_index()); }
 
 chunk_coords_ chunk::coord() const noexcept { return _coord; }
 
-Optional<tile_ref> chunk::at_offset(local_coords pos, Vector2i off)
-{
-    if (auto r = std::as_const(*this).at_offset(pos, off))
-        return tile_ref{non_const(r->chunk()), u8(r->index())};
-    return NullOpt;
-}
-
-Optional<tile_ref> chunk::at_offset(tile_ref r, Vector2i off) { return at_offset(local_coords{r.index()}, off); }
-
-Optional<const_tile_ref> chunk::at_offset(local_coords pos, Vector2i off) const
+Optional<tile_ref> chunk::at_offset(local_coords pos, Vector2i off) const
 {
     const auto coord = global_coords{_coord, pos};
     const auto coord2 = coord + off;
@@ -69,7 +57,7 @@ Optional<const_tile_ref> chunk::at_offset(local_coords pos, Vector2i off) const
     }
 }
 
-Optional<const_tile_ref> chunk::at_offset(const_tile_ref r, Vector2i off) const { return at_offset(local_coords{r.index()}, off); }
+Optional<tile_ref> chunk::at_offset(tile_ref r, Vector2i off) const { return at_offset(local_coords{r.index()}, off); }
 
 void chunk::mark_ground_modified() noexcept
 {
@@ -140,6 +128,14 @@ void chunk::mark_modified() noexcept
     _maybe_empty = true;
     mark_scenery_modified();
     mark_passability_modified();
+}
+
+void chunk::set_tiles(Pointer<ground_stuff>&& ground, Pointer<wall_stuff>&& walls)
+{
+    _ground = move(ground);
+    _walls = move(walls);
+    mark_ground_modified();
+    mark_walls_modified();
 }
 
 chunk::chunk(class world& w, chunk_coords_ ch) noexcept :

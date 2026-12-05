@@ -62,7 +62,7 @@ ArrayView<HoleData> find_wall_holes_in_world_coords(Array<HoleData>& output, chu
 {
     auto wall_bb = [&] -> Optional<Pair<Vector2, Vector2>> {
         auto tile = c[tile_pos];
-        const auto* atlas = !IsWest ? tile.wall_north_atlas().get() : tile.wall_west_atlas().get();
+        const auto* atlas = !IsWest ? tile.wall_north_atlas() : tile.wall_west_atlas();
         if (!atlas)
             return NullOpt;
         const auto d = (float)atlas->info().depth;
