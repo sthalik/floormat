@@ -144,6 +144,110 @@ constexpr bool test_returned_view()
 }
 static_assert(test_returned_view());
 
+struct times_ten
+{
+    constexpr int operator()(const int& x) const noexcept { return x * 10; }
+};
+
+template<typename T, typename F>
+struct counting_transform
+{
+    struct iterator
+    {
+        const T* p;
+        const F* f;
+        int* num_calls;
+
+        constexpr decltype(auto) operator*() const { ++*num_calls; return (*f)(*p); }
+        constexpr iterator& operator++() noexcept { ++p; return *this; }
+        constexpr bool operator==(const iterator& other) const noexcept { return p == other.p; }
+    };
+
+    const T* first;
+    const T* last;
+    F f;
+    int* num_calls;
+
+    constexpr iterator begin() const noexcept { return { first, &f, num_calls }; }
+    constexpr iterator end() const noexcept { return { last, &f, num_calls }; }
+};
+
+template<typename T, usize N, typename F>
+constexpr counting_transform<T, F> make_counting_transform(const T (&xs)[N], F f, int& num_calls)
+{
+    return { xs, xs + N, f, &num_calls };
+}
+
+template<typename P, typename R>
+constexpr inline bool is_filter_invocable = requires(P& p, R& r) { filter(p, r); };
+
+static_assert(is_filter_invocable<bool(*)(const int&), counting_transform<int, times_ten>>);
+static_assert(!is_filter_invocable<bool(*)(int&&), counting_transform<int, times_ten>>);
+
+constexpr int num_calls_filtering_values()
+{
+    const int xs[] = { 13, 17, 19, 23, 29 };
+    int num_calls = 0;
+    auto r = make_counting_transform(xs, times_ten{}, num_calls);
+    u64 code = 0;
+    for (int x : filter([](const int& y) { return y % 3 != 1; }, r))
+        code = code * 1000 + u64(x);
+    fm_assert(code == 170230290);
+    return num_calls;
+}
+static_assert(num_calls_filtering_values() == 5);
+
+constexpr int num_calls_filtering_references()
+{
+    const item items[] = { { 31, false }, { 37, false }, { 41, false }, { 43, false }, { 47, false } };
+    int num_calls = 0;
+    auto r = make_counting_transform(items, [](const item& x) -> const int& { return x.value; }, num_calls);
+    u32 n = 0;
+    for (const int& x : filter([](const int& y) { return y > 40; }, r))
+    {
+        fm_assert(&x == &items[n + 2].value);
+        n++;
+    }
+    fm_assert(n == 3);
+    return num_calls;
+}
+static_assert(num_calls_filtering_references() == 5);
+
+constexpr bool test_copy_dereferences_once()
+{
+    const item items[] = { { 53, false }, { 59, false }, { 61, false } };
+    int num_calls = 0;
+    auto r = make_counting_transform(items, [](const item& x) -> const int& { return x.value; }, num_calls);
+    auto v = filter([](const int& y) { return y > 55; }, r);
+    auto it = v.begin();
+    auto copied = it;
+    ++it;
+    return num_calls == 4 && &*copied == &items[1].value && &*it == &items[2].value;
+}
+static_assert(test_copy_dereferences_once());
+
+constexpr bool test_iterator_copies_over_enumerate()
+{
+    const int xs[] = { 53, 59, 61, 67, 71 };
+    auto v = filter([](const auto& e) { const auto& [i, x] = e; return x % 4 == 3; }, enumerate(xs));
+    auto is_at = [&xs](auto& iter, u32 index) { const auto& [i, x] = *iter; return i == index && &x == &xs[index]; };
+
+    auto it = v.begin();
+    auto copied = it;
+    ++it;
+    auto assigned = v.begin();
+    assigned = it;
+    ++it;
+    auto moved = move(it);
+    it = v.begin();
+    auto move_assigned = v.begin();
+    move_assigned = move(assigned);
+    assigned = v.begin();
+
+    return is_at(it, 1) && is_at(copied, 1) && is_at(assigned, 1) && is_at(moved, 4) && is_at(move_assigned, 3);
+}
+static_assert(test_iterator_copies_over_enumerate());
+
 void test_mutation()
 {
     int xs[] = { 13, 17, 19, 23 };
@@ -211,6 +315,21 @@ void test_move_only_predicate()
     fm_assert(sum == 47 + 53);
 }
 
+void test_move_only_values()
+{
+    const int xs[] = { 73, 79, 83, 89, 97 };
+    int num_calls = 0;
+    auto r = make_counting_transform(xs, [](const int& x) { return Pointer<int>{InPlaceInit, x}; }, num_calls);
+    u64 code = 0;
+    for (Pointer<int>& p : filter([](const Pointer<int>& q) { return *q % 3 == 1; }, r))
+    {
+        Pointer<int> moved = move(p);
+        code = code * 100 + u64(*moved);
+    }
+    fm_assert(code == 737997);
+    fm_assert(num_calls == 5);
+}
+
 } // namespace
 
 void Test::test_filter()
@@ -222,6 +341,7 @@ void Test::test_filter()
     test_temporary_predicate(xs);
     test_temporary_predicate(std::vector<int>{ 53, 59, 61, 67 });
     test_move_only_predicate();
+    test_move_only_values();
 }
 
 } // namespace floormat

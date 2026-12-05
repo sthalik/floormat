@@ -1,6 +1,8 @@
 #pragma once
 #include "range-access.hpp"
-#include "find-if.hpp"
+#include "inplace-array.hpp"
+#include "invoke.hpp"
+#include "assert.hpp"
 #include "defs.hpp"
 #include <concepts>
 #include <cr/Macros.h>
@@ -12,18 +14,43 @@ template<typename Pred, typename R> class view;
 
 struct sentinel {};
 
+template<typename V, typename R = iterator_reference_t<iterator_t<V>>>
+using predicate_argument_t = std::conditional_t<std::is_reference_v<R>, R, const std::remove_cv_t<R>&>;
+
+// operator++ stores the kept element or its address for operator*, so each element is dereferenced once.
+// Copy and move dereference their own _it, since a stashing iterator returns a reference into itself.
 template<typename V, typename P>
 class iterator
 {
     template<typename, typename> friend class view;
 
+    using reference = iterator_reference_t<iterator_t<V>>;
+    using element_storage_type = std::conditional_t<std::is_reference_v<reference>, std::remove_reference_t<reference>*,
+                                                    floormat::inplace_array<std::remove_cv_t<reference>, 1>>;
+
     iterator_t<V> _it;
     sentinel_t<V> _end;
     const P* _pred;
+    element_storage_type _element;
 
     constexpr iterator(V& v, const P& pred);
+    constexpr void skip_rejected_elements();
+    constexpr element_storage_type element_address() requires std::is_reference_v<reference>;
 
 public:
+    iterator(const iterator&) requires (!std::is_reference_v<reference>) = default;
+    constexpr iterator(const iterator& other)
+        requires std::is_reference_v<reference> && std::is_copy_constructible_v<iterator_t<V>>;
+    iterator(iterator&&) requires (!std::is_reference_v<reference>) = default;
+    constexpr iterator(iterator&& other)
+        requires std::is_reference_v<reference> && std::is_move_constructible_v<iterator_t<V>>;
+    iterator& operator=(const iterator&) requires (!std::is_reference_v<reference>) = default;
+    constexpr iterator& operator=(const iterator& other)
+        requires std::is_reference_v<reference> && std::is_copy_assignable_v<iterator_t<V>>;
+    iterator& operator=(iterator&&) requires (!std::is_reference_v<reference>) = default;
+    constexpr iterator& operator=(iterator&& other)
+        requires std::is_reference_v<reference> && std::is_move_assignable_v<iterator_t<V>>;
+
     constexpr CORRADE_ALWAYS_INLINE decltype(auto) operator*() noexcept;
     constexpr CORRADE_ALWAYS_INLINE decltype(auto) operator*() const noexcept;
     constexpr CORRADE_ALWAYS_INLINE iterator& operator++();
@@ -49,33 +76,119 @@ public:
     constexpr const predicate_type& pred() const noexcept;
     constexpr iterator<base_type, predicate_type> begin();
     constexpr iterator<const base_type, predicate_type> begin() const
-        requires std::predicate<const predicate_type&, iterator_reference_t<iterator_t<const base_type>>>;
+        requires std::predicate<const predicate_type&, predicate_argument_t<const base_type>>;
     constexpr sentinel end() const noexcept;
 };
 
 template<typename V, typename P>
 constexpr iterator<V, P>::iterator(V& v, const P& pred) :
-    _it{floormat::begin(v)}, _end{floormat::end(v)}, _pred{__builtin_addressof(pred)}
+    _it{floormat::begin(v)}, _end{floormat::end(v)}, _pred{__builtin_addressof(pred)}, _element{}
 {
-    _it = floormat::find_if(move(_it), _end, pred);
+    skip_rejected_elements();
+}
+
+template<typename V, typename P>
+constexpr void iterator<V, P>::skip_rejected_elements()
+{
+    if constexpr (std::is_reference_v<reference>)
+    {
+        for (; _it != _end; ++_it)
+        {
+            auto&& x = *_it;
+            if (invoke(*_pred, static_cast<predicate_argument_t<V>>(x)))
+            {
+                _element = __builtin_addressof(x);
+                break;
+            }
+        }
+    }
+    else
+    {
+        _element.clear();
+        for (; _it != _end; ++_it)
+        {
+            std::remove_cv_t<reference> x = *_it;
+            if (invoke(*_pred, static_cast<predicate_argument_t<V>>(x)))
+            {
+                _element.unchecked_emplace_back(move(x));
+                break;
+            }
+        }
+    }
+}
+
+template<typename V, typename P>
+constexpr auto iterator<V, P>::element_address() -> element_storage_type
+    requires std::is_reference_v<reference>
+{
+    if (_it != _end)
+    {
+        auto&& x = *_it;
+        return __builtin_addressof(x);
+    }
+    else
+        return nullptr;
+}
+
+template<typename V, typename P>
+constexpr iterator<V, P>::iterator(const iterator& other)
+    requires std::is_reference_v<reference> && std::is_copy_constructible_v<iterator_t<V>> :
+    _it{other._it}, _end{other._end}, _pred{other._pred}, _element{element_address()}
+{}
+
+template<typename V, typename P>
+constexpr iterator<V, P>::iterator(iterator&& other)
+    requires std::is_reference_v<reference> && std::is_move_constructible_v<iterator_t<V>> :
+    _it{move(other._it)}, _end{move(other._end)}, _pred{other._pred}, _element{element_address()}
+{}
+
+template<typename V, typename P>
+constexpr auto iterator<V, P>::operator=(const iterator& other) -> iterator&
+    requires std::is_reference_v<reference> && std::is_copy_assignable_v<iterator_t<V>>
+{
+    _it = other._it;
+    _end = other._end;
+    _pred = other._pred;
+    _element = element_address();
+    return *this;
+}
+
+template<typename V, typename P>
+constexpr auto iterator<V, P>::operator=(iterator&& other) -> iterator&
+    requires std::is_reference_v<reference> && std::is_move_assignable_v<iterator_t<V>>
+{
+    _it = move(other._it);
+    _end = move(other._end);
+    _pred = other._pred;
+    _element = element_address();
+    return *this;
 }
 
 template<typename V, typename P>
 constexpr decltype(auto) iterator<V, P>::operator*() noexcept
 {
-    return *_it;
+    fm_debug3_assert(_it != _end);
+    if constexpr (std::is_reference_v<reference>)
+        return static_cast<reference>(*_element);
+    else
+        return _element.front();
 }
 
 template<typename V, typename P>
 constexpr decltype(auto) iterator<V, P>::operator*() const noexcept
 {
-    return *_it;
+    fm_debug3_assert(_it != _end);
+    if constexpr (std::is_reference_v<reference>)
+        return static_cast<reference>(*_element);
+    else
+        return _element.front();
 }
 
 template<typename V, typename P>
 constexpr auto iterator<V, P>::operator++() -> iterator&
 {
-    _it = floormat::find_if(move(++_it), _end, *_pred);
+    ++_it;
+    skip_rejected_elements();
     return *this;
 }
 
@@ -115,7 +228,7 @@ constexpr auto view<Pred, R>::begin() -> iterator<base_type, predicate_type>
 
 template<typename Pred, typename R>
 constexpr auto view<Pred, R>::begin() const -> iterator<const base_type, predicate_type>
-    requires std::predicate<const predicate_type&, iterator_reference_t<iterator_t<const base_type>>>
+    requires std::predicate<const predicate_type&, predicate_argument_t<const base_type>>
 {
     return iterator<const base_type, predicate_type>{_base, pred()};
 }
@@ -139,7 +252,7 @@ namespace floormat {
 // Returns a view of the elements of r for which pred returns true. An lvalue r or pred must outlive the view.
 template<typename Pred, typename R>
 requires std::is_lvalue_reference_v<Pred> && (!std::is_function_v<std::remove_reference_t<Pred>>) && range<R> &&
-         std::predicate<const std::remove_cvref_t<Pred>&, iterator_reference_t<iterator_t<detail::range::all_t<R>>>>
+         std::predicate<const std::remove_cvref_t<Pred>&, detail::filter::predicate_argument_t<detail::range::all_t<R>>>
 constexpr detail::filter::view<Pred, R> filter(Pred&& pred [[fm_lifetimebound]], R&& r)
     noexcept(std::is_nothrow_constructible_v<detail::filter::view<Pred, R>, Pred, R>)
 {
@@ -151,7 +264,7 @@ constexpr detail::filter::view<Pred, R> filter(Pred&& pred [[fm_lifetimebound]],
 
 template<typename Pred, typename R>
 requires (!std::is_lvalue_reference_v<Pred>) && range<R> &&
-         std::predicate<const std::remove_cvref_t<Pred>&, iterator_reference_t<iterator_t<detail::range::all_t<R>>>>
+         std::predicate<const std::remove_cvref_t<Pred>&, detail::filter::predicate_argument_t<detail::range::all_t<R>>>
 constexpr detail::filter::view<Pred, R> filter(Pred&& pred, R&& r)
     noexcept(std::is_nothrow_constructible_v<detail::filter::view<Pred, R>, Pred, R>)
 {
@@ -160,7 +273,7 @@ constexpr detail::filter::view<Pred, R> filter(Pred&& pred, R&& r)
 
 template<typename F, typename R>
 requires std::is_function_v<F> && range<R> &&
-         std::predicate<F&, iterator_reference_t<iterator_t<detail::range::all_t<R>>>>
+         std::predicate<F&, detail::filter::predicate_argument_t<detail::range::all_t<R>>>
 constexpr detail::filter::view<F*, R> filter(F& pred, R&& r)
     noexcept(std::is_nothrow_constructible_v<detail::filter::view<F*, R>, F*, R>)
 {
