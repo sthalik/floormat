@@ -68,10 +68,16 @@ struct lattice
 
 point zone_point(zone z) { return point{Vector3i{z.tile*tile_size_xy + Vector2i(z.offset), 0}}; }
 
-tile_ref tile_at(world& w, int x, int y)
+void set_wall_north_at(world& w, int x, int y, const wall_image_proto& img)
 {
     const auto g = global_coords{x, y, 0};
-    return w[g.chunk3()][g.local()];
+    w[g.chunk3()].set_wall_north(g.local(), img);
+}
+
+void set_wall_west_at(world& w, int x, int y, const wall_image_proto& img)
+{
+    const auto g = global_coords{x, y, 0};
+    w[g.chunk3()].set_wall_west(g.local(), img);
 }
 
 void add_block(world& w, int x, int y, Vector2ub size, Vector2b offset = {})
@@ -98,10 +104,10 @@ void make_map(world& w, bool for_large_pools)
 
     for (int i = 0; i < last; i++)
     {
-        tile_at(w, i, 0).wall_north() = wall;
-        tile_at(w, i, last).wall_north() = wall;
-        tile_at(w, 0, i).wall_west() = wall;
-        tile_at(w, last, i).wall_west() = wall;
+        set_wall_north_at(w, i, 0, wall);
+        set_wall_north_at(w, i, last, wall);
+        set_wall_west_at(w, 0, i, wall);
+        set_wall_west_at(w, last, i, wall);
     }
 
     // At 64-px cells and bbox, a wall closes the cells on both sides of it, so a gap of k tiles
@@ -110,20 +116,20 @@ void make_map(world& w, bool for_large_pools)
     const auto gap = [=](int i, int from, int to) { return i >= from - widen && i <= to + widen; };
     for (int y = 0; y < last; y++)
         if (!gap(y, 15, 15) && !gap(y, 24, 25) && !gap(y, 4, 6))
-            tile_at(w, 10, y).wall_west() = wall;
+            set_wall_west_at(w, 10, y, wall);
     for (int x = 10; x < last; x++)
         if (!gap(x, 14, 14) && !gap(x, 19, 20) && !gap(x, 24, 26))
-            tile_at(w, x, 12).wall_north() = wall;
+            set_wall_north_at(w, x, 12, wall);
 
     for (int k = 0; k < 6; k++)
     {
-        tile_at(w, 14 + k, 9 - k).wall_north() = wall;
-        tile_at(w, 14 + k, 9 - k).wall_west() = wall;
+        set_wall_north_at(w, 14 + k, 9 - k, wall);
+        set_wall_west_at(w, 14 + k, 9 - k, wall);
     }
     for (int k = 0; k < 7; k++)
     {
-        tile_at(w, 13 + k, 16 + k).wall_north() = wall;
-        tile_at(w, 14 + k, 16 + k).wall_west() = wall;
+        set_wall_north_at(w, 13 + k, 16 + k, wall);
+        set_wall_west_at(w, 14 + k, 16 + k, wall);
     }
 
     constexpr auto full = Vector2ub{tile_size_xy, tile_size_xy};

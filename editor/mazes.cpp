@@ -377,16 +377,16 @@ void draw_map(world& w, chunk_coords_ origin, const wall_map& m, i16 chunks, con
             for (u8 ly = 0; ly < TILE_MAX_DIM; ly++)
                 for (u8 lx = 0; lx < TILE_MAX_DIM; lx++)
                 {
-                    auto t = c[local_coords{lx, ly}];
-                    t.ground() = { ground, variant_t((lx + ly) % ground->num_tiles()) };
+                    const auto pos = local_coords{lx, ly};
+                    c.set_ground(pos, { ground, variant_t((lx + ly) % ground->num_tiles()) });
                     const auto x = (u32)cx*TILE_MAX_DIM + lx, y = (u32)cy*TILE_MAX_DIM + ly;
                     if (x > m.size || y > m.size)
                         continue;
                     const auto bits = m.at(x, y);
                     if (bits & wall_w)
-                        t.wall_west() = wall;
+                        c.set_wall_west(pos, wall);
                     if (bits & wall_n)
-                        t.wall_north() = wall;
+                        c.set_wall_north(pos, wall);
                 }
             c.mark_modified();
             c.ensure_passability();
@@ -660,17 +660,17 @@ route replace(world& w, chunk_coords_ origin, u32 cells, u64 seed,
                     const bool in_maze = maze_rect.contains(t);
                     if (!in_maze && !square.contains(t))
                         continue;
-                    auto tile = c[local_coords{lx, ly}];
-                    tile.ground() = { ground, variant_t((lx + ly) % ground->num_tiles()) };
-                    tile.wall_north() = {};
-                    tile.wall_west() = {};
+                    const auto pos = local_coords{lx, ly};
+                    c.set_ground(pos, { ground, variant_t((lx + ly) % ground->num_tiles()) });
+                    c.set_wall_north(pos, {});
+                    c.set_wall_west(pos, {});
                     if (!in_maze)
                         continue;
                     const auto bits = m.at((u32)t.x(), (u32)t.y());
                     if (bits & wall_w)
-                        tile.wall_west() = wall;
+                        c.set_wall_west(pos, wall);
                     if (bits & wall_n)
-                        tile.wall_north() = wall;
+                        c.set_wall_north(pos, wall);
                 }
             c.mark_modified();
             c.ensure_passability();

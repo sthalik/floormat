@@ -83,10 +83,10 @@ task app::scene_npcs()
         auto& east = w[chunk_coords_{r1, k, 0}];
         for (u8 i = 0; i < TILE_MAX_DIM; i++)
         {
-            north[local_coords{i, 0}].wall_north() = { wall, (variant_t)-1 };
-            south[local_coords{i, 0}].wall_north() = { wall, (variant_t)-1 };
-            west[local_coords{0, i}].wall_west() = { wall, (variant_t)-1 };
-            east[local_coords{0, i}].wall_west() = { wall, (variant_t)-1 };
+            north.set_wall_north(local_coords{i, 0}, { wall, (variant_t)-1 });
+            south.set_wall_north(local_coords{i, 0}, { wall, (variant_t)-1 });
+            west.set_wall_west(local_coords{0, i}, { wall, (variant_t)-1 });
+            east.set_wall_west(local_coords{0, i}, { wall, (variant_t)-1 });
         }
         north.mark_modified();
         south.mark_modified();

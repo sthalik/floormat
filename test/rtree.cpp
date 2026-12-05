@@ -360,10 +360,10 @@ void test_rtree_rect_is_bbox()
     auto w = world();
     auto& c = w[ch];
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
-    c[{4, 4}].wall_north() = W;
-    c[{4, 4}].wall_west() = W;
-    c[{5, 4}].wall_north() = W;
-    c[{6, 6}].ground() = tile_image_proto{ loader.ground_atlas("texel"), 0 };
+    c.set_wall_north({4, 4}, W);
+    c.set_wall_west({4, 4}, W);
+    c.set_wall_north({5, 4}, W);
+    c.set_ground({6, 6}, tile_image_proto{ loader.ground_atlas("texel"), 0 });
     scenery_proto p;
     p.atlas       = loader.invalid_scenery_atlas().proto->atlas;
     p.subtype     = generic_scenery_proto{};
@@ -523,7 +523,7 @@ void test_odd_hole()
     {
         auto w = world();
         auto& c = w[ch];
-        c[{8, 8}].ground() = tile_image_proto{ loader.ground_atlas("texel"), 0 };
+        c.set_ground({8, 8}, tile_image_proto{ loader.ground_atlas("texel"), 0 });
         hole_proto hp;
         hp.offset      = {3, -2};
         hp.bbox_offset = {-1, 4};
@@ -562,7 +562,7 @@ void test_hole_pass_modes()
     {
         auto w = world();
         auto& c = w[ch];
-        c[{8, 8}].wall_north() = W;
+        c.set_wall_north({8, 8}, W);
         hp.pass = p;
         (void)w.make_object<hole>(w.make_id(), pos, hp);
 
@@ -579,7 +579,7 @@ void test_hole_pass_modes()
     {
         auto w = world();
         auto& c = w[ch];
-        c[{8, 8}].wall_north() = W;
+        c.set_wall_north({8, 8}, W);
         hp.pass = pass_mode::see_through;
         (void)w.make_object<hole>(w.make_id(), pos, hp);
         auto hp2 = hp;
@@ -652,7 +652,7 @@ void test_hole_pass_modes()
     {
         auto w = world();
         auto& c = w[ch];
-        c[{8, 8}].ground() = tile_image_proto{ loader.ground_atlas("texel"), 0 };
+        c.set_ground({8, 8}, tile_image_proto{ loader.ground_atlas("texel"), 0 });
         hole_proto hp4;
         hp4.bbox_size = {16, 16};
         hp4.pass = pass_mode::see_through;

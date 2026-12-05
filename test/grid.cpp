@@ -61,7 +61,7 @@ void add_ground_all(chunk& c)
     const auto floor = floor_proto();
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = floor;
+            c.set_ground({i, j}, floor);
 }
 
 void clear_ground_all(chunk& c)
@@ -69,12 +69,12 @@ void clear_ground_all(chunk& c)
     const auto empty = tile_image_proto{};
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = empty;
+            c.set_ground({i, j}, empty);
 }
 
 void add_wall_north(chunk& c, local_coords pos)
 {
-    c[pos].wall_north() = wall_proto();
+    c.set_wall_north(pos, wall_proto());
 }
 
 void rebuild_passability(chunk& c)
@@ -280,7 +280,7 @@ void test_add_remove_wall_restores_baseline(u32 div_size)
     const auto with_wall = count_passable_built(pool, c);
     fm_assert(with_wall < baseline);
 
-    c[{8, 8}].wall_north() = wall_image_proto{};
+    c.set_wall_north({8, 8}, wall_image_proto{});
     rebuild_passability(c);
     far.check("removing a wall");
     tick(w, pool);
@@ -304,7 +304,7 @@ void test_neighbor_west_wall_affects_east_edge(u32 div_size)
     const far_grid far{w, pool, COORD_E, 2};
 
     for (auto y = 0u; y < TILE_MAX_DIM; y++)
-        c1[{0, (u8)y}].wall_west() = wall_proto();
+        c1.set_wall_west({0, (u8)y}, wall_proto());
     rebuild_passability(c1);
     far.check("a west wall");
 
@@ -347,7 +347,7 @@ void test_wall_then_clear_ground_allows_collect(u32 div_size)
       fm_assert(passable > 0); }
 
     clear_ground_all(c);
-    c[{4, 4}].wall_north() = wall_image_proto{};
+    c.set_wall_north({4, 4}, wall_image_proto{});
     w.collect(true, true);
     fm_assert(w.at(COORD) == nullptr);
 
@@ -445,7 +445,7 @@ void add_blocked_ground_all(chunk& c)
     const auto blocker = tile_image_proto{ loader.ground_atlas("texel"), 0 };
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = blocker;
+            c.set_ground({i, j}, blocker);
 }
 
 void test_blocked_ground_blocks_all(u32 div_size)
@@ -693,7 +693,7 @@ void test_wall_west_blocks(u32 div_size)
     auto w = world();
     auto& c = w[COORD];
     add_ground_all(c);
-    c[{8, 8}].wall_west() = wall_proto();
+    c.set_wall_west({8, 8}, wall_proto());
     rebuild_passability(c);
 
     Pass::Pool pool{Pass::Params{div_size, pass_mode::pass}};
@@ -825,7 +825,7 @@ void test_neighbor_mark_only_without_ensure_detected(u32 div_size)
     const far_grid far{w, pool, COORD_E, 2};
 
     for (auto y = 0u; y < TILE_MAX_DIM; y++)
-        c1[{0, (u8)y}].wall_west() = wall_proto();
+        c1.set_wall_west({0, (u8)y}, wall_proto());
     c1.mark_passability_modified();
     far.check("mark_passability_modified()");
     fm_assert(g0.is_stale());
@@ -918,7 +918,7 @@ void test_pool_reuse_after_collect(u32 div_size)
 
     const auto before = pool.free_grid_count();
 
-    c[{0, 0}].wall_north() = wall_image_proto{};
+    c.set_wall_north({0, 0}, wall_image_proto{});
     c.mark_passability_modified();
     w.collect(true, true);
     fm_assert(w.at(C11) == nullptr);
@@ -941,10 +941,10 @@ void test_pool_reuse_neighbors_collected(u32 div_size)
     const auto before = pool.free_grid_count();
 
     { auto& ca = *w.at(A);
-      ca[{0, 0}].wall_north() = wall_image_proto{};
+      ca.set_wall_north({0, 0}, wall_image_proto{});
       ca.mark_passability_modified(); }
     { auto& cb = *w.at(B);
-      cb[{0, 0}].wall_north() = wall_image_proto{};
+      cb.set_wall_north({0, 0}, wall_image_proto{});
       cb.mark_passability_modified(); }
     w.collect(true, true);
     fm_assert(w.at(A) == nullptr);
@@ -1116,7 +1116,7 @@ void test_bitview_read_matches_bit(u32 div_size)
     add_ground_all(c);
     add_wall_north(c, {4, 4});
     add_wall_north(c, {8, 8});
-    c[{2, 6}].wall_west() = wall_proto();
+    c.set_wall_west({2, 6}, wall_proto());
     rebuild_passability(c);
 
     Pass::Pool pool{Pass::Params{div_size, pass_mode::pass}};
@@ -1469,23 +1469,23 @@ void make_cover_scene(world& w)
         for (u8 i = 0; i < TILE_MAX_DIM; i++)
         {
             if (j == 5 && i != 7 && i != 8)
-                c[{i, j}].wall_north() = wall_proto();
+                c.set_wall_north({i, j}, wall_proto());
             if (i == 10 && j != 3 && j != 11)
-                c[{i, j}].wall_west() = wall_proto();
+                c.set_wall_west({i, j}, wall_proto());
             if ((i*7 + j*3) % 5 == 0)
                 blocker(COORD, i, j);
             if (i == 4 && j % 3 != 0)
-                e[{i, j}].wall_west() = wall_proto();
+                e.set_wall_west({i, j}, wall_proto());
             if (j == 6 && i % 4 != 1)
-                s[{i, j}].wall_north() = wall_proto();
+                s.set_wall_north({i, j}, wall_proto());
             if (i == 12 && j % 2 == 0)
                 blocker(chunk_coords_{-1, 0, 0}, i, j);
             if ((i*5 + j*3) % 7 == 0)
                 blocker(chunk_coords_{1, 1, 0}, i, j);
             if (i == 3 && j % 4 != 2)
-                se[{i, j}].wall_west() = wall_proto();
+                se.set_wall_west({i, j}, wall_proto());
             if (j == 13 && i % 3 != 0)
-                nw[{i, j}].wall_north() = wall_proto();
+                nw.set_wall_north({i, j}, wall_proto());
         }
 
     // Small blockers 709 to 1020 px past the north and west borders. The octants pointing there reach the cap
@@ -1734,7 +1734,7 @@ void test_cover_matches_reference(u32 div_size, ArrayView<const u32> octants)
 
     auto& c = w[COORD];
     for (u8 i = 1; i < 15; i++)
-        c[{i, 12}].wall_north() = wall_proto();
+        c.set_wall_north({i, 12}, wall_proto());
     rebuild_passability(c);
     far.check("walls");
     g.build_if_stale();
@@ -1807,9 +1807,9 @@ void make_cover_chunk(world& w, chunk_coords_ ch)
         {
             const auto inner = i > 0 && j > 0 && i < TILE_MAX_DIM - 1 && j < TILE_MAX_DIM - 1;
             if (inner && j == 5 && i != 7 && i != 8)
-                c[{i, j}].wall_north() = wall_proto();
+                c.set_wall_north({i, j}, wall_proto());
             if (inner && i == 10 && j != 3 && j != 11)
-                c[{i, j}].wall_west() = wall_proto();
+                c.set_wall_west({i, j}, wall_proto());
             if ((i*7 + j*3) % 5 == 0)
             {
                 scenery_proto p;
@@ -1951,8 +1951,8 @@ void test_cover_distance_never_exceeds_ray(u32 div_size, ArrayView<const u32> oc
             if (x != 0 || y != 0)
                 for (u8 i = 1; i + 1u < TILE_MAX_DIM; i++)
                 {
-                    ch[{i, 8}].wall_north() = wall_proto();
-                    ch[{8, i}].wall_west() = wall_proto();
+                    ch.set_wall_north({i, 8}, wall_proto());
+                    ch.set_wall_west({8, i}, wall_proto());
                 }
         }
     add_blocker(w, {COORD, local_coords{15, 5}}, {29, 0}, {16, 40});
@@ -2021,12 +2021,12 @@ void test_cover_ignores_chunk_borders(u32 div_size, ArrayView<const u32> octants
         for (auto i = 4; i <= 7; i++)
         {
             const auto pos = tile_at(i, 3);
-            w[pos.chunk3()][pos.local()].wall_north() = wall_proto();
+            w[pos.chunk3()].set_wall_north(pos.local(), wall_proto());
         }
         for (auto j = 6; j <= 8; j++)
         {
             const auto pos = tile_at(13, j);
-            w[pos.chunk3()][pos.local()].wall_west() = wall_proto();
+            w[pos.chunk3()].set_wall_west(pos.local(), wall_proto());
         }
         for (i16 y = -1; y <= 2; y++)
             for (i16 x = -1; x <= 2; x++)
@@ -2327,7 +2327,7 @@ void test_cover_rebuilds_on_ring2_collect(u32 div_size)
     for (auto ch : { COORD, COORD_E, E2 })
         add_ground_all(w[ch]);
     // "test1" walls are 32 deep, so this one spans x from 2048 - 64 to 2048 - 32 in COORD's frame.
-    w[E2][{0, 8}].wall_west() = wall_image_proto{ loader.wall_atlas("test1"), 0 };
+    w[E2].set_wall_west({0, 8}, wall_image_proto{ loader.wall_atlas("test1"), 0 });
     for (auto ch : { COORD, COORD_E, E2 })
         rebuild_passability(w[ch]);
 
@@ -2348,7 +2348,7 @@ void test_cover_rebuilds_on_ring2_collect(u32 div_size)
     const far_grid far{w, pool, E2, 3};
 
     // The tile writes mark nothing, so only collect() can make the grid rebuild.
-    w[E2][{0, 8}].wall_west() = wall_image_proto{};
+    w[E2].set_wall_west({0, 8}, wall_image_proto{});
     clear_ground_all(w[E2]);
     w.collect(true, true);
     fm_assert(!w.at(E2));
@@ -2932,16 +2932,14 @@ void test_cover_grids_after_static_changes()
     };
 
     check("a blocked ground tile", [&] {
-        w[COORD][{15, 2}].ground() = tile_image_proto{ loader.ground_atlas("texel"), 0 };
+        w[COORD].set_ground({15, 2}, tile_image_proto{ loader.ground_atlas("texel"), 0 });
         w[COORD].mark_ground_modified();
     });
     check("a north wall", [&] {
-        w[COORD][{15, 4}].wall_north() = wall_proto();
-        w[COORD].mark_walls_modified();
+        w[COORD].set_wall_north({15, 4}, wall_proto());
     });
     check("a west wall", [&] {
-        w[COORD][{15, 6}].wall_west() = wall_proto();
-        w[COORD].mark_walls_modified();
+        w[COORD].set_wall_west({15, 6}, wall_proto());
     });
 
     auto p = scenery_proto(loader.scenery("chair4"));
@@ -3959,7 +3957,7 @@ void test_door_changes_in_place()
     {
         auto& c = w[ch_blocked_ground];
         for (auto pos : { local_coords{8, 7}, local_coords{8, 8} })
-            c[pos].ground() = tile_image_proto{ loader.ground_atlas("texel"), 0 };
+            c.set_ground(pos, tile_image_proto{ loader.ground_atlas("texel"), 0 });
         rebuild_passability(c);
     }
     {

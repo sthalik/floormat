@@ -275,11 +275,11 @@ void make_generated_world(world& w, i16 side)
             for (u32 j = 0; j < TILE_MAX_DIM; j++)
                 for (u32 i = 0; i < TILE_MAX_DIM; i++)
                 {
-                    c[{i, j}].ground() = {tiles, variant_t((j * TILE_MAX_DIM + i) % tiles->num_tiles())};
+                    c.set_ground({i, j}, {tiles, variant_t((j * TILE_MAX_DIM + i) % tiles->num_tiles())});
                     if (j % 4 == 0 && i % 3 != 0)
-                        c[{i, j}].wall_north() = {wall, 0};
+                        c.set_wall_north({i, j}, {wall, 0});
                     if (i % 5 == 0 && j % 2 == 1)
-                        c[{i, j}].wall_west() = {wall, 0};
+                        c.set_wall_west({i, j}, {wall, 0});
                     const auto pos = global_coords{ch, {i, j}};
                     switch ((i * 7 + j * 13 + (u32)x * 3 + (u32)y * 5) % 16)
                     {

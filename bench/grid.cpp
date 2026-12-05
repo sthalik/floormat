@@ -57,11 +57,11 @@ chunk& make_chunk1(chunk& c, bool val, bool flipped)
     if (!flipped)
         for (auto j = 0u; j < TILE_MAX_DIM; j++)
             for (auto i = 0u; i < TILE_MAX_DIM; i++)
-                c[{i, j}].ground() = !!mat[i][j] == val ? floor : empty;
+                c.set_ground({i, j}, !!mat[i][j] == val ? floor : empty);
     else
         for (auto j = 0u; j < TILE_MAX_DIM; j++)
             for (auto i = 0u; i < TILE_MAX_DIM; i++)
-                c[{i, j}].ground() = !!mat[j][i] == val ? floor : empty;
+                c.set_ground({i, j}, !!mat[j][i] == val ? floor : empty);
 
     return c;
 }
@@ -73,9 +73,9 @@ chunk& make_chunk3(chunk& c, bool do_empty)
 
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = floor;
+            c.set_ground({i, j}, floor);
     if (do_empty)
-        c[{0, 0}].ground() = empty;
+        c.set_ground({0, 0}, empty);
     return c;
 }
 

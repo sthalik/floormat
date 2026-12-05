@@ -51,7 +51,7 @@ void add_floors(world& w, point from, u32 max_dist, u32 cell)
             auto& c = w[{i, j, from.chunk3().z}];
             for (auto y = 0u; y < TILE_MAX_DIM; y++)
                 for (auto x = 0u; x < TILE_MAX_DIM; x++)
-                    c[{x, y}].ground() = floor;
+                    c.set_ground({x, y}, floor);
             c.mark_passability_modified();
             c.ensure_passability();
         }
@@ -140,13 +140,13 @@ void test_flush_goals(u32 bbox)
     const auto lo = (int)bbox/2, hi = (int)bbox - lo;
     const auto far = (i8)(half_tile<int> - depth - hi);
 
-    check_flush_goal("wall north", bbox, [&](world& w) { w[flush_ch][flush_tile].wall_north() = wall; },
+    check_flush_goal("wall north", bbox, [&](world& w) { w[flush_ch].set_wall_north(flush_tile, wall); },
                      {0, (i8)(lo - half_tile<int>)}, {0, -1});
-    check_flush_goal("wall west", bbox, [&](world& w) { w[flush_ch][flush_tile].wall_west() = wall; },
+    check_flush_goal("wall west", bbox, [&](world& w) { w[flush_ch].set_wall_west(flush_tile, wall); },
                      {(i8)(lo - half_tile<int>), 0}, {-1, 0});
-    check_flush_goal("wall south", bbox, [&](world& w) { w[flush_ch][{8, 9}].wall_north() = wall; },
+    check_flush_goal("wall south", bbox, [&](world& w) { w[flush_ch].set_wall_north({8, 9}, wall); },
                      {0, far}, {0, 1});
-    check_flush_goal("wall east", bbox, [&](world& w) { w[flush_ch][{9, 8}].wall_west() = wall; },
+    check_flush_goal("wall east", bbox, [&](world& w) { w[flush_ch].set_wall_west({9, 8}, wall); },
                      {far, 0}, {1, 0});
 
     // Both put the block's south edge at an odd coordinate.
@@ -1116,7 +1116,7 @@ void check_wall_cut_by_holes()
     const auto wall = wall_image_proto{ loader.wall_atlas("concrete1"), 0 };
     auto& c = w[flush_ch];
     for (auto x = 0u; x < TILE_MAX_DIM; x++)
-        c[{x, 10u}].wall_north() = wall;
+        c.set_wall_north({x, 10u}, wall);
     const auto add_hole = [&](local_coords tile, Vector2b offset, Vector2ub bbox_size) {
         auto proto = hole_proto{};
         proto.offset = offset;
@@ -1177,15 +1177,15 @@ void Test::test_dijkstra()
             auto &c = w[{i, j, 0}];
             for (int k : {  3, 4, 5, 6, 11, 12, 13, 14, 15, })
             {
-                c[{ k, k }].wall_north() = wall;
-                c[{ k, k }].wall_west() = wall;
+                c.set_wall_north({ k, k }, wall);
+                c.set_wall_west({ k, k }, wall);
             }
         }
 
-    ch[{ wtx,   wty   }].wall_west()  = wall;
-    ch[{ wtx,   wty   }].wall_north() = wall;
-    ch[{ wtx+1, wty   }].wall_west()  = wall;
-    ch[{ wtx,   wty +1}].wall_north() = wall;
+    ch.set_wall_west({ wtx,   wty   }, wall);
+    ch.set_wall_north({ wtx,   wty   }, wall);
+    ch.set_wall_west({ wtx+1, wty   }, wall);
+    ch.set_wall_north({ wtx,   wty +1}, wall);
 
     for (i16 j = wcy - 1; j <= wcy + 1; j++)
         for (i16 i = wcx - 1; i <= wcx + 1; i++)
@@ -1227,7 +1227,7 @@ void Test::test_dijkstra()
     }
 
     {
-        ch[{ wtx,   wty +1}].wall_north() = {};
+        ch.set_wall_north({ wtx,   wty +1}, {});
         ch.mark_passability_modified();
         ch.ensure_passability();
         auto result = run.operator()<debug>(goal);

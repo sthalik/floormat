@@ -41,33 +41,33 @@ world make_world()
     auto wall2 = wall_image_proto{wall2_, var};
 
     auto w = world{};
-    w[{0, 3, 0}][{15,  0}].wall_north() = wall1;
-    w[{1, 3, 0}][{ 0,  0}].wall_north() = wall1;
-    w[{1, 3, 0}][{ 0,  0}].wall_north() = wall1;
-    w[{1, 2, 0}][{ 1, 15}].wall_west()  = wall1;
-    w[{1, 2, 0}][{ 1, 14}].wall_west()  = wall1;
+    w[{0, 3, 0}].set_wall_north({15,  0}, wall1);
+    w[{1, 3, 0}].set_wall_north({ 0,  0}, wall1);
+    w[{1, 3, 0}].set_wall_north({ 0,  0}, wall1);
+    w[{1, 2, 0}].set_wall_west({ 1, 15}, wall1);
+    w[{1, 2, 0}].set_wall_west({ 1, 14}, wall1);
 
-    w[{0, 1, 0}][{ 8, 11}].wall_west()  = wall2;
-    w[{0, 1, 0}][{ 8, 10}].wall_west()  = wall2;
-    w[{0, 1, 0}][{ 7, 10}].wall_north() = wall2;
-    w[{0, 1, 0}][{ 6, 10}].wall_north() = wall2;
+    w[{0, 1, 0}].set_wall_west({ 8, 11}, wall2);
+    w[{0, 1, 0}].set_wall_west({ 8, 10}, wall2);
+    w[{0, 1, 0}].set_wall_north({ 7, 10}, wall2);
+    w[{0, 1, 0}].set_wall_north({ 6, 10}, wall2);
 
-    w[{0, 1, 0}][{ 9,  8}].wall_north() = wall1;
-    w[{0, 1, 0}][{10,  8}].wall_north() = wall1;
-    w[{0, 1, 0}][{11,  8}].wall_west()  = wall1;
+    w[{0, 1, 0}].set_wall_north({ 9,  8}, wall1);
+    w[{0, 1, 0}].set_wall_north({10,  8}, wall1);
+    w[{0, 1, 0}].set_wall_west({11,  8}, wall1);
 
-    w[{0, 2, 0}][{ 9,  0}].wall_north() = wall1;
-    w[{0, 2, 0}][{10,  0}].wall_north() = wall1;
+    w[{0, 2, 0}].set_wall_north({ 9,  0}, wall1);
+    w[{0, 2, 0}].set_wall_north({10,  0}, wall1);
 
     for (i16 k = -5; k <= -1; k++)
     {
         auto& ch = w[{-5, -5, 0}];
         for (unsigned i = 0; i < TILE_MAX_DIM; i++)
         {
-            ch[{(u8)i, 0}].wall_west()  = wall1;
-            ch[{(u8)i, 1}].wall_north() = wall1;
-            ch[{(u8)i, 2}].wall_north() = wall2;
-            ch[{(u8)i, 2}].wall_west()  = wall2;
+            ch.set_wall_west({(u8)i, 0}, wall1);
+            ch.set_wall_north({(u8)i, 1}, wall1);
+            ch.set_wall_north({(u8)i, 2}, wall2);
+            ch.set_wall_west({(u8)i, 2}, wall2);
         }
     }
 
@@ -164,9 +164,9 @@ world make_dense_world()
                     u32 fy = (u32)(cy + 16) * 16 + ly;
 
                     if ((hash2(fx,           fy ^ 0xA5A5u) & 0x1Fu) == 0u)
-                        ch[{lx, ly}].wall_north() = wall1;
+                        ch.set_wall_north({lx, ly}, wall1);
                     if ((hash2(fx ^ 0x5A5Au, fy)           & 0x1Fu) == 0u)
-                        ch[{lx, ly}].wall_west()  = wall2;
+                        ch.set_wall_west({lx, ly}, wall2);
                 }
             ch.mark_modified();
         }
@@ -263,7 +263,7 @@ world make_critters_doors_world()
             auto& c = w[ch];
             for (u8 x = 0; x < TILE_MAX_DIM; x++)
                 if (x != door_x[0] && x != door_x[1])
-                    c[{x, 8}].wall_north() = wall;
+                    c.set_wall_north({x, 8}, wall);
             c.mark_modified();
             for (u8 x : door_x)
             {

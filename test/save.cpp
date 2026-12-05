@@ -47,13 +47,13 @@ chunk& Test::make_test_chunk(world& w, chunk_coords_ ch)
     auto control_panel = loader.scenery("control panel (wall) 1");
 
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { tiles, variant_t(k % tiles->num_tiles()) };
+        c.set_ground(k, { tiles, variant_t(k % tiles->num_tiles()) });
     control_panel.r = rotation::W;
     constexpr auto K = TILE_MAX_DIM/2;
-    c[{K,   K  }].wall_north() = { metal2, 0 };
-    c[{K,   K  }].wall_west()  = { metal2, 0 };
-    c[{K,   K+1}].wall_north() = { metal2, 0 };
-    c[{K+1, K  }].wall_west()  = { metal2, 0 };
+    c.set_wall_north({K,   K  }, { metal2, 0 });
+    c.set_wall_west({K,   K  }, { metal2, 0 });
+    c.set_wall_north({K,   K+1}, { metal2, 0 });
+    c.set_wall_west({K+1, K  }, { metal2, 0 });
     w.make_scenery(w.make_id(), {ch, {3, 4}}, scenery_proto(table));
     w.make_scenery(w.make_id(), {ch, {K, K+1}}, scenery_proto(control_panel));
     auto L = light_proto{};
@@ -559,9 +559,9 @@ void test_save_missing_tile_atlas()
         auto w = world();
         auto& c = w[ch];
         c.mark_modified();
-        c[pos].ground() = { ground, variant };
-        c[pos].wall_north() = { loader.wall_atlas(wall_from), 0 };
-        c[pos].wall_west() = { loader.wall_atlas(wall_from), 0 };
+        c.set_ground(pos, { ground, variant });
+        c.set_wall_north(pos, { loader.wall_atlas(wall_from), 0 });
+        c.set_wall_west(pos, { loader.wall_atlas(wall_from), 0 });
         if (Path::exists(tmp))
             Path::remove(tmp);
         w.serialize(tmp);
@@ -836,15 +836,15 @@ old_world make_old_world()
     const auto& tiles = loader.ground_atlas("tiles");
     const auto& texel = loader.ground_atlas("texel");
     const auto wall = loader.wall_atlas("test1");
-    c[0].ground() = { tiles, 3 };
-    c[1].ground() = { texel, 1 };
-    c[7].ground() = { tiles, 37 };
-    c[7].wall_north() = { wall, 0 };
-    c[200].ground() = { texel, 2 };
-    c[200].wall_west() = { wall, 0 };
-    c[201].wall_north() = { wall, 0 };
-    c[201].wall_west() = { wall, 0 };
-    c[255].ground() = { tiles, 11 };
+    c.set_ground(0, { tiles, 3 });
+    c.set_ground(1, { texel, 1 });
+    c.set_ground(7, { tiles, 37 });
+    c.set_wall_north(7, { wall, 0 });
+    c.set_ground(200, { texel, 2 });
+    c.set_wall_west(200, { wall, 0 });
+    c.set_wall_north(201, { wall, 0 });
+    c.set_wall_west(201, { wall, 0 });
+    c.set_ground(255, { tiles, 11 });
 
     {
         const auto eʹ = w.make_scenery(w.make_id(), {ch, {5, 9}}, scenery_proto(loader.scenery("door1")));
@@ -1007,11 +1007,11 @@ void test_save_old_missing_tile_atlas()
     auto w = world();
     auto& c = w[ch];
     c.mark_modified();
-    c[pos1].ground() = { tiles, tiles_variant };
-    c[pos1].wall_north() = { loader.wall_atlas("test1"), 0 };
-    c[pos1].wall_west() = { loader.wall_atlas("test1"), 0 };
-    c[pos2].ground() = { tiles, 0 };
-    c[pos3].ground() = { texel, texel_variant };
+    c.set_ground(pos1, { tiles, tiles_variant });
+    c.set_wall_north(pos1, { loader.wall_atlas("test1"), 0 });
+    c.set_wall_west(pos1, { loader.wall_atlas("test1"), 0 });
+    c.set_ground(pos2, { tiles, 0 });
+    c.set_ground(pos3, { texel, texel_variant });
     auto bytes = Test::write_old_savegame(w, {});
     replace_once(bytes, "tiles"_s, "gone1"_s);
     replace_once(bytes, "texel"_s, "gone3"_s);

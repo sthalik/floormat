@@ -1287,27 +1287,27 @@ ok:
 
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<atlasid>([&](u32 t, u32 id) {
-                c[t].ground() = { get_atlas_pair(id, atlas_type::ground).ground, (variant_t)-1 };
+                c.set_ground(t, { get_atlas_pair(id, atlas_type::ground).ground, (variant_t)-1 });
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<atlasid>([&](u32 t, u32 id) {
-                c[t].wall_north() = { get_atlas_pair(id, atlas_type::wall).wall, (variant_t)-1 };
+                c.set_wall_north(t, { get_atlas_pair(id, atlas_type::wall).wall, (variant_t)-1 });
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<atlasid>([&](u32 t, u32 id) {
-                c[t].wall_west() = { get_atlas_pair(id, atlas_type::wall).wall, (variant_t)-1 };
+                c.set_wall_west(t, { get_atlas_pair(id, atlas_type::wall).wall, (variant_t)-1 });
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<variant_t>([&](u32 t, variant_t id) {
-                c[t].ground().variant = id;
+                c.set_ground(t, { c[t].ground_atlas(), id });
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<variant_t>([&](u32 t, variant_t id) {
-                c[t].wall_north().variant = id;
+                c.set_wall_north(t, { c[t].wall_north_atlas(), id });
             }, i, r);
         for (u32 i = 0; i < TILE_COUNT; i++)
             deserialize_tile_part<variant_t>([&](u32 t, variant_t id) {
-                c[t].wall_west().variant = id;
+                c.set_wall_west(t, { c[t].wall_west_atlas(), id });
             }, i, r);
 
         deserialize_objects_(c, r);

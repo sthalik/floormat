@@ -201,8 +201,8 @@ struct missing_chunks_world
 
         // The NW cell is tiles (0, 0) to (1, 1). build()'s `from` is the tile farthest from it.
         auto& c0 = w[chunk_coords_{0, 0, 0}];
-        c0[local_coords{0, 0}].wall_west() = {};
-        c0[local_coords{0, 1}].wall_west() = {};
+        c0.set_wall_west(local_coords{0, 0}, {});
+        c0.set_wall_west(local_coords{0, 1}, {});
         c0.mark_modified();
         c0.ensure_passability();
 
@@ -218,12 +218,12 @@ struct missing_chunks_world
                 for (u8 ly = 0; ly < TILE_MAX_DIM; ly++)
                     for (u8 lx = 0; lx < TILE_MAX_DIM; lx++)
                     {
-                        auto t = c[local_coords{lx, ly}];
-                        t.ground() = ground;
+                        const auto pos = local_coords{lx, ly};
+                        c.set_ground(pos, ground);
                         if (!start || lx == 0)
-                            t.wall_west() = wall;
+                            c.set_wall_west(pos, wall);
                         if (!start || ly == 0)
-                            t.wall_north() = wall;
+                            c.set_wall_north(pos, wall);
                     }
                 c.mark_modified();
                 c.ensure_passability();

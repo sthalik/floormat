@@ -48,7 +48,7 @@ u32 generate_chunk(world& w, chunk_coords_ ch, const scene_assets& a, bool walls
     const auto& ground = a.ground[chunk_parity];
 
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+        c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
 
     u32 objects = 0;
 
@@ -65,8 +65,8 @@ u32 generate_chunk(world& w, chunk_coords_ ch, const scene_assets& a, bool walls
             // without a fourth pattern axis to keep coprime.
             if (walls)
             {
-                c[at].wall_north() = { a.walls[hash2((u32)px, (u32)py) % 3], (variant_t)-1 };
-                c[at].wall_west()  = { a.walls[hash2((u32)py, (u32)px) % 3], (variant_t)-1 };
+                c.set_wall_north(at, { a.walls[hash2((u32)px, (u32)py) % 3], (variant_t)-1 });
+                c.set_wall_west(at, { a.walls[hash2((u32)py, (u32)px) % 3], (variant_t)-1 });
             }
 
             // TILE_MAX_DIM is even, so a plain tile checkerboard runs straight through a chunk
