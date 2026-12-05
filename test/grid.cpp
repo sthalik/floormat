@@ -3256,7 +3256,7 @@ constexpr Pass::Params door_unregistered_pass_params[] = {
     {16, 32, pass_mode::pass},
     {16, pass_mode::see_through},
 };
-constexpr u32 num_door_pass_pools = array_size(door_pass_params) + array_size(door_unregistered_pass_params);
+constexpr u32 num_door_pass_pools = (u32)(array_size(door_pass_params) + array_size(door_unregistered_pass_params));
 constexpr Grid::Cover::Params door_cover_params[] = { Grid::Cover::Params{16}, Grid::Cover::Params{32} };
 // The door_pass_params index of the shoot_through pool each cover pool reads.
 constexpr u32 door_cover_pass_pool_index[] = { 1, 2 };
@@ -4069,7 +4069,7 @@ void test_door_changes_in_place()
     for (auto n = 0u; n < num_changes; n++)
     {
         d.change_number = n + 1;
-        const auto& s = doors[rnd(array_size(doors))];
+        const auto& s = doors[rnd((u32)array_size(doors))];
         auto& door = static_cast<door_scenery&>(*s);
         d.build_all_grids();
         const auto kind = rnd(10);
@@ -4081,7 +4081,7 @@ void test_door_changes_in_place()
                 if (rnd(2) == 0)
                     d.reg.cover_pool(door_cover_params[rnd(2)])[w[ch]].mark_stale();
                 else
-                    d.reg.pass_pool(door_pass_params[rnd(array_size(door_pass_params))])[w[ch]].mark_stale();
+                    d.reg.pass_pool(door_pass_params[rnd((u32)array_size(door_pass_params))])[w[ch]].mark_stale();
             }
         }
         d.record_grids(door);
@@ -4299,7 +4299,7 @@ void test_scenery_changes_in_place()
         const auto change_kind = chairs.isEmpty() ? 0u : rnd(4);
         if (change_kind == 0)
         {
-            const auto& center = hole_tiles[rnd(array_size(hole_tiles))];
+            const auto& center = hole_tiles[rnd((u32)array_size(hole_tiles))];
             const auto tile = Math::clamp(center.tile + Vector2i{rnd_between(-2, 2), rnd_between(-2, 2)},
                                           Vector2i{0}, Vector2i{(i32)TILE_MAX_DIM - 1});
             const auto size = random_bbox_size();
