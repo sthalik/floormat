@@ -23,6 +23,7 @@
 #include "serialize/binary-serializer.hpp"
 #include "src/point.inl"
 #include "src/anim.hpp"
+#include <array>
 #include <bit>
 #include <cr/GrowableArray.h>
 #include <cstdio>
@@ -210,6 +211,31 @@ void write_patched(StringView path, ArrayView<const char> save, float from, u32 
     const auto from_bits = Serialize::maybe_byteswap(std::bit_cast<u32>(from));
     to = Serialize::maybe_byteswap(to);
     write_patched(path, save, {(const char*)&from_bits, sizeof from_bits}, {(const char*)&to, sizeof to});
+}
+
+std::array<char, 7> chunk_header_bytes(i16 x, i16 y, i8 z)
+{
+    constexpr auto chunk_magic = (u16)0xadde;
+    const auto magic = Serialize::maybe_byteswap(chunk_magic);
+    x = Serialize::maybe_byteswap(x);
+    y = Serialize::maybe_byteswap(y);
+    std::array<char, 7> ret;
+    static_assert(sizeof magic + sizeof x + sizeof y + sizeof z == sizeof ret);
+    std::memcpy(&ret[0], &magic, sizeof magic);
+    std::memcpy(&ret[2], &x, sizeof x);
+    std::memcpy(&ret[4], &y, sizeof y);
+    std::memcpy(&ret[6], &z, sizeof z);
+    return ret;
+}
+
+void check_chunk_header_rejected(StringView path, ArrayView<const char> save,
+                                 const std::array<char, 7>& from, const std::array<char, 7>& to)
+{
+    write_patched(path, save, {from.data(), from.size()}, {to.data(), to.size()});
+    bool caught = false;
+    try { (void)world::deserialize(path, loader_policy::error); }
+    catch (const floormat::exception&) { caught = true; }
+    fm_assert(caught);
 }
 
 template<typename T>
@@ -1043,8 +1069,10 @@ void test_save_old_missing_tile_atlas()
 void test_save_coord_extremes()
 {
     const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-coord-extremes.dat"_s);
+    // test_save_2 needs chunk {0, 0, 0} in every fixture.
     const chunk_coords_ coords[] = {
-        {0, 0, chunk_z_max}, {0, 0, chunk_z_min}, {chunk_xy_max, chunk_xy_max, 0}, {chunk_xy_min, chunk_xy_min, 0},
+        {0, 0, 0}, {0, 0, chunk_z_max}, {0, 0, chunk_z_min},
+        {chunk_xy_max, chunk_xy_max, 0}, {chunk_xy_min, chunk_xy_min, 0},
     };
     world w;
     for (auto ch : coords)
@@ -1054,6 +1082,45 @@ void test_save_coord_extremes()
         assert_chunks_equal(w.at(ch), w2.at(ch));
     fm_assert(w2.has_chunks_at_z(chunk_z_min) && w2.has_chunks_at_z(chunk_z_max));
     w2.chunk_table_prepare_frame();
+
+    // A copy of tmp written at proto 33. Later protos must still load its coordinates.
+    const auto fixture = Path::join(loader.TEMP_PATH, "test/save/proto-33-coord-extremes.dat"_s);
+    auto w3 = world::deserialize(fixture, loader_policy::ignore);
+    for (auto ch : coords)
+        fm_assert(w3.at(ch) && !w3.at(ch)->empty(true));
+    fm_assert(w3.has_chunks_at_z(chunk_z_min) && w3.has_chunks_at_z(chunk_z_max));
+    w3.chunk_table_prepare_frame();
+}
+
+void test_save_chunk_coords_out_of_range()
+{
+    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-chunk-coords.dat"_s);
+    const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-chunk-coords-patched.dat"_s);
+    constexpr auto ch = chunk_coords_{chunk_xy_max, chunk_xy_min, chunk_z_max};
+    world w;
+    (void)Test::make_test_chunk(w, ch);
+    w.serialize(tmp);
+    const auto save = Path::read(tmp);
+    fm_assert(save);
+    const auto header = chunk_header_bytes(ch.x, ch.y, ch.z);
+
+    // A valid edit must load, so the loads below can only fail on the coordinates.
+    constexpr auto ch2 = chunk_coords_{chunk_xy_min, chunk_xy_max, chunk_z_min};
+    const auto header2 = chunk_header_bytes(ch2.x, ch2.y, ch2.z);
+    write_patched(patched, *save, {header.data(), header.size()}, {header2.data(), header2.size()});
+    {
+        auto w2 = world::deserialize(patched, loader_policy::error);
+        fm_assert(!w2.at(ch));
+        fm_assert(w2.at(ch2) && !w2.at(ch2)->empty(true));
+    }
+
+    for (auto xy : { i16(chunk_xy_min - 1), i16(chunk_xy_max + 1) })
+    {
+        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(xy, ch.y, ch.z));
+        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(ch.x, xy, ch.z));
+    }
+    for (auto z : { i8(chunk_z_min - 1), i8(chunk_z_max + 1) })
+        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(ch.x, ch.y, z));
 }
 
 } // namespace
@@ -1078,6 +1145,7 @@ void Test::test_saves()
     test_save_old_proto();
     test_save_old_missing_tile_atlas();
     test_save_coord_extremes();
+    test_save_chunk_coords_out_of_range();
 }
 
 } // namespace floormat
