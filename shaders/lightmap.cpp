@@ -3,13 +3,12 @@
 #include "compat/zip.hpp"
 #include "src/tile-defs.hpp"
 #include "src/chunk.hpp"
-#include "src/object-storage.inl"
-#include "src/tile-bbox.hpp"
-#include "src/ground-atlas.hpp"
-#include "src/wall-atlas.hpp"
+#include "src/collision.hpp"
+#include "src/pass-through.hpp"
+#include "src/spatial-index.hpp"
 #include "src/quads-gl.hpp"
-#include "src/object.hpp"
 #include "loader/loader.hpp"
+#include <bit>
 #include <utility>
 #include <cr/StructuredBindings.h>
 #include <cr/ArrayViewStl.h>
@@ -29,7 +28,6 @@ namespace floormat {
 namespace {
 
 constexpr auto neighbor_count = 4;
-constexpr float shadow_wall_depth = 8;
 constexpr float real_image_size = 1024;
 
 constexpr auto half_neighbors = (int)Math::ceil(neighbor_count/2.f);
@@ -359,68 +357,24 @@ void lightmap_shader::add_chunk(Vector2 neighbor_offset, chunk& c)
 {
     neighbor_offset += Vector2(half_neighbors);
 
-    add_geometry(neighbor_offset, c);
-    add_objects(neighbor_offset, c);
+    add_colliders(neighbor_offset, c);
 }
 
-void lightmap_shader::add_geometry(Vector2 neighbor_offset, chunk& c)
+void lightmap_shader::add_colliders(Vector2 neighbor_offset, chunk& c)
 {
-    for (auto i = 0uz; i < TILE_COUNT; i++)
-    {
-        auto t = c[i];
-        if (auto atlas = t.ground_atlas())
-            if (atlas->pass_mode() == pass_mode::blocked)
-            {
-                auto [min, max] = whole_tile(i);
-                // 4 edges: N, E, S, W
-                add_segment(neighbor_offset, {min.x(), max.y()}, {max.x(), max.y()}); // north edge
-                add_segment(neighbor_offset, {max.x(), max.y()}, {max.x(), min.y()}); // east edge
-                add_segment(neighbor_offset, {max.x(), min.y()}, {min.x(), min.y()}); // south edge
-                add_segment(neighbor_offset, {min.x(), min.y()}, {min.x(), max.y()}); // west edge
-            }
-        if (auto atlas = t.wall_north_atlas())
-            if (atlas->info().passability == pass_mode::blocked)
-            {
-                auto start = tile_start(i);
-                auto min = start - Vector2(0, shadow_wall_depth),
-                     max = start + Vector2(TILE_SIZE2[0], 0);
-                add_segment(neighbor_offset, {min.x(), max.y()}, {max.x(), max.y()}); // north edge
-                add_segment(neighbor_offset, {max.x(), max.y()}, {max.x(), min.y()}); // east edge
-                add_segment(neighbor_offset, {max.x(), min.y()}, {min.x(), min.y()}); // south edge
-                add_segment(neighbor_offset, {min.x(), min.y()}, {min.x(), max.y()}); // west edge
-            }
-        if (auto atlas = t.wall_west_atlas())
-            if (atlas->info().passability == pass_mode::blocked)
-            {
-                auto start = tile_start(i);
-                auto min = start - Vector2(shadow_wall_depth, 0),
-                     max = start + Vector2(0, TILE_SIZE[1]);
-                add_segment(neighbor_offset, {min.x(), max.y()}, {max.x(), max.y()}); // north edge
-                add_segment(neighbor_offset, {max.x(), max.y()}, {max.x(), min.y()}); // east edge
-                add_segment(neighbor_offset, {max.x(), min.y()}, {min.x(), min.y()}); // south edge
-                add_segment(neighbor_offset, {min.x(), min.y()}, {min.x(), max.y()}); // west edge
-            }
-    }
-}
-
-void lightmap_shader::add_objects(Vector2 neighbor_offset, chunk& c)
-{
-    for (const auto& eʹ : c.objects())
-    {
-        const auto& e = *eʹ;
-        if (e.is_virtual())
-            continue;
-        if (e.pass != pass_mode::blocked)
-            continue;
-        auto center = Vector2(e.offset) + Vector2(e.bbox_offset) +
-                      Vector2(e.coord.local()) * TILE_SIZE2;
-        auto min = center - Vector2(e.bbox_size/2), max = min + Vector2(e.bbox_size);
-
-        add_segment(neighbor_offset, {min.x(), max.y()}, {max.x(), max.y()}); // north
-        add_segment(neighbor_offset, {max.x(), max.y()}, {max.x(), min.y()}); // east
-        add_segment(neighbor_offset, {max.x(), min.y()}, {min.x(), min.y()}); // south
-        add_segment(neighbor_offset, {min.x(), min.y()}, {min.x(), max.y()}); // west
-    }
+    constexpr auto lo = Vector2{-2*(float)chunk_size_xy}, hi = Vector2{3*(float)chunk_size_xy};
+    c.rtree()->Search(lo.data(), hi.data(), [&](object_id data, const chunk::RTree::Rect& r) {
+        const auto x = std::bit_cast<collision_data>(data);
+        if (!can_pass_through_mask(can_see_through_mask, (pass_mode)x.pass))
+        {
+            const auto min = Vector2{r.min()}, max = Vector2{r.max()};
+            add_segment(neighbor_offset, {min.x(), max.y()}, {max.x(), max.y()}); // north
+            add_segment(neighbor_offset, {max.x(), max.y()}, {max.x(), min.y()}); // east
+            add_segment(neighbor_offset, {max.x(), min.y()}, {min.x(), min.y()}); // south
+            add_segment(neighbor_offset, {min.x(), min.y()}, {min.x(), max.y()}); // west
+        }
+        return true;
+    });
 }
 
 void lightmap_shader::setUniform(Uniform u, auto value)

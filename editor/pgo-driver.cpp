@@ -36,6 +36,9 @@
 #include "src/search-result.hpp"
 #include "src/search-cache.hpp"
 #include "src/raycast.hpp"
+#include "src/collision.hpp"
+#include "src/pass-through.hpp"
+#include "src/spatial-index.hpp"
 #include "main/clickable.hpp"
 #include "shaders/shader.hpp"
 #include "shaders/lightmap.hpp"
@@ -60,6 +63,7 @@
 #include "floormat/events.hpp"
 #include "floormat/main.hpp"
 #include "floormat/settings.hpp"
+#include <bit>
 #include <cstdio>
 #include <numeric>
 #include <imgui_internal.h>
@@ -1865,8 +1869,8 @@ task app::scene_lightmap()
         // No inspector windows: they open over the preview and hide the thing the scene exists to
         // show. draw_light_info()'s labels are overlay text and stay.
 
-        // What the shadow pass is actually fed, counted with add_geometry()/add_objects()'s own
-        // predicates. A lightmap that renders nothing looks exactly like one that renders fast.
+        // What the shadow pass is actually fed, counted with add_colliders()'s own predicate.
+        // A lightmap that renders nothing looks exactly like one that renders fast.
         if (n == 0)
         {
             const auto ch = pt.chunk3();
@@ -1879,24 +1883,15 @@ task app::scene_lightmap()
                     if (!cʹ)
                         continue;
                     chunks++;
-                    for (auto k = 0u; k < TILE_COUNT; k++)
-                    {
-                        auto t = (*cʹ)[k];
-                        if (auto atlas = t.ground_atlas(); atlas && atlas->pass_mode() == pass_mode::blocked)
-                            walls++;
-                        if (auto atlas = t.wall_north_atlas(); atlas && atlas->info().passability == pass_mode::blocked)
-                            walls++;
-                        if (auto atlas = t.wall_west_atlas(); atlas && atlas->info().passability == pass_mode::blocked)
-                            walls++;
-                    }
-                    for (const auto& eʹ : cʹ->objects())
-                    {
-                        if (eʹ->type() == object_type::light)
-                            lights += static_cast<const light&>(*eʹ).max_distance >= 1e-6f;
-                        else if (!eʹ->is_virtual() && eʹ->pass != pass_mode::pass &&
-                                 eʹ->pass != pass_mode::see_through)
-                            boxes++;
-                    }
+                    constexpr auto lo = Vector2{-2*(float)chunk_size_xy}, hi = Vector2{3*(float)chunk_size_xy};
+                    cʹ->rtree()->Search(lo.data(), hi.data(), [&](object_id data, const chunk::RTree::Rect&) {
+                        const auto x = std::bit_cast<collision_data>(data);
+                        if (!can_pass_through_mask(can_see_through_mask, (pass_mode)x.pass))
+                            (x.type == (u64)collision_type::geometry ? walls : boxes)++;
+                        return true;
+                    });
+                    for (const light& L : cʹ->objects().list<light>())
+                        lights += L.max_distance >= 1e-6f;
                 }
             fm_debug("lightmap: %u chunks, %u walls + %u boxes = %u segments, %u lights",
                      chunks, walls, boxes, (walls + boxes)*4, lights);

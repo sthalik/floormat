@@ -90,8 +90,7 @@ private:
     static Framebuffer make_framebuffer(Vector2i size);
     GL::Mesh make_occlusion_mesh();
 
-    void add_objects(Vector2 neighbor_offset, chunk& c);
-    void add_geometry(Vector2 neighbor_offset, chunk& c);
+    void add_colliders(Vector2 neighbor_offset, chunk& c);
     void add_segment(Vector2 neighbor_offset, Vector2 endpoint_a, Vector2 endpoint_b);
     [[nodiscard]] std::array<shadow_vertex, 4>& alloc_quad();
 
