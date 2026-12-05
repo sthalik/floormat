@@ -203,7 +203,7 @@ void test_bbox()
             auto w = world();
             [[maybe_unused]] auto& c12 = w[coord2];
             [[maybe_unused]] auto& c11 = w[coord1];
-            c12[{0, 0}].wall_north() = { wall, 0};
+            c12.set_wall_north({0, 0}, { wall, 0});
 
             fm_assert( !is_passable_1(c12, bbox({}, N)) );
             fm_assert(  is_passable_1(c12, bbox({}, E)) );
@@ -224,8 +224,8 @@ void test_bbox()
         auto w = world();
         auto& c = w[ch];
 
-        c[{8, 7}].wall_north() = { wall,0};
-        c[{8, 9}].wall_north() = { wall,0};
+        c.set_wall_north({8, 7}, { wall,0});
+        c.set_wall_north({8, 9}, { wall,0});
         fm_assert(  is_passable_1(c, bbox({8, 6}, N)) );
         fm_assert( !is_passable_1(c, bbox({8, 6}, S)) );
         fm_assert( !is_passable_1(c, bbox({8, 7}, N)) );
@@ -237,7 +237,7 @@ void test_bbox()
 
         fm_assert(neighbors(w, ch, {8, 8}).size == 3);
 
-        c[{8, 8}].wall_north() = { wall,0};
+        c.set_wall_north({8, 8}, { wall,0});
         c.mark_passability_modified();
         fm_assert(  is_passable_1(c, bbox({8, 8}, C)) );
         fm_assert( !is_passable_1(c, bbox({8, 7}, S)) );
@@ -285,12 +285,12 @@ void test_bbox()
         auto& c = w[ch];
         constexpr usize K = 8;
         const auto wall = tile_image_proto{metal2, 0};
-        c[{0,   0  }].wall_north() = wall;
-        c[{0,   0  }].wall_west() = wall;
-        c[{K,   K  }].wall_north() = { metal2, 0 };
-        c[{K,   K  }].wall_west()  = { metal2, 0 };
-        c[{K,   K+1}].wall_north() = { metal2, 0 };
-        c[{K+1, K  }].wall_west()  = { metal2, 0 };
+        c.set_wall_north({0,   0  }, wall);
+        c.set_wall_west({0,   0  }, wall);
+        c.set_wall_north({K,   K  }, { metal2, 0 });
+        c.set_wall_west({K,   K  }, { metal2, 0 });
+        c.set_wall_north({K,   K+1}, { metal2, 0 });
+        c.set_wall_west({K+1, K  }, { metal2, 0 });
 
         Search search;
         search.ensure_allocated({}, {});
@@ -449,7 +449,7 @@ void test_string_pull_wall()
     auto w = make_pull_world();
     const auto wall = wall_image_proto{loader.invalid_wall_atlas().atlas, 0};
     for (u8 x = 4; x <= 9; x++)
-        w[pull_ch][{x, 6}].wall_north() = wall;
+        w[pull_ch].set_wall_north({x, 6}, wall);
     w[pull_ch].mark_modified();
 
     const auto origin = point{pull_ch, {}, {}};

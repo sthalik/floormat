@@ -66,7 +66,12 @@ public:
     chunk(chunk&&) noexcept = delete;
     chunk& operator=(chunk&&) noexcept = delete;
 
+    void set_ground(u32 idx, const tile_image_proto& img);
     void set_ground(local_coords pos, const tile_image_proto& img);
+    void set_wall_north(u32 idx, const wall_image_proto& img);
+    void set_wall_north(local_coords pos, const wall_image_proto& img);
+    void set_wall_west(u32 idx, const wall_image_proto& img);
+    void set_wall_west(local_coords pos, const wall_image_proto& img);
     void mark_ground_modified() noexcept;
     void mark_walls_modified() noexcept;
     void mark_scenery_modified() noexcept;

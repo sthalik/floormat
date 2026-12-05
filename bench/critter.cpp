@@ -252,8 +252,8 @@ world make_world1()
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
 
     auto w = world();
-    w[{0,0,0}][{8,9}].wall_north() = W;
-    w[{0,1,0}][{8,0}].wall_north() = W;
+    w[{0,0,0}].set_wall_north({8,9}, W);
+    w[{0,1,0}].set_wall_north({8,0}, W);
     return w;
 }
 
@@ -262,10 +262,10 @@ world make_world2()
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
 
     auto w = world();
-    w[{-1,-1,0}][{13,13}].wall_north() = W;
-    w[{-1,-1,0}][{13,13}].wall_west() = W;
-    w[{1,1,0}][{4,5}].wall_north() = W;
-    w[{1,1,0}][{5,4}].wall_west() = W;
+    w[{-1,-1,0}].set_wall_north({13,13}, W);
+    w[{-1,-1,0}].set_wall_west({13,13}, W);
+    w[{1,1,0}].set_wall_north({4,5}, W);
+    w[{1,1,0}].set_wall_west({5,4}, W);
     return w;
 }
 
@@ -370,7 +370,7 @@ world make_walk_world(bool wall)
     auto& c = w[{0,0,0}];
     if (wall)
         for (u8 x = 4; x <= 12; x++)
-            c[{x, 9}].wall_north() = W;
+            c.set_wall_north({x, 9}, W);
     mark_all_modified(w);
     return w;
 }
@@ -665,13 +665,13 @@ void make_cover_chase_world(world& w)
         auto& c = w[ch];
         for (auto j = 0u; j < TILE_MAX_DIM; j++)
             for (auto i = 0u; i < TILE_MAX_DIM; i++)
-                c[{i, j}].ground() = floor;
+                c.set_ground({i, j}, floor);
     });
     auto& c = w[chunk_coords_{}];
     for (const auto tile : west_walls)
-        c[tile].wall_west() = wall;
+        c.set_wall_west(tile, wall);
     for (const auto tile : north_walls)
-        c[tile].wall_north() = wall;
+        c.set_wall_north(tile, wall);
     for_cover_chunks([&](chunk_coords_ ch) {
         w[ch].mark_modified();
         w[ch].ensure_passability();

@@ -40,27 +40,6 @@ template<typename Chunk>
 tile_ref_<Chunk>::tile_ref_(Chunk& c, u8 i) noexcept : _chunk{&c}, i{i} {}
 
 template<typename Chunk>
-tile_image_ref tile_ref_<Chunk>::ground() noexcept requires(!std::is_const_v<Chunk>)
-{
-    _chunk->ensure_alloc_ground();
-    return {_chunk->_ground->atlases[i], _chunk->_ground->variants[i]};
-}
-
-template<typename Chunk>
-wall_image_ref tile_ref_<Chunk>::wall_north() noexcept requires(!std::is_const_v<Chunk>)
-{
-    _chunk->ensure_alloc_walls();
-    return {_chunk->_walls->atlases[i*2+0], _chunk->_walls->variants[i*2+0]};
-}
-
-template<typename Chunk>
-wall_image_ref tile_ref_<Chunk>::wall_west() noexcept requires(!std::is_const_v<Chunk>)
-{
-    _chunk->ensure_alloc_walls();
-    return {_chunk->_walls->atlases[i*2+1], _chunk->_walls->variants[i*2+1]};
-}
-
-template<typename Chunk>
 auto tile_ref_<Chunk>::ground() const noexcept -> ground_image
 {
     if (!_chunk->_ground) [[unlikely]]

@@ -110,14 +110,14 @@ void wall_row(world& w, u8 y)
 {
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
     for (auto x = line_min; x <= line_max; x++)
-        w[ch][local_coords{x, y}].wall_north() = W;
+        w[ch].set_wall_north(local_coords{x, y}, W);
 }
 
 void wall_col(world& w, u8 x)
 {
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
     for (auto y = line_min; y <= line_max; y++)
-        w[ch][local_coords{x, y}].wall_west() = W;
+        w[ch].set_wall_west(local_coords{x, y}, W);
 }
 
 void pillar(world& w, local_coords tile)
@@ -203,13 +203,13 @@ constexpr global_coords tile_at(int x, int y)
 void slide_wall_north(world& w, int x, int y)
 {
     const auto gc = tile_at(x, y);
-    w[gc.chunk3()][gc.local()].wall_north() = wall_image_proto{ loader.wall_atlas("empty"), 0 };
+    w[gc.chunk3()].set_wall_north(gc.local(), wall_image_proto{ loader.wall_atlas("empty"), 0 });
 }
 
 void slide_wall_west(world& w, int x, int y)
 {
     const auto gc = tile_at(x, y);
-    w[gc.chunk3()][gc.local()].wall_west() = wall_image_proto{ loader.wall_atlas("empty"), 0 };
+    w[gc.chunk3()].set_wall_west(gc.local(), wall_image_proto{ loader.wall_atlas("empty"), 0 });
 }
 
 // Polls rather than running a fixed count, so the assertion does not depend on how many frames

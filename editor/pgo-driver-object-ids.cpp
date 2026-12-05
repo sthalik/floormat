@@ -43,7 +43,7 @@ task app::scene_object_ids()
         {
             auto& c = w[chunk_coords_{cx, cy, 0}];
             for (auto k = 0u; k < TILE_COUNT; k++)
-                c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+                c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
             c.mark_modified();
         }
     center_camera_on(point{});

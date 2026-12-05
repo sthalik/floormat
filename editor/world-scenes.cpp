@@ -26,7 +26,7 @@ void app::populate_hole_stress_test()
     auto ground = loader.ground_atlas("floor-tiles");
 
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+        c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
 
     auto place = [&](local_coords at, Vector2b off, Vector2ub size,
                      u8 z_off = 0, u8 ht = tile_size_z) {
@@ -40,7 +40,7 @@ void app::populate_hole_stress_test()
     };
 
     for (u8 x = 0; x < 12; x++)
-        c[{x, 1}].wall_north() = {wall, 0};
+        c.set_wall_north({x, 1}, {wall, 0});
     place({0,1},  {-7*tile_size_xy/16, -tile_size_xy/2}, {tile_size_xy/8,   tile_size_xy});
     place({1,1},  {-3*tile_size_xy/8,  -tile_size_xy/2}, {tile_size_xy/4,   tile_size_xy});
     place({2,1},  {-tile_size_xy/4,    -tile_size_xy/2}, {tile_size_xy/2,   tile_size_xy});
@@ -56,7 +56,7 @@ void app::populate_hole_stress_test()
     place({11,1}, { 7*tile_size_xy/16, -tile_size_xy/2}, {tile_size_xy/8,   tile_size_xy});
 
     for (u8 x = 0; x < 10; x++)
-        c[{x, 3}].wall_north() = {wall, 0};
+        c.set_wall_north({x, 3}, {wall, 0});
     place({0,3}, {0,-tile_size_xy/2}, {tile_size_xy,tile_size_xy}, 0,               tile_size_z/4);
     place({1,3}, {0,-tile_size_xy/2}, {tile_size_xy,tile_size_xy}, 0,               tile_size_z/2);
     place({2,3}, {0,-tile_size_xy/2}, {tile_size_xy,tile_size_xy}, 0,               3*tile_size_z/4);
@@ -71,8 +71,8 @@ void app::populate_hole_stress_test()
 
     for (u8 x = 0; x < 3; x++)
         for (u8 y = 5; y < 8; y++) {
-            c[{x,y}].wall_north() = {wall, 0};
-            c[{x,y}].wall_west()  = {wall, 0};
+            c.set_wall_north({x,y}, {wall, 0});
+            c.set_wall_west({x,y}, {wall, 0});
         }
     place({0,5}, {-tile_size_xy/4, -tile_size_xy/4}, {tile_size_xy/2, tile_size_xy/2});
     place({1,5}, { 0,              -tile_size_xy/4}, {tile_size_xy/2, tile_size_xy/2});
@@ -85,7 +85,7 @@ void app::populate_hole_stress_test()
     place({2,7}, { tile_size_xy/4,  tile_size_xy/4}, {tile_size_xy/2, tile_size_xy/2});
 
     for (u8 y = 0; y < 10; y++)
-        c[{13,y}].wall_west() = {wall, 0};
+        c.set_wall_west({13,y}, {wall, 0});
     place({13,0}, {-tile_size_xy/2, -7*tile_size_xy/16}, {tile_size_xy, tile_size_xy/8  });
     place({13,1}, {-tile_size_xy/2, -3*tile_size_xy/8 }, {tile_size_xy, tile_size_xy/4  });
     place({13,2}, {-tile_size_xy/2, -tile_size_xy/4   }, {tile_size_xy, tile_size_xy/2  });
@@ -98,7 +98,7 @@ void app::populate_hole_stress_test()
     place({13,9}, {-tile_size_xy/2,  0                }, {tile_size_xy, 3*tile_size_xy/8});
 
     for (u8 y = 0; y < 8; y++)
-        c[{14,y}].wall_west() = {wall, 0};
+        c.set_wall_west({14,y}, {wall, 0});
     place({14,0}, {-tile_size_xy/2,0}, {tile_size_xy,tile_size_xy}, 0,               tile_size_z/4);
     place({14,1}, {-tile_size_xy/2,0}, {tile_size_xy,tile_size_xy}, 0,               tile_size_z/2);
     place({14,2}, {-tile_size_xy/2,0}, {tile_size_xy,tile_size_xy}, 0,               tile_size_z);
@@ -110,20 +110,20 @@ void app::populate_hole_stress_test()
     place({14,7}, {-tile_size_xy/2,0}, {tile_size_xy,tile_size_xy}, tile_size_z/6,   2*tile_size_z/3);
 
     for (u8 x = 0; x < 6; x++) {
-        c[{x, 9}].wall_north() = {wall, 0};
+        c.set_wall_north({x, 9}, {wall, 0});
         place({x, 9}, {0, -tile_size_xy/2}, {tile_size_xy, tile_size_xy},
               u8(x * tile_size_z/6), tile_size_z/6);
     }
 
-    c[{7,9}].wall_north() = {wall, 0};
-    c[{8,9}].wall_north() = {wall, 0};
+    c.set_wall_north({7,9}, {wall, 0});
+    c.set_wall_north({8,9}, {wall, 0});
     place({7,9}, {0,-tile_size_xy/2}, {tile_size_xy,   tile_size_xy}, 0,             tile_size_z/2);
     place({7,9}, {0,-tile_size_xy/2}, {tile_size_xy/4, tile_size_xy}, tile_size_z/2, tile_size_z/2);
     place({8,9}, {0,-tile_size_xy/2}, {tile_size_xy/4, tile_size_xy}, 0,             tile_size_z/2);
     place({8,9}, {0,-tile_size_xy/2}, {tile_size_xy,   tile_size_xy}, tile_size_z/2, tile_size_z/2);
 
-    c[{10,9}].wall_north() = {wall, 0};
-    c[{11,9}].wall_north() = {wall, 0};
+    c.set_wall_north({10,9}, {wall, 0});
+    c.set_wall_north({11,9}, {wall, 0});
     place({10,9}, {-tile_size_xy/8,    -tile_size_xy/2}, {3*tile_size_xy/4, tile_size_xy});
     place({10,9}, { tile_size_xy/4,    -tile_size_xy/2}, {tile_size_xy/2,   tile_size_xy});
     place({10,9}, {-5*tile_size_xy/16, -tile_size_xy/2}, {tile_size_xy/4,   tile_size_xy});
@@ -132,13 +132,13 @@ void app::populate_hole_stress_test()
     place({11,9}, { tile_size_xy/4, -tile_size_xy/2}, {tile_size_xy/2, tile_size_xy}, 2*tile_size_z/3, tile_size_z/3);
 
     for (u8 x = 0; x < 8; x++) {
-        c[{x, 11}].wall_north() = {wall, 0};
+        c.set_wall_north({x, 11}, {wall, 0});
         auto cx = i8(-7*tile_size_xy/16 + x * tile_size_xy/8);
         place({x, 11}, {cx, -tile_size_xy/2}, {tile_size_xy/4, tile_size_xy});
     }
 
     for (u8 x = 8; x < 13; x++) {
-        c[{x, 11}].wall_west() = {wall, 0};
+        c.set_wall_west({x, 11}, {wall, 0});
         int step = x - 8;
         place({x, 11}, {-tile_size_xy/2, 0}, {tile_size_xy, tile_size_xy},
               u8(step * tile_size_z/6),
@@ -147,8 +147,8 @@ void app::populate_hole_stress_test()
 
     for (u8 x = 4; x < 8; x++)
         for (u8 y = 5; y < 8; y++) {
-            c[{x,y}].wall_north() = {wall, 0};
-            c[{x,y}].wall_west()  = {wall, 0};
+            c.set_wall_north({x,y}, {wall, 0});
+            c.set_wall_west({x,y}, {wall, 0});
         }
     place({4,5}, {-tile_size_xy/4, -tile_size_xy/4}, {tile_size_xy/2, tile_size_xy/2});
     place({5,5}, { 0,              -tile_size_xy/2}, {tile_size_xy, tile_size_xy}, 0,             tile_size_z/2);
@@ -202,17 +202,17 @@ void app::populate_labyrinth()
         for (i16 cy = 0; cy < rows; cy++) {
             auto& c = w[{cx, cy, 0}];
             for (auto k = 0u; k < TILE_COUNT; k++)
-                c[k].ground() = {ground, variant_t(k % ground->num_tiles())};
+                c.set_ground(k, {ground, variant_t(k % ground->num_tiles())});
             c.mark_modified();
         }
 
     auto GN = [&](int gx, int gy) {
         const auto g = global_coords{gx, gy, 0};
-        w[g.chunk3()][g.local()].wall_north() = {wall, 0};
+        w[g.chunk3()].set_wall_north(g.local(), {wall, 0});
     };
     auto GW = [&](int gx, int gy) {
         const auto g = global_coords{gx, gy, 0};
-        w[g.chunk3()][g.local()].wall_west() = {wall, 0};
+        w[g.chunk3()].set_wall_west(g.local(), {wall, 0});
     };
 
     for (int x = step; x < W; x++) GN(x, 0);
@@ -253,7 +253,7 @@ void app::populate_raycast_fractal()
             auto& ch = w[{cx, cy, 0}];
 
             for (auto k = 0u; k < TILE_COUNT; k++)
-                ch[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+                ch.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
 
             for (u8 lx = 0; lx < 16; lx++)
                 for (u8 ly = 0; ly < 16; ly++)
@@ -262,9 +262,9 @@ void app::populate_raycast_fractal()
                     u32 fy = (u32)(cy + 16) * 16 + ly;
 
                     if ((hash2(fx,             fy ^ 0xA5A5u) & 0x1Fu) == 0u)
-                        ch[{lx, ly}].wall_north() = { wall1, 0 };
+                        ch.set_wall_north({lx, ly}, { wall1, 0 });
                     if ((hash2(fx ^ 0x5A5Au,   fy)           & 0x1Fu) == 0u)
-                        ch[{lx, ly}].wall_west()  = { wall2, 0 };
+                        ch.set_wall_west({lx, ly}, { wall2, 0 });
                 }
 
             ch.mark_modified();
@@ -281,7 +281,7 @@ void app::populate_sweep_aabb_slit()
 
     auto ground = loader.ground_atlas("floor-tiles");
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+        c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
 
     // Edge contact only at spawn; strict-< overlap finds nothing, swept-AABB does.
     auto add_pillar = [&](local_coords tile, Vector2b bb_off) {
@@ -339,7 +339,7 @@ void app::populate_l_corridor()
 
     auto floor1 = loader.ground_atlas("floor-tiles");
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { floor1, variant_t(k % floor1->num_tiles()) };
+        c.set_ground(k, { floor1, variant_t(k % floor1->num_tiles()) });
 
     auto stool = loader.scenery("stool1");
     stool.bbox_offset = {};

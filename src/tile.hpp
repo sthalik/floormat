@@ -27,14 +27,11 @@ struct tile_ref_ final
 {
     static constexpr bool is_const = std::is_const_v<Chunk>;
     template<typename Atlas> using atlas_ptr = std::conditional_t<is_const, const Atlas*, bptr<Atlas>>;
-    using ground_image = std::conditional_t<is_const, const_tile_image_ref, tile_image_proto>;
-    using wall_image = std::conditional_t<is_const, const_wall_image_ref, wall_image_proto>;
+    // const, so that assigning to the returned copy fails to compile instead of changing nothing.
+    using ground_image = std::conditional_t<is_const, const_tile_image_ref, const tile_image_proto>;
+    using wall_image = std::conditional_t<is_const, const_wall_image_ref, const wall_image_proto>;
 
     tile_ref_(Chunk& c, u8 i) noexcept;
-
-    tile_image_ref ground() noexcept requires(!std::is_const_v<Chunk>);
-    wall_image_ref wall_north() noexcept requires(!std::is_const_v<Chunk>);
-    wall_image_ref wall_west() noexcept requires(!std::is_const_v<Chunk>);
 
     ground_image ground() const noexcept;
     wall_image wall_north() const noexcept;

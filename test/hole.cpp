@@ -184,7 +184,7 @@ void test_walking1(StringView instance_name, Function make_dt, double accel, u32
 
     {
         auto w = world();
-        w[{0,0,0}][{8,8}].wall_west() = W;
+        w[{0,0,0}].set_wall_west({8,8}, W);
 
         bool ret1 = run(w, make_dt,
                        Start{
@@ -207,8 +207,8 @@ void test_walking1(StringView instance_name, Function make_dt, double accel, u32
     }
     {
         auto w = world();
-        w[{0,0,0}][{ 8,8}].wall_west() = W;
-        w[{0,0,0}][{12,8}].wall_west() = W;
+        w[{0,0,0}].set_wall_west({ 8,8}, W);
+        w[{0,0,0}].set_wall_west({12,8}, W);
 
         const auto p = hole_proto{};
         auto h = w.make_object<hole>(w.make_id(), global_coords{{0, 0, 0}, {8, 8}}, p);

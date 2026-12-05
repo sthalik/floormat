@@ -83,9 +83,9 @@ void set_map_walls(chunk& c)
 {
     auto wall = loader.wall_atlas("test1", loader_policy::warn);
     for (const auto tile : map_west_walls)
-        c[tile].wall_west() = { wall, (variant_t)-1 };
+        c.set_wall_west(tile, { wall, (variant_t)-1 });
     for (const auto tile : map_north_walls)
-        c[tile].wall_north() = { wall, (variant_t)-1 };
+        c.set_wall_north(tile, { wall, (variant_t)-1 });
     c.mark_modified();
 }
 
@@ -179,7 +179,7 @@ task app::scene_cover_ai()
         maybe_initialize_chunk_(c.coord(), c);
         auto wall = loader.wall_atlas("test1", loader_policy::warn);
         for (auto y = wall_y0; y <= wall_y1; y++)
-            c[local_coords{wall_x, y}].wall_west() = { wall, (variant_t)-1 };
+            c.set_wall_west(local_coords{wall_x, y}, { wall, (variant_t)-1 });
         c.mark_modified();
     }
 
@@ -933,7 +933,7 @@ task app::scene_cover_wait()
         maybe_initialize_chunk_(c.coord(), c);
         auto wall = loader.wall_atlas("test1", loader_policy::warn);
         for (auto y = wall_y0; y <= wall_y1; y++)
-            c[local_coords{wall_x, y}].wall_west() = { wall, (variant_t)-1 };
+            c.set_wall_west(local_coords{wall_x, y}, { wall, (variant_t)-1 });
         c.mark_modified();
     }
     {

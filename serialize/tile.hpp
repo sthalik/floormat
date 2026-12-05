@@ -14,12 +14,6 @@ struct global_coords;
 namespace nlohmann {
 
 template<>
-struct adl_serializer<floormat::tile_image_ref> {
-    static void to_json(json& j, const floormat::tile_image_ref& val);
-    static void from_json(const json& j, floormat::tile_image_ref& val);
-};
-
-template<>
 struct adl_serializer<floormat::tile_image_proto> {
     static void to_json(json& j, const floormat::tile_image_proto& val);
     static void from_json(const json& j, floormat::tile_image_proto& val);

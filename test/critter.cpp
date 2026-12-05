@@ -32,8 +32,8 @@ void test1(StringView instance_name, const Function& make_dt, double accel, u32 
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
 
     auto w = world();
-    w[{0,0,0}][{8,9}].wall_north() = W;
-    w[{0,1,0}][{8,0}].wall_north() = W;
+    w[{0,0,0}].set_wall_north({8,9}, W);
+    w[{0,1,0}].set_wall_north({8,0}, W);
 
     bool ret = run(w, make_dt,
                    Start{
@@ -60,10 +60,10 @@ void test2(StringView instance_name, const Function& make_dt, double accel, u32 
     const auto W = wall_image_proto{ loader.wall_atlas("empty"), 0 };
 
     auto w = world();
-    w[{-1,-1,0}][{13,13}].wall_north() = W;
-    w[{-1,-1,0}][{13,13}].wall_west() = W;
-    w[{1,1,0}][{4,5}].wall_north() = W;
-    w[{1,1,0}][{5,4}].wall_west() = W;
+    w[{-1,-1,0}].set_wall_north({13,13}, W);
+    w[{-1,-1,0}].set_wall_west({13,13}, W);
+    w[{1,1,0}].set_wall_north({4,5}, W);
+    w[{1,1,0}].set_wall_west({5,4}, W);
 
     bool ret = run(w, make_dt,
                Start{
@@ -91,10 +91,10 @@ void test3(StringView instance_name, const Function& make_dt, double accel, rota
     auto S = loader.scenery("table0");
 
     auto w = world();
-    w[{-1,-1,0}][{13,13}].wall_north() = W;
-    w[{-1,-1,0}][{13,13}].wall_west() = W;
-    w[{1,1,0}][{4,5}].wall_north() = W;
-    w[{1,1,0}][{5,4}].wall_west() = W;
+    w[{-1,-1,0}].set_wall_north({13,13}, W);
+    w[{-1,-1,0}].set_wall_west({13,13}, W);
+    w[{1,1,0}].set_wall_north({4,5}, W);
+    w[{1,1,0}].set_wall_west({5,4}, W);
     w.make_scenery(w.make_id(), {{}, {0, 0}}, scenery_proto(S));
     w.make_scenery(w.make_id(), {{}, {1, 1}}, scenery_proto(S));
     w.make_scenery(w.make_id(), {{}, {14, 14}}, scenery_proto(S));

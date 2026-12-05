@@ -245,7 +245,7 @@ void generate_raycast_pins(world& w)
         {
             auto& c = w[chunk_coords_{cx, cy, 0}];
             for (auto k = 0u; k < TILE_COUNT; k++)
-                c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+                c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
         }
 
     const auto proto = pin_proto(pin_size);
@@ -318,8 +318,8 @@ void carve_corridor(world& w, i16 cx, u8 start_tile, u8 width, i16 cy_min, i16 c
         auto& c = w[chunk_coords_{cx, cy, 0}];
         for (u8 ly = 0; ly < TILE_MAX_DIM; ly++)
         {
-            c[local_coords{start_tile, ly}].wall_west() = { wall, (variant_t)-1 };
-            c[local_coords{(u8)(start_tile + width), ly}].wall_west() = { wall, (variant_t)-1 };
+            c.set_wall_west(local_coords{start_tile, ly}, { wall, (variant_t)-1 });
+            c.set_wall_west(local_coords{(u8)(start_tile + width), ly}, { wall, (variant_t)-1 });
         }
         // Backwards because arrayRemove() shifts the tail down.
         c.objects().visit_lists([&]<typename T>(object_list<T>& l) {
@@ -331,24 +331,24 @@ void carve_corridor(world& w, i16 cx, u8 start_tile, u8 width, i16 cy_min, i16 c
     }
 }
 
-tile_ref slide_tile(world& w, int x, int y)
-{
-    const auto gc = pgo::tile_at(x, y);
-    auto& c = w[gc.chunk3()];
-    c.mark_modified();
-    return c[gc.local()];
-}
-
 void place_slide_geometry(world& w)
 {
     const auto W = wall_image_proto{ loader.wall_atlas("test1", loader_policy::warn), (variant_t)-1 };
+    const auto set_wall_north = [&](int x, int y) {
+        const auto gc = pgo::tile_at(x, y);
+        w[gc.chunk3()].set_wall_north(gc.local(), W);
+    };
+    const auto set_wall_west = [&](int x, int y) {
+        const auto gc = pgo::tile_at(x, y);
+        w[gc.chunk3()].set_wall_west(gc.local(), W);
+    };
 
     for (int x = pgo::slide_ledge_x0; x <= pgo::slide_ledge_x1; x++)
-        slide_tile(w, x, pgo::slide_ledge_y).wall_north() = W;
+        set_wall_north(x, pgo::slide_ledge_y);
     for (int y = pgo::slide_wall_y0; y <= pgo::slide_wall_y1; y++)
-        slide_tile(w, pgo::slide_wall_x, y).wall_west() = W;
+        set_wall_west(pgo::slide_wall_x, y);
     for (int x = pgo::slide_wall_x; x <= pgo::slide_floor_x1; x++)
-        slide_tile(w, x, pgo::slide_floor_y).wall_north() = W;
+        set_wall_north(x, pgo::slide_floor_y);
 }
 
 // Unlike carve_corridor() no side walls go back in: the L is placed afterwards and anything else
@@ -361,8 +361,8 @@ void clear_chunks(world& w, i16 cmin, i16 cmax)
             auto& c = w[chunk_coords_{cx, cy, 0}];
             for (auto k = 0u; k < TILE_COUNT; k++)
             {
-                c[k].wall_north() = {};
-                c[k].wall_west() = {};
+                c.set_wall_north(k, {});
+                c.set_wall_west(k, {});
             }
             // Backwards because arrayRemove() shifts the tail down. reset_world() spawns the
             // player at global (0,0), inside this block, so critters have to survive the cut.
@@ -382,7 +382,7 @@ void fill_ground_chunks(world& w, i16 cmin, i16 cmax)
         {
             auto& c = w[chunk_coords_{cx, cy, 0}];
             for (auto k = 0u; k < TILE_COUNT; k++)
-                c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+                c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
             c.mark_modified();
         }
 }
@@ -416,9 +416,8 @@ void carve_diagonal(world& w, int u0, u8 half_width, i16 cmin, i16 cmax)
                     const int u = u_chunk + lx - ly;
                     if (u < u0 - h || u > u0 + h)
                         continue;
-                    auto t = (*c)[local_coords{lx, ly}];
-                    t.wall_north() = {};
-                    t.wall_west() = {};
+                    c->set_wall_north(local_coords{lx, ly}, {});
+                    c->set_wall_west(local_coords{lx, ly}, {});
                     hit = true;
                 }
             if (!hit)
@@ -677,12 +676,12 @@ void build_maze2(world& w, ArrayView<const u8> flags)
             for (u8 ly = 0; ly < TILE_MAX_DIM; ly++)
                 for (u8 lx = 0; lx < TILE_MAX_DIM; lx++)
                 {
-                    auto t = c[local_coords{lx, ly}];
-                    t.ground() = { ground, variant_t((lx + ly) % ground->num_tiles()) };
+                    const auto pos = local_coords{lx, ly};
+                    c.set_ground(pos, { ground, variant_t((lx + ly) % ground->num_tiles()) });
                     if (maze_is_open(flags, maze2_dim, maze2_tile0, x0 + lx, y0 + ly))
                         continue;
-                    t.wall_north() = { wall, (variant_t)-1 };
-                    t.wall_west()  = { wall, (variant_t)-1 };
+                    c.set_wall_north(pos, { wall, (variant_t)-1 });
+                    c.set_wall_west(pos, { wall, (variant_t)-1 });
                 }
             c.mark_modified();
         }
@@ -729,9 +728,8 @@ void build_maze(world& w, ArrayView<const u8> flags, u32 cells, i16 cmin, i16 cm
                     hit = true;
                     if (is_open(gx, gy))
                         continue;
-                    auto t = (*c)[local_coords{lx, ly}];
-                    t.wall_north() = { wall, (variant_t)-1 };
-                    t.wall_west()  = { wall, (variant_t)-1 };
+                    c->set_wall_north(local_coords{lx, ly}, { wall, (variant_t)-1 });
+                    c->set_wall_west(local_coords{lx, ly}, { wall, (variant_t)-1 });
                 }
             if (!hit)
                 continue;
@@ -777,12 +775,12 @@ void lm_place_obstructions(world& w, chunk& c, chunk_coords_ ch, const bptr<wall
     for (const auto& r : L.walls)
         for (u8 k = 0; k < r.len; k++)
         {
-            auto t = c[local_coords{(u8)(r.at.x() + (r.north ? k : 0)),
-                                    (u8)(r.at.y() + (r.north ? 0 : k))}];
+            const auto pos = local_coords{(u8)(r.at.x() + (r.north ? k : 0)),
+                                          (u8)(r.at.y() + (r.north ? 0 : k))};
             if (r.north)
-                t.wall_north() = { wall, (variant_t)-1 };
+                c.set_wall_north(pos, { wall, (variant_t)-1 });
             else
-                t.wall_west() = { wall, (variant_t)-1 };
+                c.set_wall_west(pos, { wall, (variant_t)-1 });
         }
 
     for (auto at : L.stools)
@@ -804,10 +802,10 @@ void lm_populate_chunk(world& w, chunk_coords_ ch, const bptr<wall_atlas>& wall,
         for (u8 t = lm_box0; t < lm_box1; t++)
         {
             const bool gap = t >= mid-1 && t <= mid+1;
-            if (!(gap && door == 0)) c[local_coords{t, lm_box0}].wall_north() = { wall, (variant_t)-1 };
-            if (!(gap && door == 1)) c[local_coords{t, lm_box1}].wall_north() = { wall, (variant_t)-1 };
-            if (!(gap && door == 2)) c[local_coords{lm_box0, t}].wall_west() = { wall, (variant_t)-1 };
-            if (!(gap && door == 3)) c[local_coords{lm_box1, t}].wall_west() = { wall, (variant_t)-1 };
+            if (!(gap && door == 0)) c.set_wall_north(local_coords{t, lm_box0}, { wall, (variant_t)-1 });
+            if (!(gap && door == 1)) c.set_wall_north(local_coords{t, lm_box1}, { wall, (variant_t)-1 });
+            if (!(gap && door == 2)) c.set_wall_west(local_coords{lm_box0, t}, { wall, (variant_t)-1 });
+            if (!(gap && door == 3)) c.set_wall_west(local_coords{lm_box1, t}, { wall, (variant_t)-1 });
         }
         // Off the light's own row and column, so each throws its shadow a different way.
         lm_pillar(w, ch, 4, 5, {});
@@ -828,7 +826,7 @@ void lm_populate_chunk(world& w, chunk_coords_ ch, const bptr<wall_atlas>& wall,
         {
             const u8 row = (u8)(3 + s*5), x0 = (u8)(s % 2 ? 2 : 8);
             for (u8 lx = x0; lx < x0 + 6; lx++)
-                c[local_coords{lx, row}].wall_north() = { wall, (variant_t)-1 };
+                c.set_wall_north(local_coords{lx, row}, { wall, (variant_t)-1 });
         }
         break;
     default: // jittered pillar field -- a fan of shadow fingers, no two the same length
@@ -855,7 +853,7 @@ void generate_lightmap_scene(world& w)
             auto& c = w[ch];
             const auto& ground = a.ground[pmod(cx + cy, 2)];
             for (auto k = 0u; k < TILE_COUNT; k++)
-                c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+                c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
 
             lm_populate_chunk(w, ch, wall, pmod(cx + 2*cy, 4));
             const auto& L = lm_layouts[pmod(3*cx + cy, (i32)array_size(lm_layouts))];
@@ -1036,7 +1034,7 @@ void app::populate_scene_grids(u32 num_pins)
         {
             auto& c = w[chunk_coords_{cx, cy, 0}];
             for (auto k = 0u; k < TILE_COUNT; k++)
-                c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+                c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
             c.mark_modified();
         }
     for (auto n = 0u; n < num_pins; n++)

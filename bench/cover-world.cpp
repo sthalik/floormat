@@ -21,11 +21,11 @@ void make_cover_chunk(world& w, chunk& c)
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
         {
-            c[{i, j}].ground() = floor;
+            c.set_ground({i, j}, floor);
             if (j == 5 && i != 7 && i != 8)
-                c[{i, j}].wall_north() = wall;
+                c.set_wall_north({i, j}, wall);
             if (i == 10 && j != 3 && j != 11)
-                c[{i, j}].wall_west() = wall;
+                c.set_wall_west({i, j}, wall);
             if ((i*7 + j*3) % 4 == 0)
             {
                 scenery_proto p;

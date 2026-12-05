@@ -866,7 +866,7 @@ task app::scene_ground_editor()
     // The driver fills chunk 0 with floor-tiles, which would hide that atlas's variants.
     auto& c0 = M->world()[chunks[0]];
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c0[k].ground() = tile_image_proto{};
+        c0.set_ground(k, tile_image_proto{});
     c0.mark_ground_modified();
 
     u32 n = 0, a = 0;
@@ -1155,7 +1155,7 @@ task app::scene_overlays()
     fm_assert(!_render_all_z_levels);
     auto wall = loader.wall_atlas("concrete1", loader_policy::warn);
     auto& c1 = w[ch1];
-    c1[local_coords{8, 8}].wall_north() = { wall, (variant_t)-1 };
+    c1.set_wall_north(local_coords{8, 8}, { wall, (variant_t)-1 });
     c1.mark_modified();
     place("drawers1"_s, ch1, 8, 8);
     co_await hold_for(hold);
