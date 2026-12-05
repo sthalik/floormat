@@ -98,11 +98,16 @@ void chunk::mark_scenery_modified() noexcept
 
 void chunk::mark_passability_modified() noexcept
 {
-    if (!_pass_modified && is_log_verbose()) [[unlikely]]
-        fm_debug("pass reload %zu (%d:%d:%d)", ++_reload_no_, int{_coord.x}, int{_coord.y}, int{_coord.z});
-    _pass_modified = true;
-    _pass_gen = _world->next_pass_gen();
-    Grid::detail::mark_grids_stale(*_world, _coord);
+    // Grids marked stale at _pass_gen stay stale while _pass_modified is set, since building one clears it.
+    // mark_modified_by_neighbor() sets the flag without marking grids stale.
+    if (!_pass_modified || _pass_gen <= _pass_gen_without_marking_grids)
+    {
+        if (!_pass_modified && is_log_verbose()) [[unlikely]]
+            fm_debug("pass reload %zu (%d:%d:%d)", ++_reload_no_, int{_coord.x}, int{_coord.y}, int{_coord.z});
+        _pass_modified = true;
+        _pass_gen = _world->next_pass_gen();
+        Grid::detail::mark_grids_stale(*_world, _coord);
+    }
 }
 
 void chunk::mark_objects_modified() noexcept
