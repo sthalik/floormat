@@ -405,7 +405,25 @@ void chunk::_replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0
     }
 }
 
-void chunk::set_ground(u32 i, const tile_image_proto& img)
+// Each always-inlined set_ground() call would otherwise carry a copy.
+[[fm_noinline]]
+void chunk::_replace_bbox_ground(u32 i, pass_mode pass0, pass_mode pass)
+{
+    // _replace_bbox_static_in_place() rebuilds a marked chunk's R-tree first, so setting walls between
+    // ground changes would rebuild it once per tile.
+    if (_pass_modified)
+        mark_passability_modified();
+    else
+    {
+        const auto [min, max] = whole_tile(i);
+        const auto tile = Range2Di{Vector2i{min}, Vector2i{max}};
+        const auto x0 = bbox{make_id_(collision_type::geometry, pass0, i+1), tile};
+        const auto x = bbox{make_id_(collision_type::geometry, pass, i+1), tile};
+        _replace_bbox_static_in_place(x0, x, pass0 != pass_mode::pass, pass != pass_mode::pass);
+    }
+}
+
+[[fm_always_inline]] void chunk::set_ground(u32 i, const tile_image_proto& img)
 {
     fm_debug_assert(i < TILE_COUNT);
     const auto* atlas0 = ground_atlas_at(i);
@@ -417,23 +435,10 @@ void chunk::set_ground(u32 i, const tile_image_proto& img)
     _ground_modified = true;
     _maybe_empty = true;
     if (pass0 != pass)
-    {
-        // _replace_bbox_static_in_place() rebuilds a marked chunk's R-tree first, so setting walls between
-        // ground changes would rebuild it once per tile.
-        if (_pass_modified)
-            mark_passability_modified();
-        else
-        {
-            const auto [min, max] = whole_tile(i);
-            const auto tile = Range2Di{Vector2i{min}, Vector2i{max}};
-            const auto x0 = bbox{make_id_(collision_type::geometry, pass0, i+1), tile};
-            const auto x = bbox{make_id_(collision_type::geometry, pass, i+1), tile};
-            _replace_bbox_static_in_place(x0, x, pass0 != pass_mode::pass, pass != pass_mode::pass);
-        }
-    }
+        _replace_bbox_ground(i, pass0, pass);
 }
 
-void chunk::set_ground(local_coords pos, const tile_image_proto& img) { set_ground(pos.to_index(), img); }
+[[fm_always_inline]] void chunk::set_ground(local_coords pos, const tile_image_proto& img) { set_ground(pos.to_index(), img); }
 
 void chunk::_replace_bbox_(const bptr<object>& e, const bbox& x0, const bbox& x, bool b0, bool b, bool upd)
 {

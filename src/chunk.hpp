@@ -195,6 +195,7 @@ private:
     // b0 is true when x0 is a collider, b when x is, and one of them must be. While _pass_modified is set, the
     // chunk's objects and tiles must already hold x, since rtree() rebuilds from them.
     void _replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0, bool b);
+    void _replace_bbox_ground(u32 i, pass_mode pass0, pass_mode pass);
 
 };
 
