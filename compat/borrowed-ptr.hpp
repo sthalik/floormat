@@ -292,9 +292,6 @@ template<detail::bptr::Intrusive T> basic_bptr(T* ptr) -> basic_bptr<T, typename
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
 
 // Defined in the header: the explicit instantiations in each class's .cpp skip member templates.
 template<typename T, typename Policy>

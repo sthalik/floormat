@@ -6,10 +6,6 @@
 #include <cstring>
 #include <cr/Math.h>
 
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 namespace floormat::detail::sorted_string_map {
 
 namespace {

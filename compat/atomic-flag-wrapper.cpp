@@ -1,9 +1,5 @@
 #include "atomic-flag-wrapper.hpp"
 
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 namespace floormat {
 
 [[fm_always_inline]] bool AtomicFlag::test_and_set(memory_order o) noexcept { return atomic_exchange(&state, 1, o) != 0; }

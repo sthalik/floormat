@@ -1,9 +1,5 @@
 #include "atomic-wrapper.hpp"
 
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 namespace floormat {
 
 template<atomic_type T> [[fm_always_inline]] T Atomic<T>::load(memory_order o) const noexcept { return atomic_load(&value, o); }

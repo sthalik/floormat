@@ -91,11 +91,6 @@ void object_storage::for_each_list(this Self& self, F&& fn)
     });
 }
 
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 template<typename T, typename... Ts, typename Self, typename F>
 [[fm_always_inline]] void object_storage::for_each_listʹ(this Self& self, F&& fn)
 {
@@ -119,10 +114,6 @@ template<typename T, typename... Ts, typename Self, typename F>
         if (!invoke(fn, self._hole))
             return;
 }
-
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic pop
-#endif
 
 template<typename C>
 object_list<C>& object_storage::list() noexcept
