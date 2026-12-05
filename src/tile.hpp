@@ -6,8 +6,6 @@ namespace floormat {
 
 class chunk;
 class anim_atlas;
-template<typename Chunk> struct tile_ref_;
-template<typename Chunk> bool operator==(const tile_ref_<Chunk>& a, const tile_ref_<Chunk>& b) noexcept;
 
 struct tile_proto final
 {
@@ -22,41 +20,28 @@ struct tile_proto final
     friend bool operator==(const tile_proto& a, const tile_proto& b) noexcept;
 };
 
-template<typename Chunk>
-struct tile_ref_ final
+struct tile_ref final
 {
-    static constexpr bool is_const = std::is_const_v<Chunk>;
-    template<typename Atlas> using atlas_ptr = std::conditional_t<is_const, const Atlas*, bptr<Atlas>>;
-    // const, so that assigning to the returned copy fails to compile instead of changing nothing.
-    using ground_image = std::conditional_t<is_const, const_tile_image_ref, const tile_image_proto>;
-    using wall_image = std::conditional_t<is_const, const_wall_image_ref, const wall_image_proto>;
+    tile_ref(const class chunk& c, u8 i) noexcept;
 
-    tile_ref_(Chunk& c, u8 i) noexcept;
+    tile_image_ref ground() const noexcept;
+    wall_image_ref wall_north() const noexcept;
+    wall_image_ref wall_west() const noexcept;
 
-    ground_image ground() const noexcept;
-    wall_image wall_north() const noexcept;
-    wall_image wall_west() const noexcept;
-
-    atlas_ptr<class ground_atlas> ground_atlas() const noexcept;
-    atlas_ptr<class wall_atlas> wall_north_atlas() const noexcept;
-    atlas_ptr<class wall_atlas> wall_west_atlas() const noexcept;
+    const class ground_atlas* ground_atlas() const noexcept;
+    const class wall_atlas* wall_north_atlas() const noexcept;
+    const class wall_atlas* wall_west_atlas() const noexcept;
 
     explicit operator tile_proto() const noexcept;
 
-    Chunk& chunk() const noexcept;
+    const class chunk& chunk() const noexcept;
     usize index() const noexcept;
 
-    friend bool operator==<Chunk>(const tile_ref_& a, const tile_ref_& b) noexcept;
+    friend bool operator==(const tile_ref& a, const tile_ref& b) noexcept;
 
 private:
-    Chunk* _chunk;
+    const class chunk* _chunk;
     u8 i;
 };
-
-using tile_ref = tile_ref_<chunk>;
-using const_tile_ref = tile_ref_<const chunk>;
-
-extern template struct tile_ref_<chunk>;
-extern template struct tile_ref_<const chunk>;
 
 } //namespace floormat
