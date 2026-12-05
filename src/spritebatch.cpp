@@ -18,12 +18,6 @@
 #include <mg/Context.h>
 #include <mg/Extensions.h>
 
-#if defined __GNUC__ && !defined __clang__
-// GCC warns on always_inline without the inline keyword. That keyword would leave callers in other
-// TUs, which see a plain declaration, with an undefined symbol. GCC inlines it regardless.
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 namespace floormat {
 
 namespace {

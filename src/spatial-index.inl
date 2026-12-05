@@ -17,10 +17,6 @@
 #endif
 #include <hwy/highway.h>
 
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 HWY_BEFORE_NAMESPACE();
 namespace floormat::HWY_NAMESPACE {
 namespace {

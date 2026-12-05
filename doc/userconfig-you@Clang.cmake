@@ -47,7 +47,6 @@ function(fm-userconfig-src)
         -Wno-ctad-maybe-unsupported
         -Wno-documentation-unknown-command
         -Wno-documentation
-        -Wno-ignored-attributes
         -Wno-reserved-identifier
     )
     add_compile_options(

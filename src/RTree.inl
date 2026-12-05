@@ -15,10 +15,6 @@
 #endif
 #include <hwy/highway.h>
 
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-
 namespace floormat {
 
 template<typename ELEMTYPE, u32 MAXNODES>

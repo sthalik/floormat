@@ -315,6 +315,9 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang$")
     add_compile_options(-Wno-reserved-macro-identifier)
 elseif(NOT MSVC)
     add_compile_options(-Wno-subobject-linkage -Wno-parentheses -Wno-overloaded-virtual)
+    # GCC asks for `inline` on always_inline functions. In a .cpp, that leaves callers in other TUs
+    # with an undefined symbol.
+    add_compile_options(-Wno-attributes)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/win32-app-manifest.cmake")

@@ -50,10 +50,6 @@ private:
 static_assert(sizeof(point) == 8);
 
 constexpr point::point() = default;
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
 [[fm_always_inline]] constexpr point::point(global_coords coord, Vector2b offset) :
     _bits{global_coords::pack_point(global_coords::unpack_point(coord._bits) + Vector3i{offset.x(), offset.y(), 0})}
 {
@@ -61,9 +57,6 @@ constexpr point::point() = default;
     fm_debug3_assert(global_coords::unpack_point(_bits)
                      == global_coords::unpack_point(coord._bits) + Vector3i{offset.x(), offset.y(), 0});
 }
-#if defined __GNUC__ && !defined __clang__
-#pragma GCC diagnostic pop
-#endif
 constexpr point::point(chunk_coords_ coord, local_coords tile, Vector2b offset) :
     point{global_coords{coord, tile}, offset}
 {}

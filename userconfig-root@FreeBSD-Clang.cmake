@@ -31,7 +31,6 @@ function(fm-userconfig-src)
         -Wno-ctad-maybe-unsupported
         -Wno-documentation-unknown-command
         -Wno-documentation
-        -Wno-ignored-attributes
         -Wno-reserved-identifier
         -Wno-zero-length-array
         -Wno-unsafe-buffer-usage
