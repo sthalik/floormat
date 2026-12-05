@@ -33,7 +33,7 @@ struct non_atomic_counter
 
 struct thread_check_state
 {
-    const void* owner = nullptr;
+    u64 owner_thread_id = 0;
 };
 
 // Binds the block to the calling thread on its first counting operation.

@@ -1,5 +1,6 @@
 #include "borrowed-ptr.inl"
 #include "assert.hpp"
+#include "thread-id.hpp"
 
 namespace floormat::detail::bptr {
 
@@ -9,15 +10,13 @@ template struct control_block<non_atomic_refcount>;
 
 namespace floormat::bptr_policy {
 
-namespace { thread_local char thread_tag; } // NOLINT(*-avoid-non-const-global-variables)
-
 void thread_check(thread_check_state& s) noexcept
 {
-    const void* tag = &thread_tag;
-    if (!s.owner)
-        s.owner = tag;
+    const u64 id = curthread_id();
+    if (!s.owner_thread_id)
+        s.owner_thread_id = id;
     else
-        fm_assert(s.owner == tag);
+        fm_assert(s.owner_thread_id == id);
 }
 
 void no_stats::block_allocated() noexcept {}

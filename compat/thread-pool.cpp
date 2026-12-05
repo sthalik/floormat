@@ -6,6 +6,7 @@
 #include "event-count.hpp"
 #include "inplace-function.hpp"
 #include "nanosecond.inl"
+#include "thread-id.hpp"
 #include "timer.hpp"
 #include "stl/thread.hpp"
 #include <mutex>
@@ -33,7 +34,7 @@ struct ThreadPool::state
     u32 shared_queue_head = 0;
     std::vector<job> parallel_for_jobs;
     std::vector<std::thread> threads;
-    std::thread::id constructing_thread_id;
+    u64 constructing_thread_id = 0;
     inplace_function<void(u32 worker_index) noexcept, 48> start_handler;
     Ns idle_spin_duration;
     u32 num_threads = 0;
@@ -122,7 +123,7 @@ ThreadPool::ThreadPool(thread_pool_options options) noexcept:
 {
     fm_assert(options.num_threads >= 1);
     auto& s = *_state;
-    s.constructing_thread_id = std::this_thread::get_id();
+    s.constructing_thread_id = curthread_id();
     s.start_handler = move(options.start_handler);
     s.idle_spin_duration = options.idle_spin_usec * Microsecond;
     s.num_threads = options.num_threads;
@@ -175,7 +176,7 @@ void ThreadPool::parallel_for_impl(u32 count, u32 grain_size,
                                    void* body) noexcept
 {
     auto& s = *_state;
-    fm_assert(std::this_thread::get_id() == s.constructing_thread_id);
+    fm_assert(curthread_id() == s.constructing_thread_id);
     fm_assert(!is_running());
     fm_assert(grain_size >= 1);
     fm_assert(s.is_caller_running_jobs || s.num_threads >= 2);

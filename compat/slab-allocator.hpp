@@ -303,12 +303,12 @@ void deallocate_large_buffer(void* p, usize bytes) noexcept;
 // A thread may nest checks, as with Chromium's ThreadCollisionWarner::ScopedRecursiveCheck.
 class thread_collision_check
 {
-    uptr& _calling_thread_id;
+    u64& _calling_thread_id;
     // True inside another check on the same thread, which resets the id instead.
     bool _is_nested;
 
 public:
-    explicit thread_collision_check(uptr& calling_thread_id) noexcept;
+    explicit thread_collision_check(u64& calling_thread_id) noexcept;
     ~thread_collision_check() noexcept;
     thread_collision_check(const thread_collision_check&) = delete;
     thread_collision_check& operator=(const thread_collision_check&) = delete;
@@ -376,7 +376,8 @@ class memory_resource final
     guard_page_memory_resource _guard_page_resource;
     u32 _num_allocated_large_buffers = 0;
 #ifndef FM_NO_DEBUG3
-    uptr _calling_thread_id = 0;
+    // i386 SysV aligns a u64 member to 4 bytes, and 64-bit atomics need 8.
+    alignas(8) u64 _calling_thread_id = 0;
 #endif
 
 public:

@@ -1,5 +1,6 @@
 #include "slab-allocator.inl"
 #include "start-lifetime-as.hpp"
+#include "thread-id.hpp"
 #include "virtual-memory.hpp"
 #include <bit>
 #include <new>
@@ -12,15 +13,6 @@ constexpr u32 page_bytes = 4096;
 
 constinit u32 num_pool_per_type_indexes = 0;
 constinit Spinlock pool_per_type_index_lock;
-
-#ifndef FM_NO_DEBUG3
-// Unique among running threads. A new thread may get an exited thread's id.
-uptr current_thread_id() noexcept
-{
-    thread_local char c;
-    return (uptr)&c;
-}
-#endif
 
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
 
@@ -433,11 +425,11 @@ void deallocate_large_buffer(void* p, usize bytes) noexcept
 }
 
 #ifndef FM_NO_DEBUG3
-thread_collision_check::thread_collision_check(uptr& calling_thread_id) noexcept:
+thread_collision_check::thread_collision_check(u64& calling_thread_id) noexcept:
     _calling_thread_id{calling_thread_id}
 {
-    uptr expected = 0;
-    const uptr id = current_thread_id();
+    u64 expected = 0;
+    const u64 id = curthread_id();
     if (atomic_compare_exchange(&_calling_thread_id, expected, id, memory_order::relaxed))
         _is_nested = false;
     else if (expected == id)
@@ -449,7 +441,7 @@ thread_collision_check::thread_collision_check(uptr& calling_thread_id) noexcept
 thread_collision_check::~thread_collision_check() noexcept
 {
     if (!_is_nested)
-        atomic_store(&_calling_thread_id, uptr{0}, memory_order::relaxed);
+        atomic_store(&_calling_thread_id, u64{0}, memory_order::relaxed);
 }
 #endif
 
