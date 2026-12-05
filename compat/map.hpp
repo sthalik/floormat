@@ -1,11 +1,9 @@
 #pragma once
 #include "array-size.hpp"
-#include "unroll.hpp"
 #include "invoke.hpp"
-#include <concepts>
-#include <tuple>
+#include "stl/tuple-fwd.hpp"
+#include "stl/tuple-size-element.hpp"
 #include <utility>
-#include <cr/StlForwardTupleSizeElement.h>
 
 namespace floormat::detail::map {
 
