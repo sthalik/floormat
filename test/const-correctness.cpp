@@ -17,7 +17,7 @@ template<typename T, typename Arg> concept has_subscript = requires(T& t, Arg& a
 template<typename T, typename U> constexpr inline bool same = std::is_same_v<T, U>;
 
 using W = const world&;
-using T = const const_tile_ref&;
+using T = const tile_ref&;
 
 static_assert(same<decltype(std::declval<W>().at(chunk_coords_{})), const chunk*>);
 static_assert(same<decltype(std::declval<W>().neighbors(chunk_coords_{})), std::array<const chunk*, 8>>);
@@ -28,8 +28,8 @@ static_assert(same<decltype(std::declval<W>().find_object<critter>(object_id{}))
 
 static_assert(same<decltype(std::declval<T>().ground_atlas()), const ground_atlas*>);
 static_assert(same<decltype(std::declval<T>().wall_north_atlas()), const wall_atlas*>);
-static_assert(same<decltype(std::declval<T>().ground()), const_tile_image_ref>);
-static_assert(same<decltype(std::declval<T>().wall_west()), const_wall_image_ref>);
+static_assert(same<decltype(std::declval<T>().ground()), tile_image_ref>);
+static_assert(same<decltype(std::declval<T>().wall_west()), wall_image_ref>);
 
 static_assert(has_subscript<Pass::Pool, chunk>);
 static_assert(!has_subscript<Pass::Pool, const chunk>);

@@ -912,7 +912,7 @@ task app::scene_ground_editor()
             auto* c = M->world().at(pt.chunk3());
             fm_assert(c);
             auto t = (*c)[pt.local()];
-            fm_assert(t.ground().atlas == cell.atlas);
+            fm_assert(t.ground().atlas == &*cell.atlas);
             fm_assert_equal(v, (u32)t.ground().variant);
             n++;
         }
@@ -986,7 +986,7 @@ task app::scene_drag_paint()
             fm_assert(c);
             auto t = (*c)[pt.local()];
             const auto got = r == rotation::N ? t.wall_north_atlas() : t.wall_west_atlas();
-            fm_assert(got == atlas);
+            fm_assert(got == &*atlas);
         }
         co_yield {};
     }
