@@ -20,7 +20,6 @@ namespace {
     fm_throw("numeric overflow in Vector2 '{}'", str);
 }
 
-using nlohmann::json;
 using Math::Vector;
 using Math::Vector2;
 using Math::Vector3;
@@ -29,7 +28,7 @@ using Math::Vector4;
 template<usize N, typename T>
 struct vec_serializer
 {
-    static void to_json(json& j, Math::Vector<N, T> val)
+    static void to_json(nlohmann_json& j, Math::Vector<N, T> val)
     {
         std::array<T, N> array{};
         for (auto i = 0uz; i < N; i++)
@@ -38,7 +37,7 @@ struct vec_serializer
         to_json(j, array);
     }
 
-    static void from_json(const json& j, Math::Vector<N, T>& val)
+    static void from_json(const nlohmann_json& j, Math::Vector<N, T>& val)
     {
         std::array<T, N> array{};
         using nlohmann::from_json;
@@ -51,7 +50,7 @@ struct vec_serializer
 template<typename T>
 struct vec2_serializer
 {
-    static void to_json(json& j, Vector<2, T> val)
+    static void to_json(nlohmann_json& j, Vector<2, T> val)
     {
         char buf[64];
         using type = std::conditional_t<std::is_signed_v<T>, imax, umax>;
@@ -60,7 +59,7 @@ struct vec2_serializer
         j = buf;
     }
 
-    static void from_json(const json& j, Vector<2, T>& val)
+    static void from_json(const nlohmann_json& j, Vector<2, T>& val)
     {
         using namespace floormat;
         StringView str = j;
@@ -89,7 +88,7 @@ using floormat::usize;
 using namespace Magnum::Math;
 
 template<size_t N, typename T>
-void adl_serializer<Vector<N, T>>::to_json(json& j, Vector<N, T> val)
+void adl_serializer<Vector<N, T>>::to_json(floormat::nlohmann_json& j, Vector<N, T> val)
 {
     if constexpr(N != 2 || !std::is_integral_v<T>)
         vec_serializer<N, T>::to_json(j, val);
@@ -98,7 +97,7 @@ void adl_serializer<Vector<N, T>>::to_json(json& j, Vector<N, T> val)
 }
 
 template<size_t N, typename T>
-void adl_serializer<Vector<N, T>>::from_json(const json& j, Vector<N, T>& val)
+void adl_serializer<Vector<N, T>>::from_json(const floormat::nlohmann_json& j, Vector<N, T>& val)
 {
     if constexpr(N != 2 || !std::is_integral_v<T>)
         vec_serializer<N, T>::from_json(j, val);

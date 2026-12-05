@@ -25,11 +25,11 @@ using floormat::detail::loader::vobj;
 
 template<>
 struct adl_serializer<vobj> {
-    static void to_json(json& j, const vobj& val);
-    static void from_json(const json& j, vobj& val);
+    static void to_json(floormat::nlohmann_json& j, const vobj& val);
+    static void from_json(const floormat::nlohmann_json& j, vobj& val);
 };
 
-void adl_serializer<vobj>::to_json(json& j, const vobj& val)
+void adl_serializer<vobj>::to_json(floormat::nlohmann_json& j, const vobj& val)
 {
     j["name"] = val.name;
     if (val.descr)
@@ -37,7 +37,7 @@ void adl_serializer<vobj>::to_json(json& j, const vobj& val)
     j["image"] = val.image_filename;
 }
 
-void adl_serializer<vobj>::from_json(const json& j, vobj& val)
+void adl_serializer<vobj>::from_json(const floormat::nlohmann_json& j, vobj& val)
 {
     val = {};
     val.name = j["name"];

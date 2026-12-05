@@ -34,7 +34,6 @@ constexpr const char* anim_atlases[] = {
     "art/scenery/table",
 };
 
-using nlohmann::json;
 
 void run()
 {
