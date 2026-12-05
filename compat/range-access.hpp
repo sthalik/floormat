@@ -1,6 +1,6 @@
 #pragma once
 #include "move.hpp"
-#include <cr/StlForwardTupleSizeElement.h>
+#include "stl/tuple-size-element.hpp"
 
 namespace floormat::detail::range {
 
@@ -144,7 +144,7 @@ using all_t = std::conditional_t<std::is_lvalue_reference_v<R>,
 template<typename R> constexpr usize static_extent = 0;
 template<typename T, usize N> constexpr usize static_extent<T[N]> = N;
 template<typename R> requires requires { std::tuple_size<R>::value; }
-constexpr usize static_extent<R> = std::tuple_size<R>::value;
+constexpr usize static_extent<R> = std::tuple_size_v<R>;
 template<typename R> constexpr usize static_extent<ref_view<R>> = static_extent<std::remove_cv_t<R>>;
 template<typename R> constexpr usize static_extent<owning_view<R>> = static_extent<std::remove_cv_t<R>>;
 

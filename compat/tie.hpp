@@ -1,8 +1,8 @@
 #pragma once
 #include "is-complete.hpp"
+#include "stl/tuple-size-element.hpp"
 #include <utility>
 #include <type_traits>
-#include <cr/StlForwardTupleSizeElement.h>
 
 namespace floormat {
 
