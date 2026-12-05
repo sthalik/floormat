@@ -10,10 +10,17 @@
 
 namespace floormat {
 
+// Each always-inlined set_ground() call would otherwise carry the allocation.
+[[fm_noinline]]
+void chunk::_allocate_ground()
+{
+    _ground = Pointer<ground_stuff>{InPlaceInit};
+}
+
 void chunk::ensure_alloc_ground()
 {
     if (!_ground) [[unlikely]]
-        _ground = Pointer<ground_stuff>{InPlaceInit};
+        _allocate_ground();
 }
 
 void chunk::ensure_ground_mesh(SpriteBatch& sb)
