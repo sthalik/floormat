@@ -2,6 +2,7 @@
 #include "compat/slab-allocator-std.hpp"
 #include "compat/never-destroyed.hpp"
 #include "compat/assert.hpp"
+#include "serialize/json-fwd.hpp"
 #include <cstdlib>
 #include <map>
 #include <random>
@@ -21,9 +22,6 @@ namespace floormat {
 
 namespace {
 
-struct json_tag;
-
-constexpr slab::tunables json_tunables = {.buffer_source = slab::buffer_source::slabs};
 constexpr slab::tunables json_tunables_with_superpages_from_arena_base = {
     .bytes_until_superpages = 0, .buffer_source = slab::buffer_source::slabs};
 constexpr slab::tunables json_tunables_without_superpages = {.bytes_until_superpages = slab::tunables::no_superpages,
@@ -47,7 +45,7 @@ struct slab_json_types
                                       nlohmann::adl_serializer, binary>;
 };
 
-using slab_json = slab_json_types<json_tunables>::json;
+using slab_json = nlohmann_json;
 using slab_json_with_superpages_from_arena_base = slab_json_types<json_tunables_with_superpages_from_arena_base>::json;
 using slab_json_without_superpages = slab_json_types<json_tunables_without_superpages>::json;
 using slab_json_without_pool_per_type = slab_json_types<json_tunables_without_pool_per_type>::json;

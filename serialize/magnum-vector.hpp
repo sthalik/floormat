@@ -1,13 +1,13 @@
 #pragma once
-#include <nlohmann/json_fwd.hpp>
+#include "json-fwd.hpp"
 
 namespace nlohmann {
 
 template<floormat::usize N, typename T>
 struct adl_serializer<Magnum::Math::Vector<N, T>>
 {
-    static void to_json(json& j, Magnum::Math::Vector<N, T> val);
-    static void from_json(const json& j, Magnum::Math::Vector<N, T>& val);
+    static void to_json(floormat::nlohmann_json& j, Magnum::Math::Vector<N, T> val);
+    static void from_json(const floormat::nlohmann_json& j, Magnum::Math::Vector<N, T>& val);
 };
 
 template<typename T> struct adl_serializer<Magnum::Math::Vector2<T>> : adl_serializer<Magnum::Math::Vector<2, T>> {};

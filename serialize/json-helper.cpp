@@ -6,6 +6,9 @@
 
 namespace floormat {
 
+// Constant-initialized. It has no constinit because json-fwd.hpp declares it.
+never_destroyed<slab::memory_resource<json_tag>> json_memory_resource;
+
 namespace {
 
 template<std::derived_from<std::basic_ios<char>> T, std::ios_base::openmode mode>
@@ -25,9 +28,9 @@ T open_stream(StringView filename)
 
 } // namespace
 
-auto json_helper::from_json_(StringView filename) noexcept(false) -> json
+auto json_helper::from_json_(StringView filename) noexcept(false) -> nlohmann_json
 {
-    json j;
+    nlohmann_json j;
     auto s = open_stream<std::ifstream, std::ios_base::in>(filename);
     s >> j;
     if (s.bad() || !s.eof() && s.fail())
@@ -38,7 +41,7 @@ auto json_helper::from_json_(StringView filename) noexcept(false) -> json
     return j;
 }
 
-void json_helper::to_json_(const json& j, StringView filename) noexcept(false)
+void json_helper::to_json_(const nlohmann_json& j, StringView filename) noexcept(false)
 {
     auto s = open_stream<std::ofstream, std::ios_base::out | std::ios_base::binary>(filename);
     s << j.dump(2, ' ') << "\n";

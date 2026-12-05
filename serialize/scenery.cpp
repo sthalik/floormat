@@ -69,27 +69,27 @@ StringView foo_to_string(auto type, const T(&map)[N], const char* desc)
 
 namespace nlohmann {
 
-void adl_serializer<scenery_type>::to_json(json& j, const scenery_type val)
+void adl_serializer<scenery_type>::to_json(floormat::nlohmann_json& j, const scenery_type val)
 {
     j = foo_to_string(val, scenery_type_map, "scenery_type");
 }
 
-void adl_serializer<scenery_type>::from_json(const json& j, scenery_type& val)
+void adl_serializer<scenery_type>::from_json(const floormat::nlohmann_json& j, scenery_type& val)
 {
     val = foo_from_string(j, scenery_type_map, "scenery_type");
 }
 
-void adl_serializer<rotation>::to_json(json& j, const rotation val)
+void adl_serializer<rotation>::to_json(floormat::nlohmann_json& j, const rotation val)
 {
     j = foo_to_string(val, rotation_map, "rotation");
 }
 
-void adl_serializer<rotation>::from_json(const json& j, rotation& val)
+void adl_serializer<rotation>::from_json(const floormat::nlohmann_json& j, rotation& val)
 {
     val = foo_from_string(j, rotation_map, "rotation");
 }
 
-void adl_serializer<scenery_proto>::to_json(json& j, const scenery_proto& f)
+void adl_serializer<scenery_proto>::to_json(floormat::nlohmann_json& j, const scenery_proto& f)
 {
     fm_assert(f.atlas);
     const scenery_proto default_scenery;
@@ -131,7 +131,7 @@ void adl_serializer<scenery_proto>::to_json(json& j, const scenery_proto& f)
         j["bbox-size"] = Vector2ui(f.bbox_size);
 }
 
-void adl_serializer<scenery_proto>::from_json(const json& j, scenery_proto& f)
+void adl_serializer<scenery_proto>::from_json(const floormat::nlohmann_json& j, scenery_proto& f)
 {
     const auto get = [&](const StringView& name, auto& value)
     {
@@ -197,14 +197,14 @@ void adl_serializer<scenery_proto>::from_json(const json& j, scenery_proto& f)
     }
 }
 
-void adl_serializer<scenery_cell>::to_json(json& j, const scenery_cell& val)
+void adl_serializer<scenery_cell>::to_json(floormat::nlohmann_json& j, const scenery_cell& val)
 {
     j = val.data->j;
     fm_assert(val.name);
     j["name"] = val.name;
 }
 
-void adl_serializer<scenery_cell>::from_json(const json& j, scenery_cell& val)
+void adl_serializer<scenery_cell>::from_json(const floormat::nlohmann_json& j, scenery_cell& val)
 {
     val = {};
     val.data->j = j;

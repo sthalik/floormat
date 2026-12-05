@@ -35,12 +35,12 @@ void Test::test_json() // NOLINT(readability-convert-member-functions-to-static)
     }
     {
         const auto c = chunk_coords_{-3, 4, chunk_z_max};
-        const nlohmann::json j = c;
+        const nlohmann_json j = c;
         fm_assert(j.get<chunk_coords_>() == c);
         bool caught = false;
         try
         {
-            (void)nlohmann::json{{"x", 0}, {"y", 0}, {"z", chunk_z_max + 1}}.get<chunk_coords_>();
+            (void)nlohmann_json{{"x", 0}, {"y", 0}, {"z", chunk_z_max + 1}}.get<chunk_coords_>();
         }
         catch (const floormat::exception&)
         {
@@ -56,17 +56,17 @@ void Test::test_json() // NOLINT(readability-convert-member-functions-to-static)
             fm_assert(caught);
         };
         const auto g = global_coords{chunk_coords_{-3, 4, chunk_z_min}, local_coords{15, 0}};
-        const nlohmann::json j = g;
+        const nlohmann_json j = g;
         fm_assert(j.get<global_coords>() == g);
         expect_throw([] {
-            auto j = nlohmann::json::parse(R"([{"x":0,"y":0},{"x":0,"y":0},0])");
+            auto j = nlohmann_json::parse(R"([{"x":0,"y":0},{"x":0,"y":0},0])");
             j[2] = chunk_z_max + 1;
             (void)j.get<global_coords>();
         });
-        expect_throw([] { (void)nlohmann::json{{"x", chunk_xy_min - 1}, {"y", 0}, {"z", 0}}.get<chunk_coords_>(); });
+        expect_throw([] { (void)nlohmann_json{{"x", chunk_xy_min - 1}, {"y", 0}, {"z", 0}}.get<chunk_coords_>(); });
         const auto g2 = global_coords{chunk_coords_{chunk_xy_min, chunk_xy_max, chunk_z_max}, local_coords{0, 15}};
-        fm_assert(nlohmann::json(g2).get<global_coords>() == g2);
-        expect_throw([] { (void)nlohmann::json{{"x", 16}, {"y", 0}}.get<local_coords>(); });
+        fm_assert(nlohmann_json(g2).get<global_coords>() == g2);
+        expect_throw([] { (void)nlohmann_json{{"x", 16}, {"y", 0}}.get<local_coords>(); });
     }
 }
 

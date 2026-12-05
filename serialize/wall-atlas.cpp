@@ -14,6 +14,7 @@
 #include <string_view>
 #include <cr/ArrayViewStl.h>
 #include <cr/StringStl.h>
+#include <cr/StringStlView.h>
 #include <mg/ImageView.h>
 #include <mg/ImageData.h>
 #include <nlohmann/json.hpp>
@@ -28,12 +29,12 @@ using floormat::Wall::Frame;
 
 template<>
 struct adl_serializer<floormat::Wall::Frame> {
-    static void to_json(json& j, const Frame& val);
-    static void from_json(const json& j, Frame& val);
+    static void to_json(floormat::nlohmann_json& j, const Frame& val);
+    static void from_json(const floormat::nlohmann_json& j, Frame& val);
 };
 
-void adl_serializer<Frame>::to_json(json& j, const Frame& x) { using nlohmann::to_json; to_json(j, x); }
-void adl_serializer<Frame>::from_json(const json& j, Frame& x) { using nlohmann::from_json; from_json(j, x); }
+void adl_serializer<Frame>::to_json(floormat::nlohmann_json& j, const Frame& x) { using nlohmann::to_json; to_json(j, x); }
+void adl_serializer<Frame>::from_json(const floormat::nlohmann_json& j, Frame& x) { using nlohmann::from_json; from_json(j, x); }
 
 } // namespace nlohmann
 
@@ -51,15 +52,16 @@ struct direction_triple
     std::array<bool, Direction_COUNT> mask;
 };
 
-direction_triple read_all_directions(const json& jroot)
+direction_triple read_all_directions(const nlohmann_json& jroot)
 {
-    const u32 count = count_if(wall_atlas::directions, [&](const auto& d) { return jroot.contains(d.name); });
+    const u32 count =
+        count_if(wall_atlas::directions, [&](const auto& d) { return jroot.contains(std::string_view{d.name}); });
     direction_triple ret = { Array<Direction>{ValueInit, count}, {}, {}, };
     auto& [array, map, mask] = ret;
     u8 pos = 0;
     for (const auto& [i, d] : enumerate(wall_atlas::directions))
     {
-        if (jroot.contains(d.name))
+        if (jroot.contains(std::string_view{d.name}))
         {
             mask[i] = true;
             map[i] = {.val = pos};
@@ -115,7 +117,7 @@ void wall_atlas_def::serialize(StringView filename, const Info& header,
                                ArrayView<const Direction> dir_array,
                                std::array<DirArrayIndex, Direction_COUNT> dir_map)
 {
-    auto jroot = json{};
+    auto jroot = nlohmann_json{};
 
     write_info_header(jroot, header);
     write_all_frames(jroot, frames);
@@ -148,7 +150,7 @@ void wall_atlas::serialize(StringView filename) const
 
 namespace floormat::Wall::detail {
 
-Array<Frame> read_all_frames(const json& jroot)
+Array<Frame> read_all_frames(const nlohmann_json& jroot)
 {
     if (!jroot.contains("frames"))
         return {};
@@ -183,7 +185,7 @@ bool is_direction_defined(const Direction& dir)
 
 // todo add test on dummy files that generates 100% coverage on the j.contains() blocks!
 
-Group read_group_metadata(const json& jgroup)
+Group read_group_metadata(const nlohmann_json& jgroup)
 {
     fm_soft_assert(jgroup.is_object());
     Group val;
@@ -213,7 +215,7 @@ Group read_group_metadata(const json& jgroup)
     return val;
 }
 
-Direction read_direction_metadata(const json& jroot, Direction_ dir)
+Direction read_direction_metadata(const nlohmann_json& jroot, Direction_ dir)
 {
     const auto sʹ = direction_index_to_name((usize)dir);
     fm_assert(sʹ.size() == 1);
@@ -238,7 +240,7 @@ Direction read_direction_metadata(const json& jroot, Direction_ dir)
     return val;
 }
 
-Info read_info_header(const json& jroot)
+Info read_info_header(const nlohmann_json& jroot)
 {
     fm_soft_assert(jroot.contains(("name")));
     fm_soft_assert(jroot.contains(("depth")));
@@ -252,18 +254,18 @@ Info read_info_header(const json& jroot)
     return val;
 }
 
-void write_all_frames(json& jroot, ArrayView<const Frame> array)
+void write_all_frames(nlohmann_json& jroot, ArrayView<const Frame> array)
 {
-    auto jframes = json{};
+    auto jframes = nlohmann_json{};
     for (const Frame& frame : array)
     {
-        json jframe = frame;
+        nlohmann_json jframe = frame;
         jframes.push_back(move(jframe));
     }
     jroot["frames"] = move(jframes);
 }
 
-void write_group_metadata(json& jgroup, const Group& val)
+void write_group_metadata(nlohmann_json& jgroup, const Group& val)
 {
     fm_assert(jgroup.is_null());
     fm_assert(val.is_defined);
@@ -280,7 +282,7 @@ void write_group_metadata(json& jgroup, const Group& val)
         jgroup["from-rotation"] = direction_index_to_name(val.from_rotation);
 }
 
-void write_direction_metadata(json& jdir, const Direction& dir)
+void write_direction_metadata(nlohmann_json& jdir, const Direction& dir)
 {
     for (auto [name, memfn, tag] : Direction::groups)
     {
@@ -292,26 +294,26 @@ void write_direction_metadata(json& jdir, const Direction& dir)
     }
     if (jdir.contains("top"))
     {
-        json& top = jdir["top"];
+        nlohmann_json& top = jdir["top"];
         Vector2i vec = top["pixel-size"];
         top["pixel-size"] = vec.flipped();
     }
 }
 
-void write_all_directions(json& jroot, const wall_atlas& a)
+void write_all_directions(nlohmann_json& jroot, const wall_atlas& a)
 {
     for (auto [name, i] : wall_atlas::directions)
     {
         if (const auto* dir = a.direction((usize)i))
         {
-            auto jdir = json{};
+            auto jdir = nlohmann_json{};
             write_direction_metadata(jdir, *dir);
-            jroot[name] = move(jdir);
+            jroot[std::string_view{name}] = move(jdir);
         }
     }
 }
 
-void write_info_header(json& jroot, const Info& info)
+void write_info_header(nlohmann_json& jroot, const Info& info)
 {
     jroot["name"] = info.name;
     jroot["depth"] = info.depth;
