@@ -48,7 +48,7 @@ struct chunk_coords_ final {
     constexpr chunk_coords_() noexcept = default;
     constexpr chunk_coords_(i16 x, i16 y, i8 z) noexcept : x{x}, y{y}, z{z}
     {
-        // Plain comparisons trip -Wtautological-type-limit-compare while chunk_coord_bits is 16.
+        // Plain comparisons trip -Wtautological-type-limit-compare when chunk_coord_bits is 16.
         fm_assert(u32(x - chunk_xy_min) <= u32(chunk_xy_max - chunk_xy_min)
                   && u32(y - chunk_xy_min) <= u32(chunk_xy_max - chunk_xy_min) && z >= chunk_z_min && z <= chunk_z_max);
     }
