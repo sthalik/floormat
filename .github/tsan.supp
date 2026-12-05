@@ -1,0 +1,2 @@
+# libthr reuses an exited thread's pthread_setspecific() table under a lock TSan doesn't intercept.
+race:libthr.so.3

@@ -399,7 +399,9 @@ jobs:
 
     - name: Test atomics, the work-stealing deque and the slab allocator with TSan
       shell: freebsd {0}
-      run: sh .github/test-atomic.sh clang23 clang++23 -O1 -fsanitize=thread
+      run: |
+        export TSAN_OPTIONS=suppressions=$PWD/.github/tsan.supp
+        sh .github/test-atomic.sh clang23 clang++23 -O1 -fsanitize=thread
       timeout-minutes: 60
       if: ${{ !cancelled() }}
 
