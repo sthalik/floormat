@@ -1,7 +1,7 @@
 #pragma once
 #include "range-access.hpp"
 #include "assert.hpp"
-#include <cr/StlForwardTupleSizeElement.h>
+#include "stl/tuple-size-element.hpp"
 
 namespace floormat::detail::zip {
 
@@ -299,12 +299,8 @@ namespace std {
 
 template<bool Index, typename... Vs>
 struct tuple_size<floormat::detail::zip::element<Index, Vs...>> : integral_constant<size_t, sizeof...(Vs)> {};
-template<bool Index, typename... Vs>
-struct tuple_size<const floormat::detail::zip::element<Index, Vs...>> : integral_constant<size_t, sizeof...(Vs)> {};
 
 template<size_t I, bool Index, typename... Vs>
 struct tuple_element<I, floormat::detail::zip::element<Index, Vs...>> { using type = floormat::detail::zip::element<Index, Vs...>::template component_t<I>::value_type; };
-template<size_t I, bool Index, typename... Vs>
-struct tuple_element<I, const floormat::detail::zip::element<Index, Vs...>> { using type = const tuple_element<I, floormat::detail::zip::element<Index, Vs...>>::type; };
 
 } // namespace std

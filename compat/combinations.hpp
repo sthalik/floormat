@@ -1,6 +1,6 @@
 #pragma once
 #include "range-access.hpp"
-#include <cr/StlForwardTupleSizeElement.h>
+#include "stl/tuple-size-element.hpp"
 
 namespace floormat::detail::pairwise { template<typename V> class iterator; }
 
@@ -193,12 +193,8 @@ namespace std {
 
 template<typename V>
 struct tuple_size<floormat::detail::combinations::element<V>> : integral_constant<size_t, 2> {};
-template<typename V>
-struct tuple_size<const floormat::detail::combinations::element<V>> : integral_constant<size_t, 2> {};
 
 template<size_t I, typename V>
 struct tuple_element<I, floormat::detail::combinations::element<V>> { using type = floormat::detail::combinations::element<V>::value_type; };
-template<size_t I, typename V>
-struct tuple_element<I, const floormat::detail::combinations::element<V>> { using type = const floormat::detail::combinations::element<V>::value_type; };
 
 } // namespace std

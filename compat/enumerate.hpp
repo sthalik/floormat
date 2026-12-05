@@ -1,6 +1,6 @@
 #pragma once
 #include "range-access.hpp"
-#include <cr/StlForwardTupleSizeElement.h>
+#include "stl/tuple-size-element.hpp"
 
 namespace floormat::detail::enumerate {
 
@@ -252,14 +252,10 @@ namespace std {
 
 template<typename V>
 struct tuple_size<floormat::detail::enumerate::element<V>> : integral_constant<size_t, 2> {};
-template<typename V>
-struct tuple_size<const floormat::detail::enumerate::element<V>> : integral_constant<size_t, 2> {};
 
 template<typename V>
 struct tuple_element<0, floormat::detail::enumerate::element<V>> { using type = floormat::u32; };
 template<typename V>
 struct tuple_element<1, floormat::detail::enumerate::element<V>> { using type = floormat::detail::enumerate::element<V>::value_type; };
-template<size_t I, typename V>
-struct tuple_element<I, const floormat::detail::enumerate::element<V>> { using type = const tuple_element<I, floormat::detail::enumerate::element<V>>::type; };
 
 } // namespace std
