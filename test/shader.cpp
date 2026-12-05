@@ -2,12 +2,15 @@
 #include "src/point.inl"
 #include "src/depth.hpp"
 #include "src/world.hpp"
+#include "src/chunk.hpp"
+#include "src/hole.hpp"
+#include "src/tile-image.hpp"
 #include "src/scenery-proto.hpp"
 #include "shaders/shader.hpp"
 #include "shaders/lightmap.hpp"
 #include "shaders/texture-unit-cache.hpp"
 #include "loader/loader.hpp"
-#include "compat/borrowed-ptr.h"
+#include "compat/borrowed-ptr.hpp"
 #include <cr/Pair.h>
 #include <cr/StridedArrayView.h>
 #include <mg/Color.h>
@@ -210,6 +213,25 @@ void test_shader_lightmap_binding()
     GL::defaultFramebuffer.bind();
 }
 
+Image2D draw_lightmap(lightmap_shader& L, chunk& c, Vector2 light_pos)
+{
+    L.begin_occlusion();
+    L.add_chunk({}, c);
+    L.end_occlusion();
+    L.bind();
+    L.add_light({}, light_s{.center = light_pos, .color = Vector4ub{255}, .falloff = light_falloff::constant});
+    L.finish();
+    return L.accum_texture().image(0, Image2D{PixelFormat::RGBA8Unorm});
+}
+
+Color4ub texel_at(const Image2D& img, Vector2 pos)
+{
+    // same mapping as lightmap_shader::add_segment(): the chunk at offset 0 sits iter_bounds() chunks in
+    const auto ns = (float)lightmap_shader::iter_bounds();
+    const auto t = Vector2i((pos + chunk_size<Vector2>*ns + half_tile<Vector2>) * Vector2(img.size()) / (chunk_size<Vector2>*2*ns));
+    return img.pixels<Color4ub>()[(usize)t.y()][(usize)t.x()];
+}
+
 Pair<Color4ub, Color4ub> lit_behind_object(lightmap_shader& L, pass_mode pass)
 {
     constexpr auto light_pos = Vector2(4, 8) * TILE_SIZE2, behind = Vector2(12, 8) * TILE_SIZE2,
@@ -223,22 +245,8 @@ Pair<Color4ub, Color4ub> lit_behind_object(lightmap_shader& L, pass_mode pass)
     proto.pass = pass;
     w.make_scenery(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
 
-    L.begin_occlusion();
-    L.add_chunk({}, w[chunk_coords_{0, 0, 0}]);
-    L.end_occlusion();
-    L.bind();
-    L.add_light({}, light_s{.center = light_pos, .color = Vector4ub{255}, .falloff = light_falloff::constant});
-    L.finish();
-
-    // same mapping as lightmap_shader::add_segment(): the chunk at offset 0 sits iter_bounds() chunks in
-    const auto ns = (float)lightmap_shader::iter_bounds();
-    const auto img = L.accum_texture().image(0, Image2D{PixelFormat::RGBA8Unorm});
-    const auto pixels = img.pixels<Color4ub>();
-    const auto texel_at = [&](Vector2 pos) {
-        const auto t = Vector2i((pos + chunk_size<Vector2>*ns + half_tile<Vector2>) * Vector2(img.size()) / (chunk_size<Vector2>*2*ns));
-        return pixels[(usize)t.y()][(usize)t.x()];
-    };
-    return { texel_at(behind), texel_at(north) };
+    const auto img = draw_lightmap(L, w[chunk_coords_{0, 0, 0}], light_pos);
+    return { texel_at(img, behind), texel_at(img, north) };
 }
 
 void test_lightmap_object_shadows()
@@ -258,6 +266,33 @@ void test_lightmap_object_shadows()
         const auto [behind, north] = lit_behind_object(L, pass);
         fm_assert_equal(north, behind);
     }
+
+    GL::Renderer::disable(GL::Renderer::Feature::Blending);
+    GL::defaultFramebuffer.bind();
+}
+
+void test_lightmap_wall_doorway()
+{
+    GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
+    GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
+    GL::Renderer::enable(GL::Renderer::Feature::Blending);
+
+    texture_unit_cache tuc;
+    lightmap_shader L{tuc};
+
+    auto w = world();
+    auto& c = w[chunk_coords_{0, 0, 0}];
+    const auto wall = wall_image_proto{ loader.wall_atlas("concrete1"), 0 };
+    for (auto x = 0u; x < TILE_MAX_DIM; x++)
+        c.set_wall_north({x, 8u}, wall);
+    auto proto = hole_proto{};
+    proto.offset = {0, (i8)-half_tile<i32>};
+    (void)w.make_object<hole>(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
+
+    const auto img = draw_lightmap(L, c, Vector2(8, 12) * TILE_SIZE2);
+    const auto doorway = texel_at(img, Vector2(8, 6) * TILE_SIZE2), wall_shadow = texel_at(img, Vector2(4, 6) * TILE_SIZE2);
+    fm_assert_equal(Color4ub{255}, doorway);
+    fm_assert(wall_shadow.r() < doorway.r()/2);
 
     GL::Renderer::disable(GL::Renderer::Feature::Blending);
     GL::defaultFramebuffer.bind();
@@ -293,6 +328,7 @@ void test_shader()
     test_tuc_rebinds_reused_texture_name();
     test_tuc_eviction();
     test_lightmap_object_shadows();
+    test_lightmap_wall_doorway();
 }
 
 } // namespace floormat::Test
