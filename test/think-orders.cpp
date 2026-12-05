@@ -256,7 +256,7 @@ cover_npcs_world::cover_npcs_world()
     const auto ground = tile_image_proto{loader.ground_atlas("tiles"), 0};
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = ground;
+            c.set_ground({i, j}, ground);
     add_wall({7, 8}, {16, 96});
     add_wall({7, 12}, {16, 96});
     c.mark_passability_modified();

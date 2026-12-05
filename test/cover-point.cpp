@@ -62,7 +62,7 @@ void add_ground(world& w, chunk_coords_ coord = ch)
     auto& c = w[coord];
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = floor;
+            c.set_ground({i, j}, floor);
 }
 
 bptr<scenery> add_blocker(world& w, global_coords pos, Vector2ub bbox_size, Vector2b bbox_offset = {},

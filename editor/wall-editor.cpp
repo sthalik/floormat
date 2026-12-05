@@ -84,11 +84,10 @@ const sorted_string_map<wall_cell>& wall_editor::items() const noexcept { return
 void wall_editor::place_wall(world& w, global_coords coords, const bptr<wall_atlas>& atlas)
 {
     auto& c = w[coords.chunk3()];
-    auto t = c[coords.local()];
     switch (_r)
     {
-    case rotation::N: t.wall_north() = { atlas, (variant_t)-1 }; break;
-    case rotation::W: t.wall_west() = { atlas, (variant_t)-1 }; break;
+    case rotation::N: c.set_wall_north(coords.local(), { atlas, (variant_t)-1 }); break;
+    case rotation::W: c.set_wall_west(coords.local(), { atlas, (variant_t)-1 }); break;
     default: fm_assert(false);
     }
     //c.mark_walls_modified();

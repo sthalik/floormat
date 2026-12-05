@@ -36,7 +36,15 @@ constexpr inline int cover_spot_dists[] = {chunk_size<int>, 2*chunk_size<int>, 4
 // Narrower than the npc's body, so no path leads through the slit.
 constexpr inline int slit_width = 8;
 
-tile_ref tile_at(world& w, global_coords g) { return w[g.chunk3()][g.local()]; }
+void set_wall_north_at(world& w, global_coords g, const wall_image_proto& img)
+{
+    w[g.chunk3()].set_wall_north(g.local(), img);
+}
+
+void set_wall_west_at(world& w, global_coords g, const wall_image_proto& img)
+{
+    w[g.chunk3()].set_wall_west(g.local(), img);
+}
 
 global_coords target_tile(int dist) { return npc_tile + Vector2i{dist/tile_size_xy, 0}; }
 
@@ -78,7 +86,7 @@ void make_search_area(world& w, int dist, bool scenery)
             auto& c = w[coord];
             for (auto j = 0u; j < TILE_MAX_DIM; j++)
                 for (auto i = 0u; i < TILE_MAX_DIM; i++)
-                    c[{i, j}].ground() = floor;
+                    c.set_ground({i, j}, floor);
         }
     });
 }
@@ -103,7 +111,7 @@ void add_floors(world& w, point from, u32 max_dist, u32 cell)
             auto& c = w[{i, j, 0}];
             for (auto y = 0u; y < TILE_MAX_DIM; y++)
                 for (auto x = 0u; x < TILE_MAX_DIM; x++)
-                    c[{x, y}].ground() = floor;
+                    c.set_ground({x, y}, floor);
             c.mark_passability_modified();
             c.ensure_passability();
         }
@@ -112,10 +120,10 @@ void add_floors(world& w, point from, u32 max_dist, u32 cell)
 void add_walls_around_tile(world& w, global_coords tile)
 {
     const auto wall = wall_image_proto{loader.wall_atlas("empty"), 0};
-    tile_at(w, tile).wall_north() = wall;
-    tile_at(w, tile).wall_west() = wall;
-    tile_at(w, tile + Vector2i{1, 0}).wall_west() = wall;
-    tile_at(w, tile + Vector2i{0, 1}).wall_north() = wall;
+    set_wall_north_at(w, tile, wall);
+    set_wall_west_at(w, tile, wall);
+    set_wall_west_at(w, tile + Vector2i{1, 0}, wall);
+    set_wall_north_at(w, tile + Vector2i{0, 1}, wall);
 }
 
 void Dijkstra(benchmark::State& state)
@@ -144,15 +152,15 @@ void Dijkstra(benchmark::State& state)
             auto &c = w[{i, j, 0}];
             for (int k : {  3, 4, 5, 6, 11, 12, 13, 14, 15, })
             {
-                c[{ k, k }].wall_north() = metal2;
-                c[{ k, k }].wall_west() = metal2;
+                c.set_wall_north({ k, k }, metal2);
+                c.set_wall_west({ k, k }, metal2);
             }
         }
 
-    ch[{ wtx,   wty   }].wall_west()  = metal2;
-    ch[{ wtx,   wty   }].wall_north() = metal2;
-    ch[{ wtx+1, wty   }].wall_west()  = metal2;
-    ch[{ wtx,   wty +1}].wall_north() = metal2;
+    ch.set_wall_west({ wtx,   wty   }, metal2);
+    ch.set_wall_north({ wtx,   wty   }, metal2);
+    ch.set_wall_west({ wtx+1, wty   }, metal2);
+    ch.set_wall_north({ wtx,   wty +1}, metal2);
 
     for (i16 j = wcy - 1; j <= wcy + 1; j++)
         for (i16 i = wcx - 1; i <= wcx + 1; i++)
@@ -290,9 +298,9 @@ void add_wall_line(world& w, global_coords at, bool is_west, int lo, int hi)
         if (b - a == tile_size_xy)
         {
             if (is_west)
-                tile_at(w, tile).wall_west() = wall;
+                set_wall_west_at(w, tile, wall);
             else
-                tile_at(w, tile).wall_north() = wall;
+                set_wall_north_at(w, tile, wall);
         }
         else if (b > a)
         {
@@ -312,9 +320,9 @@ void add_wall_line(world& w, global_coords at, bool is_west, int lo, int hi)
 void add_slit(world& w, global_coords tile, bool is_west, int width)
 {
     if (is_west)
-        tile_at(w, tile).wall_west() = wall_image_proto{};
+        set_wall_west_at(w, tile, wall_image_proto{});
     else
-        tile_at(w, tile).wall_north() = wall_image_proto{};
+        set_wall_north_at(w, tile, wall_image_proto{});
     add_wall_line(w, tile, is_west, -half_tile<int>, -width/2);
     add_wall_line(w, tile, is_west, width - width/2, half_tile<int>);
 }
@@ -351,10 +359,10 @@ wall_scene add_critters_with_threat_walled_in(world& w, int dist)
     const auto room = npc_tile + Vector2i{2, 9};
     for (auto i = 0; i < 2; i++)
     {
-        tile_at(w, room + Vector2i{i, 0}).wall_north() = wall;
-        tile_at(w, room + Vector2i{i, 2}).wall_north() = wall;
-        tile_at(w, room + Vector2i{0, i}).wall_west() = wall;
-        tile_at(w, room + Vector2i{2, i}).wall_west() = wall;
+        set_wall_north_at(w, room + Vector2i{i, 0}, wall);
+        set_wall_north_at(w, room + Vector2i{i, 2}, wall);
+        set_wall_west_at(w, room + Vector2i{0, i}, wall);
+        set_wall_west_at(w, room + Vector2i{2, i}, wall);
     }
     return add_critters(w, dist, point{room + Vector2i{1, 1}, Vector2b{(i8)-half_tile<int>}});
 }

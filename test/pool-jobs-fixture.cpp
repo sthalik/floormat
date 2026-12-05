@@ -24,13 +24,13 @@ void make_fixture_chunk(fixture& f, chunk_coords_ ch, const fixture_atlases& a)
     auto& c = w[ch];
     const auto k = (u32)(ch.x * num_chunks_xy + ch.y);
     for (auto i = 0u; i < TILE_COUNT; i++)
-        c[i].ground() = { a.floor, 0 };
-    c[local_coords{(u8)(2 + k % 7), 3}].ground() = { a.blocker, 0 };
-    c[local_coords{0, 8}].wall_west() = { a.wall2, 0 };
-    c[local_coords{8, 0}].wall_north() = { a.wall1, 0 };
+        c.set_ground(i, { a.floor, 0 });
+    c.set_ground(local_coords{(u8)(2 + k % 7), 3}, { a.blocker, 0 });
+    c.set_wall_west(local_coords{0, 8}, { a.wall2, 0 });
+    c.set_wall_north(local_coords{8, 0}, { a.wall1, 0 });
     for (u8 x = 4; x < 8; x++)
-        c[local_coords{x, 6}].wall_north() = { (x + k) % 2 ? a.wall1 : a.wall2, 0 };
-    c[local_coords{4, 6}].wall_west() = { a.wall1, 0 };
+        c.set_wall_north(local_coords{x, 6}, { (x + k) % 2 ? a.wall1 : a.wall2, 0 });
+    c.set_wall_west(local_coords{4, 6}, { a.wall1, 0 });
     c.mark_modified();
 
     arrayAppend(f.tables, w.make_scenery(w.make_id(), {ch, {10, 10}}, scenery_proto(a.table)));
@@ -47,8 +47,7 @@ void set_walls(world& w, chunk_coords_ ch, u8 y, const bptr<wall_atlas>& atlas)
 {
     auto& c = w[ch];
     for (u8 x = 2; x < 10; x++)
-        c[local_coords{x, y}].wall_north() = { atlas, 0 };
-    c.mark_walls_modified();
+        c.set_wall_north(local_coords{x, y}, { atlas, 0 });
 }
 
 void set_door_pass(fixture& f, pass_mode pass)
@@ -123,7 +122,7 @@ void apply_frame(fixture& f, u32 frame, const fixture_atlases& a)
         for (i16 x = 0; x < num_chunks_xy; x++)
         {
             auto& c = w[chunk_coords_{x, (i16)(x % 3), 0}];
-            c[local_coords{(u8)(x + 5), 14}].ground() = { a.blocker, 0 };
+            c.set_ground(local_coords{(u8)(x + 5), 14}, { a.blocker, 0 });
             c.mark_ground_modified();
         }
         break;
@@ -131,8 +130,7 @@ void apply_frame(fixture& f, u32 frame, const fixture_atlases& a)
         for (i16 y = 0; y < num_chunks_xy; y++)
         {
             auto& c = w[chunk_coords_{3, y, 0}];
-            c[local_coords{0, 8}].wall_west() = {};
-            c.mark_walls_modified();
+            c.set_wall_west(local_coords{0, 8}, {});
         }
         break;
     case 13:
@@ -151,10 +149,7 @@ void apply_frame(fixture& f, u32 frame, const fixture_atlases& a)
         break;
     case 19:
         for (auto& c : w.chunks())
-        {
-            c[local_coords{1, 1}].wall_north() = { a.wall1, 0 };
-            c.mark_walls_modified();
-        }
+            c.set_wall_north(local_coords{1, 1}, { a.wall1, 0 });
         break;
     case 21: set_walls(w, {0, 5, 0}, 2, a.wall1); break;
     case 22:

@@ -58,8 +58,7 @@ void add_wall_in_each_chunk(world& w)
     for (auto ch : chunks_3x3)
     {
         auto& c = w[ch];
-        c[local_coords{(u8)(5 + ch.x), (u8)(9 - ch.y)}].wall_north() = wall;
-        c.mark_walls_modified();
+        c.set_wall_north(local_coords{(u8)(5 + ch.x), (u8)(9 - ch.y)}, wall);
     }
 }
 
@@ -87,11 +86,9 @@ void test_world_ensure_passability()
     constexpr chunk_coords_ scenery_chunks[] = { {0, 0, 0}, {1, -1, 0} };
     const auto wall = make_wall();
     const auto add_walls_and_scenery = [&](world& w) {
-        w[wall_chunks[0]][local_coords{4, 9}].wall_north() = wall;
-        w[wall_chunks[1]][local_coords{11, 2}].wall_west() = wall;
-        w[wall_chunks[2]][local_coords{7, 13}].wall_north() = wall;
-        for (auto ch : wall_chunks)
-            w[ch].mark_walls_modified();
+        w[wall_chunks[0]].set_wall_north(local_coords{4, 9}, wall);
+        w[wall_chunks[1]].set_wall_west(local_coords{11, 2}, wall);
+        w[wall_chunks[2]].set_wall_north(local_coords{7, 13}, wall);
         add_scenery(w, {scenery_chunks[0], {3, 11}}, {5, -7}, {29, 19}, pass_mode::blocked);
         add_scenery(w, {scenery_chunks[1], {15, 6}}, {23, 0}, {37, 13}, pass_mode::shoot_through);
     };

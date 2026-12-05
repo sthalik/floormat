@@ -61,7 +61,7 @@ void test_const_passable_equivalence()
     constexpr chunk_coords_ ch{0, 0, 0};
     auto& c = w[ch];
     c.mark_modified();
-    c[{4, 4}].wall_north() = { wall_atlas, 0 };
+    c.set_wall_north({4, 4}, { wall_atlas, 0 });
     c.ensure_passability();
 
     constexpr Vector2 q_blocked_min{4*tile_size_xy - 8.f,  4*tile_size_xy - 40.f};
@@ -101,7 +101,7 @@ void test_const_passable_with_neighbors()
     constexpr chunk_coords_ ch_self{0, 0, 0}, ch_east{1, 0, 0}, ch_south{0, 1, 0};
     auto& cs = w[ch_self]; auto& ce = w[ch_east]; auto& cS = w[ch_south];
     cs.mark_modified(); ce.mark_modified(); cS.mark_modified();
-    ce[{0, 8}].wall_west() = { wall_atlas, 0 };
+    ce.set_wall_west({0, 8}, { wall_atlas, 0 });
     cs.ensure_passability(); ce.ensure_passability(); cS.ensure_passability();
 
     constexpr Vector2 q_min{15*tile_size_xy + 0.f,   8*tile_size_xy - 16.f};
@@ -129,7 +129,7 @@ void test_pred_rect_is_in_self_chunk_frame()
     auto& ce = w[ch_east];
     cs.mark_modified();
     ce.mark_modified();
-    ce[{0, 8}].wall_west() = { wall_atlas, 0 };
+    ce.set_wall_west({0, 8}, { wall_atlas, 0 });
 
     constexpr Vector2 q_min{15*tile_size_xy + 0.f,   8*tile_size_xy - 16.f};
     constexpr Vector2 q_max{16*tile_size_xy + 16.f,  8*tile_size_xy + 16.f};

@@ -51,7 +51,7 @@ void fill_ground(chunk& c)
 {
     auto ground = loader.ground_atlas("floor-tiles");
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { ground, variant_t(k % ground->num_tiles()) };
+        c.set_ground(k, { ground, variant_t(k % ground->num_tiles()) });
 }
 
 bptr<critter> make_slit(world& w)

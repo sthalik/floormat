@@ -62,7 +62,7 @@ void add_ground(world& w, chunk_coords_ ch)
     const auto ground = tile_image_proto{loader.ground_atlas("tiles"), 0};
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = ground;
+            c.set_ground({i, j}, ground);
 }
 
 bptr<scenery> add_wall(world& w, local_coords tile, Vector2ub bbox_size)

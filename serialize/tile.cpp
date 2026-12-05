@@ -10,9 +10,6 @@ namespace floormat {
 
 using nlohmann::json;
 
-inline void to_json(json& j, const tile_image_ref& val) { j = tile_image_proto(val); }
-inline void from_json(const json& j, tile_image_ref& val) { val = tile_image_proto(j); }
-
 struct local_coords_ final {
     u8 x, y;
 };
@@ -44,9 +41,6 @@ inline void from_json(const json& j, global_coords& coord)
 namespace nlohmann {
 
 using namespace floormat;
-
-void adl_serializer<tile_image_ref>::to_json(json& j, const tile_image_ref& val) { using nlohmann::to_json; if (val.atlas) to_json(j, val); else j = nullptr; }
-void adl_serializer<tile_image_ref>::from_json(const json& j, tile_image_ref& val) { using nlohmann::from_json; if (j.is_null()) val = {}; else from_json(j, val); }
 
 void adl_serializer<tile_image_proto>::to_json(json& j, const floormat::tile_image_proto& val)
 {

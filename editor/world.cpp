@@ -12,7 +12,7 @@ void app::maybe_initialize_chunk_([[maybe_unused]] const chunk_coords_& pos, chu
     auto floor1 = loader.ground_atlas("floor-tiles");
 
     for (auto k = 0u; k < TILE_COUNT; k++)
-        c[k].ground() = { floor1, variant_t(k % floor1->num_tiles()) };
+        c.set_ground(k, { floor1, variant_t(k % floor1->num_tiles()) });
     c.mark_modified();
 }
 

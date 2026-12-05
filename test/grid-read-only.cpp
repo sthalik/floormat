@@ -34,7 +34,7 @@ void add_ground_all(chunk& c)
     const auto floor = tile_image_proto{ loader.ground_atlas("tiles"), 0 };
     for (auto j = 0u; j < TILE_MAX_DIM; j++)
         for (auto i = 0u; i < TILE_MAX_DIM; i++)
-            c[{i, j}].ground() = floor;
+            c.set_ground({i, j}, floor);
 }
 
 } // namespace
@@ -165,7 +165,7 @@ void test_pass_grid_lookup()
     check_same_grid(cpool.find_built_grid(c), g);
     check_same_grid(cpool.find_built_grid(e), ge);
 
-    c[local_coords{14, 9}].wall_north() = wall_image_proto{ loader.wall_atlas("empty"), 0 };
+    c.set_wall_north(local_coords{14, 9}, wall_image_proto{ loader.wall_atlas("empty"), 0 });
     rebuild_passability(c);
     fm_assert(!cpool.find_built_grid(c));
     fm_assert(!cpool.find_built_grid(e));
@@ -238,7 +238,7 @@ void test_cover_grid_lookup()
     auto w = make_world_with_ground();
     auto& c = w[COORD];
     for (u8 i = 3; i < 13; i++)
-        c[local_coords{i, 7}].wall_north() = wall_image_proto{ loader.wall_atlas("empty"), 0 };
+        c.set_wall_north(local_coords{i, 7}, wall_image_proto{ loader.wall_atlas("empty"), 0 });
     rebuild_passability(c);
     Pass::Pool pass_pool{Pass::Params{16, pass_mode::shoot_through}};
     Grid::Cover::Pool pool{Grid::Cover::Params{16}, pass_pool};
@@ -315,17 +315,17 @@ pred_object_ids add_colliders(world& w)
     constexpr auto SE = chunk_coords_{1, 1, 0}, NW = chunk_coords_{-1, -1, 0};
     auto& c = w[COORD];
     for (u8 i = 3; i < 13; i++)
-        c[local_coords{i, 7}].wall_north() = wall;
+        c.set_wall_north(local_coords{i, 7}, wall);
     for (u8 j = 2; j < 10; j++)
-        c[local_coords{5, j}].wall_west() = wall;
-    c[local_coords{0, 4}].wall_west() = wall;
-    c[local_coords{6, 0}].wall_north() = wall;
-    w[COORD_E][local_coords{0, 3}].wall_west() = wall;
-    w[COORD_E][local_coords{15, 10}].wall_north() = wall;
-    w[SE][local_coords{15, 15}].wall_north() = wall;
-    w[SE][local_coords{15, 15}].wall_west() = wall;
-    w[NW][local_coords{0, 0}].wall_north() = wall;
-    w[NW][local_coords{0, 0}].wall_west() = wall;
+        c.set_wall_west(local_coords{5, j}, wall);
+    c.set_wall_west(local_coords{0, 4}, wall);
+    c.set_wall_north(local_coords{6, 0}, wall);
+    w[COORD_E].set_wall_west(local_coords{0, 3}, wall);
+    w[COORD_E].set_wall_north(local_coords{15, 10}, wall);
+    w[SE].set_wall_north(local_coords{15, 15}, wall);
+    w[SE].set_wall_west(local_coords{15, 15}, wall);
+    w[NW].set_wall_north(local_coords{0, 0}, wall);
+    w[NW].set_wall_west(local_coords{0, 0}, wall);
     for (i16 y = -1; y <= 1; y++)
         for (i16 x = -1; x <= 1; x++)
         {
@@ -333,8 +333,8 @@ pred_object_ids add_colliders(world& w)
             const auto k = (u8)(3*(y+1) + x+1);
             for (u8 i = 0; i < 6; i++)
             {
-                ch[local_coords{(u8)(1 + k + i), (u8)(2 + k)}].wall_north() = wall;
-                ch[local_coords{(u8)(14 - k), (u8)(5 + i)}].wall_west() = wall;
+                ch.set_wall_north(local_coords{(u8)(1 + k + i), (u8)(2 + k)}, wall);
+                ch.set_wall_west(local_coords{(u8)(14 - k), (u8)(5 + i)}, wall);
             }
         }
 

@@ -353,7 +353,6 @@ void reader_state::read_chunks(reader_t& s)
                     continue;
                 }
 
-            tile_ref t = c[i];
             using uchar = u8;
             const auto make_atlas = [&]<typename T>() -> image_proto_<T> {
                 atlasid atlas_id;
@@ -394,11 +393,11 @@ void reader_state::read_chunks(reader_t& s)
             SET_CHUNK_SIZE();
             //t.passability() = pass_mode(flags & pass_mask);
             if (flags & meta_ground)
-                t.ground() = make_atlas.operator()<ground_atlas>();
+                c.set_ground((u32)i, make_atlas.operator()<ground_atlas>());
             if (flags & meta_wall_n)
-                t.wall_north() = make_atlas.operator()<wall_atlas>();
+                c.set_wall_north((u32)i, make_atlas.operator()<wall_atlas>());
             if (flags & meta_wall_w)
-                t.wall_west() = make_atlas.operator()<wall_atlas>();
+                c.set_wall_west((u32)i, make_atlas.operator()<wall_atlas>());
             if (PROTO >= 3 && PROTO < 8) [[unlikely]]
                 if (flags & meta_scenery_)
                     read_old_scenery(s, ch, i);

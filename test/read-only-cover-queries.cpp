@@ -376,7 +376,7 @@ void test_read_only_cover_writes_nothing()
     astar A;
     const auto walk = make_walk(A, w, reg, t);
     // Makes stale the grids built for chunk (0, 1, 0) and its neighbors.
-    w[chunk_coords_{0, 1, 0}][local_coords{8, 8}].wall_north() = wall_image_proto{ loader.wall_atlas("empty"), 0 };
+    w[chunk_coords_{0, 1, 0}].set_wall_north(local_coords{8, 8}, wall_image_proto{ loader.wall_atlas("empty"), 0 });
     rebuild_passability(w[chunk_coords_{0, 1, 0}]);
 
     const auto& cw = w;

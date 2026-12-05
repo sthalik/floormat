@@ -24,6 +24,27 @@ void chunk::ensure_alloc_walls()
         _walls = Pointer<wall_stuff>{InPlaceInit};
 }
 
+void chunk::set_wall_north(u32 idx, const wall_image_proto& img)
+{
+    fm_debug_assert(idx < TILE_COUNT);
+    ensure_alloc_walls();
+    _walls->atlases[idx*2+0] = img.atlas;
+    _walls->variants[idx*2+0] = img.variant;
+    mark_walls_modified();
+}
+
+void chunk::set_wall_west(u32 idx, const wall_image_proto& img)
+{
+    fm_debug_assert(idx < TILE_COUNT);
+    ensure_alloc_walls();
+    _walls->atlases[idx*2+1] = img.atlas;
+    _walls->variants[idx*2+1] = img.variant;
+    mark_walls_modified();
+}
+
+void chunk::set_wall_north(local_coords pos, const wall_image_proto& img) { set_wall_north(pos.to_index(), img); }
+void chunk::set_wall_west(local_coords pos, const wall_image_proto& img) { set_wall_west(pos.to_index(), img); }
+
 namespace {
 
 using Wall::Group_;

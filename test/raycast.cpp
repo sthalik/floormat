@@ -49,38 +49,33 @@ world make_world()
 
     auto w = world{};
 
-    const auto tile = [&w](global_coords pt) {
-        auto& c = w[pt.chunk3()];
-        return c[pt.local()];
-    };
+    w[{0, 3, 0}].set_wall_north({15,  0}, wall1);
+    w[{1, 3, 0}].set_wall_north({ 0,  0}, wall1);
+    w[{1, 3, 0}].set_wall_north({ 0,  0}, wall1);
+    w[{1, 2, 0}].set_wall_west({ 1, 15}, wall1);
+    w[{1, 2, 0}].set_wall_west({ 1, 14}, wall1);
 
-    tile(global_coords{{0, 3, 0}, {15,  0}}).wall_north() = wall1;
-    tile(global_coords{{1, 3, 0}, { 0,  0}}).wall_north() = wall1;
-    tile(global_coords{{1, 3, 0}, { 0,  0}}).wall_north() = wall1;
-    tile(global_coords{{1, 2, 0}, { 1, 15}}).wall_west()  = wall1;
-    tile(global_coords{{1, 2, 0}, { 1, 14}}).wall_west()  = wall1;
+    w[{0, 1, 0}].set_wall_west({ 8, 11}, wall2);
+    w[{0, 1, 0}].set_wall_west({ 8, 10}, wall2);
+    w[{0, 1, 0}].set_wall_north({ 7, 10}, wall2);
+    w[{0, 1, 0}].set_wall_north({ 6, 10}, wall2);
 
-    tile(global_coords{{0, 1, 0}, { 8, 11}}).wall_west()  = wall2;
-    tile(global_coords{{0, 1, 0}, { 8, 10}}).wall_west()  = wall2;
-    tile(global_coords{{0, 1, 0}, { 7, 10}}).wall_north() = wall2;
-    tile(global_coords{{0, 1, 0}, { 6, 10}}).wall_north() = wall2;
+    w[{0, 1, 0}].set_wall_north({ 9,  8}, wall1);
+    w[{0, 1, 0}].set_wall_north({10,  8}, wall1);
+    w[{0, 1, 0}].set_wall_west({11,  8}, wall1);
 
-    tile(global_coords{{0, 1, 0}, { 9,  8}}).wall_north() = wall1;
-    tile(global_coords{{0, 1, 0}, {10,  8}}).wall_north() = wall1;
-    tile(global_coords{{0, 1, 0}, {11,  8}}).wall_west()  = wall1;
-
-    tile(global_coords{{0, 2, 0}, { 9,  0}}).wall_north() = wall1;
-    tile(global_coords{{0, 2, 0}, {10,  0}}).wall_north() = wall1;
+    w[{0, 2, 0}].set_wall_north({ 9,  0}, wall1);
+    w[{0, 2, 0}].set_wall_north({10,  0}, wall1);
 
     for (i16 k = -5; k <= -1; k++)
     {
         auto& ch = w[{-5, -5, 0}];
         for (unsigned i = 0; i < TILE_MAX_DIM; i++)
         {
-            ch[{(u8)i, 0}].wall_west()  = wall1;
-            ch[{(u8)i, 1}].wall_north() = wall1;
-            ch[{(u8)i, 2}].wall_north() = wall2;
-            ch[{(u8)i, 2}].wall_west()  = wall2;
+            ch.set_wall_west({(u8)i, 0}, wall1);
+            ch.set_wall_north({(u8)i, 1}, wall1);
+            ch.set_wall_north({(u8)i, 2}, wall2);
+            ch.set_wall_west({(u8)i, 2}, wall2);
         }
     }
 
@@ -128,7 +123,7 @@ void test_window(pass_mode hole_pass)
 
     auto w = world();
     auto& c = w[ch];
-    c[pos.local()].wall_north() = W;
+    c.set_wall_north(pos.local(), W);
     hole_proto hp;
     hp.offset = {0, -tile_size_xy/2};
     hp.bbox_size = {32, 32};
@@ -174,13 +169,13 @@ void test_edit_in_same_frame()
         auto g = pool[c];
         const auto build_no = g.build_no();
         auto& far = w[chunk_coords_{2, 0, 0}];
-        far[{8, 8}].wall_west() = wall;
+        far.set_wall_west({8, 8}, wall);
         far.mark_passability_modified();
         fm_assert(!g.is_marked_stale() && !g.is_stale());
         fm_assert(ray_passes());
         fm_assert(g.build_no() == build_no);
     }
-    c[{8, 8}].wall_west() = wall;
+    c.set_wall_west({8, 8}, wall);
     c.mark_passability_modified();
     fm_assert(w.frame_no() == frame);
     fm_assert(!ray_passes());

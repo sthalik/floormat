@@ -409,7 +409,7 @@ void test_read_only_writes_nothing()
         P.box_objects[c].build_if_stale();
     };
     build_grids(w[built[3]]);
-    w[built[3]][local_coords{3, 3}].wall_north() = wall_image_proto{ loader.wall_atlas("empty"), 0 };
+    w[built[3]].set_wall_north(local_coords{3, 3}, wall_image_proto{ loader.wall_atlas("empty"), 0 });
     rebuild_passability(w[built[3]]);
     for (u32 i = 0; i < 3; i++)
         build_grids(w[built[i]]);
