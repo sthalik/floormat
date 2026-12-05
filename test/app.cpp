@@ -114,6 +114,7 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_hole),
     FM_TEST(test_save),
     FM_TEST(test_spinlock),
+    FM_TEST(test_thread_id),
     FM_TEST(test_atomic),
     FM_TEST(test_atomic_wait),
     FM_TEST(test_chase_lev_deque),
