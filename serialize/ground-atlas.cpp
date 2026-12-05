@@ -17,13 +17,13 @@ namespace nlohmann {
 
 using namespace floormat;
 
-void adl_serializer<ground_def>::to_json(json& j, const ground_def& x)
+void adl_serializer<ground_def>::to_json(floormat::nlohmann_json& j, const ground_def& x)
 {
     using nlohmann::to_json;
     j = std::tuple<StringView, Vector2ub, pass_mode>{x.name, x.size, x.pass};
 }
 
-void adl_serializer<ground_def>::from_json(const json& j, ground_def& val)
+void adl_serializer<ground_def>::from_json(const floormat::nlohmann_json& j, ground_def& val)
 {
     using nlohmann::from_json;
     val = {};
@@ -33,12 +33,12 @@ void adl_serializer<ground_def>::from_json(const json& j, ground_def& val)
         val.pass = j["pass-mode"];
 }
 
-void adl_serializer<ground_cell>::to_json(json& j, const ground_cell& x)
+void adl_serializer<ground_cell>::to_json(floormat::nlohmann_json& j, const ground_cell& x)
 {
     j = std::tuple<StringView, Vector2ub, pass_mode>{x.name, x.size, x.pass};
 }
 
-void adl_serializer<ground_cell>::from_json(const json& j, ground_cell& val)
+void adl_serializer<ground_cell>::from_json(const floormat::nlohmann_json& j, ground_cell& val)
 {
     using nlohmann::from_json;
     val = {};
@@ -50,12 +50,12 @@ void adl_serializer<ground_cell>::from_json(const json& j, ground_cell& val)
 }
 
 
-void adl_serializer<bptr<ground_atlas>>::to_json(json& j, const bptr<const ground_atlas>& x)
+void adl_serializer<bptr<ground_atlas>>::to_json(floormat::nlohmann_json& j, const bptr<const ground_atlas>& x)
 {
     j = std::tuple<StringView, Vector2ub, pass_mode>{x->name(), x->num_tiles2(), x->pass_mode()};
 }
 
-void adl_serializer<bptr<ground_atlas>>::from_json(const json& j, bptr<ground_atlas>& val)
+void adl_serializer<bptr<ground_atlas>>::from_json(const floormat::nlohmann_json& j, bptr<ground_atlas>& val)
 {
     ground_def def = j;
     val = bptr<ground_atlas>(InPlace, move(def), loader.texture(loader.GROUND_TILESET_PATH, def.name));

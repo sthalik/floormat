@@ -18,7 +18,7 @@ static constexpr struct {
     { pass_mode::see_through, "see-through"_s },
 };
 
-void adl_serializer<pass_mode>::to_json(json& j, pass_mode val)
+void adl_serializer<pass_mode>::to_json(floormat::nlohmann_json& j, pass_mode val)
 {
     for (const auto [mode, str] : table)
         if (mode == val)
@@ -29,7 +29,7 @@ void adl_serializer<pass_mode>::to_json(json& j, pass_mode val)
     fm_throw("invalid pass mode '{}'", usize(val));
 }
 
-void adl_serializer<pass_mode>::from_json(const json& j, pass_mode& val)
+void adl_serializer<pass_mode>::from_json(const floormat::nlohmann_json& j, pass_mode& val)
 {
     StringView value = j;
     for (const auto [mode, str] : table)
