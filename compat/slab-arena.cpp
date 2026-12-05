@@ -1052,6 +1052,11 @@ void reenable_large_pages()
 {
     atomic_store(&large_pages_enabled, u8{1}, memory_order::relaxed);
 }
+
+bool is_large_page_commit_enabled()
+{
+    return atomic_load(&large_pages_enabled, memory_order::relaxed);
+}
 #endif
 
 } // namespace floormat::slab::detail

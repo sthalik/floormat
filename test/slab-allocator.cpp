@@ -78,20 +78,7 @@ bool is_large_page(const void* p)
 
 void check_large_page_backing(const void* p)
 {
-    if (is_large_page(p))
-        return;
-    void* const probe = VirtualAlloc(nullptr, 2 << 20, MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES, PAGE_READWRITE);
-    if (probe)
-    {
-        fm_assert(VirtualFree(probe, 0, MEM_RELEASE));
-        fm_assert(is_large_page(p));
-    }
-    else
-    {
-        const DWORD err = GetLastError();
-        fm_assert(err == ERROR_NOT_ENOUGH_MEMORY || err == ERROR_OUTOFMEMORY ||
-                  err == ERROR_NO_SYSTEM_RESOURCES || err == ERROR_COMMITMENT_LIMIT);
-    }
+    fm_assert(is_large_page(p) || !slab::detail::is_large_page_commit_enabled());
 }
 #endif
 

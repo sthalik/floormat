@@ -150,6 +150,8 @@ void release_unused_memory(arena& a);
 #ifdef _WIN32
 // Makes arenas reserved after the call try large pages again, which a failed MEM_LARGE_PAGES commit stops.
 void reenable_large_pages();
+// Returns false after a MEM_LARGE_PAGES commit failed, until the next reenable_large_pages().
+bool is_large_page_commit_enabled();
 #endif
 
 } // namespace floormat::slab::detail
