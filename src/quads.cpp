@@ -2,12 +2,13 @@
 #include "depth.hpp"
 #include "compat/iota.hpp"
 #include "compat/map.hpp"
+#include <mg/Functions.h>
 #include <mg/Vector2.h>
 #include <mg/Vector3.h>
 
 namespace floormat::Quads {
 
-static_assert(sizeof(vertex) == 28);
+static_assert(sizeof(vertex) == 32);
 
 static_assert(sizeof(index_type) <= 4); // GL index types are <= 32-bit
 
@@ -100,14 +101,20 @@ template depths depth_quad<0, 0, 1, 1>(point, point, i32);
 
 vertexes make_vertexes(const quad& q, const texcoords& tc, const depths& d, Vector3 center)
 {
-    return map([&](u8 j) -> vertex { return { q[j] + center, tc[j], d[j] }; },
+    return map([&](u8 j) -> vertex { return { q[j] + center, tc[j], d[j], {} }; },
                iota_array<u8, vertexes_per_quad>);
 }
 
 vertexes make_vertexes(const quad& q, const texcoords& tc, u32 depth, Vector3 center)
 {
-    return map([&](u8 j) -> vertex { return { q[j] + center, tc[j], depth }; },
+    return map([&](u8 j) -> vertex { return { q[j] + center, tc[j], depth, {} }; },
                iota_array<u8, vertexes_per_quad>);
+}
+
+void set_lightmap_sample_point(vertexes& v, Vector2 point)
+{
+    for (auto& x : v)
+        x.lightmap_sample_offset = Vector2s(Math::round(point - x.position.xy()));
 }
 
 } // namespace floormat::Quads

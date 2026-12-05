@@ -1,6 +1,7 @@
 #pragma once
 #include <cr/StringView.h>
 #include <mg/AbstractShaderProgram.h>
+#include <mg/Range.h>
 #include <mg/Texture.h>
 #include <mg/Vector4.h>
 
@@ -14,10 +15,10 @@ struct point;
 
 struct tile_shader final : private GL::AbstractShaderProgram
 {
-    using Position           = GL::Attribute<0, Vector3>;
-    using TextureCoordinates = GL::Attribute<1, Vector3>;
-    using LightCoord         = GL::Attribute<2, Vector2>;
-    using Depth              = GL::Attribute<3, UnsignedInt>;
+    using Position             = GL::Attribute<0, Vector3>;
+    using TextureCoordinates   = GL::Attribute<1, Vector3>;
+    using LightmapSampleOffset = GL::Attribute<2, Vector2>;
+    using Depth                = GL::Attribute<3, UnsignedInt>;
 
     explicit tile_shader(texture_unit_cache& tuc);
     ~tile_shader() override;
@@ -31,7 +32,8 @@ struct tile_shader final : private GL::AbstractShaderProgram
     Vector4 tint() const;
     tile_shader& set_tint(const Vector4& tint);
     bool is_lightmap_enabled() const;
-    tile_shader& set_lightmap(GL::AbstractTexture* tex);
+    /// world_rect is the world xy the texture covers, min at texture coordinate (0, 0).
+    tile_shader& set_lightmap(GL::AbstractTexture* tex, Range2D world_rect);
 
     template<typename T = float> static constexpr Math::Vector2<T> project(const Math::Vector3<T>& pt);
     template<typename T = float> static constexpr Math::Vector2<T> unproject(const Math::Vector2<T>& px);
@@ -62,7 +64,8 @@ private:
         EnableLightmapUniform = 3,
         SamplerUniform = 4, LightmapSamplerUniform = 5,
         CameraDepthUniform = 6,
-        UNIFORM_COUNT = 7
+        LightmapOriginUniform = 7, LightmapWorldSizeUniform = 8,
+        UNIFORM_COUNT = 9
     };
 
     void setUniform(Uniform u, auto value);
@@ -77,18 +80,21 @@ private:
         "sampler"_s,
         "lightmap_sampler"_s,
         "camera_depth"_s,
+        "lightmap_origin"_s,
+        "lightmap_world_size"_s,
     };
 
     static constexpr StringView attribute_names[] = {
         "position"_s,
         "texcoords"_s,
-        "light_coord"_s,
+        "lightmap_sample_offset"_s,
         "depth"_s,
     };
 
     texture_unit_cache& tuc; // NOLINT(*-avoid-const-or-ref-data-members)
     GL::AbstractTexture* _lightmap = nullptr;
     GL::Texture2D _lightmap_fallback;
+    Range2D _lightmap_world_rect{{}, Vector2{1}};
     Vector2d _camera_offset;
     Vector2i _camera_offsetʹ;
     Vector4 _tint, _real_tint;

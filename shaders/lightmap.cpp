@@ -3,6 +3,9 @@
 #include "compat/zip.hpp"
 #include "src/tile-defs.hpp"
 #include "src/chunk.hpp"
+#include "src/world.hpp"
+#include "src/light.hpp"
+#include "src/object-storage.inl"
 #include "src/collision.hpp"
 #include "src/pass-through.hpp"
 #include "src/spatial-index.hpp"
@@ -330,6 +333,40 @@ GL::Texture2D& lightmap_shader::accum_texture()
 int lightmap_shader::iter_bounds()
 {
     return half_neighbors;
+}
+
+Range2D lightmap_shader::covered_world_rect(chunk_coords_ center)
+{
+    const auto offset = Vector2(Vector2i{center.x, center.y} - Vector2i{half_neighbors});
+    return Range2D::fromSize(offset * chunk_size<Vector2> - half_tile<Vector2>, image_size);
+}
+
+void lightmap_shader::render_lightmap(world& w, chunk_coords_ center)
+{
+    const auto [x, y, z] = center;
+    const auto for_each_chunk = [&](auto&& fn) {
+        for (int j = y - half_neighbors; j < y + half_neighbors; j++)
+            for (int i = x - half_neighbors; i < x + half_neighbors; i++)
+                if (auto* c = w.at(chunk_coords_{(i16)i, (i16)j, z}))
+                    fn(Vector2(Vector2i{i - x, j - y}), *c);
+    };
+
+    begin_occlusion();
+    for_each_chunk([&](Vector2 offset, chunk& c) { add_chunk(offset, c); });
+    end_occlusion();
+    bind();
+    for_each_chunk([&](Vector2 offset, chunk& c) {
+        for (const light& li : c.objects().list<light>())
+            if (li.max_distance >= 1e-6f)
+                add_light(offset, light_s{
+                    .center = Vector2(li.coord.local()) * tile_size<Vector2> + Vector2(li.offset),
+                    .dist = li.max_distance,
+                    .radius = li.radius,
+                    .color = li.color,
+                    .falloff = li.falloff,
+                });
+    });
+    finish();
 }
 
 void lightmap_shader::add_segment(Vector2 neighbor_offset, Vector2 endpoint_a, Vector2 endpoint_b)

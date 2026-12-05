@@ -62,6 +62,7 @@ float main_impl::smoothed_fps() const noexcept { return (float)_frame_timings.fp
 void main_impl::reset_fps() noexcept { _frame_timings.fps_counter.reset(); }
 void floormat_main::set_render_vobjs(bool value) { _do_render_vobjs = value; }
 bool floormat_main::is_rendering_vobjs() const { return _do_render_vobjs; }
+void floormat_main::set_render_lightmap(bool value) { _do_render_lightmap = value; }
 void floormat_main::set_collect_clickables(bool value) { _do_collect_clickables = value; }
 void floormat_main::set_events_ignored(bool value) { _events_ignored = value; }
 bool floormat_main::are_events_ignored() const { return _events_ignored; }

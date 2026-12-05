@@ -86,6 +86,7 @@ struct floormat_main
 
     void set_render_vobjs(bool value);
     bool is_rendering_vobjs() const;
+    void set_render_lightmap(bool value);
     void set_collect_clickables(bool value);
 
     // Set for a driver run: viewport events are dropped so the framebuffer keeps the size the run
@@ -111,6 +112,7 @@ protected:
     Vector2 _virtual_scale{ 1, 1 };
     Vector2i _framebuffer_size;
     bool _do_render_vobjs : 1 = true; // todo thread safety
+    bool _do_render_lightmap : 1 = false;
     bool _do_collect_clickables : 1 = false;
     bool _first_frame : 1 = true; // todo thread safety
     bool _events_ignored : 1 = false; // todo thread safety

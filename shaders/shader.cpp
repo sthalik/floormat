@@ -51,6 +51,8 @@ tile_shader::tile_shader(texture_unit_cache& tuc) : tuc{tuc}
     setUniform(EnableLightmapUniform, _enable_lightmap);
     setUniform(SamplerUniform, _real_sampler = _sampler);
     setUniform(LightmapSamplerUniform, _real_lightmap_sampler = 0);
+    setUniform(LightmapOriginUniform, _lightmap_world_rect.min());
+    setUniform(LightmapWorldSizeUniform, _lightmap_world_rect.size());
     _lightmap_fallback.setStorage(1, GL::TextureFormat::RGBA8, Vector2i{1});
 }
 
@@ -84,11 +86,17 @@ tile_shader& tile_shader::set_tint(const Vector4& tint)
     return *this;
 }
 
-tile_shader& tile_shader::set_lightmap(GL::AbstractTexture* tex)
+tile_shader& tile_shader::set_lightmap(GL::AbstractTexture* tex, Range2D world_rect)
 {
     _lightmap = tex;
     if ((tex != nullptr) != _enable_lightmap)
         setUniform(EnableLightmapUniform, _enable_lightmap = tex != nullptr);
+    if (tex && world_rect != _lightmap_world_rect)
+    {
+        _lightmap_world_rect = world_rect;
+        setUniform(LightmapOriginUniform, world_rect.min());
+        setUniform(LightmapWorldSizeUniform, world_rect.size());
+    }
     return *this;
 }
 

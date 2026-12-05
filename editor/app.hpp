@@ -303,6 +303,7 @@ private:
     bool _render_bboxes       : 1 = false;
     bool _render_clickables   : 1 = false;
     bool _render_vobjs        : 1 = true;
+    bool _render_lightmap     : 1 = false;
     bool _render_all_z_levels : 1 = true;
     bool _test_text_painter   : 1 = false;
     bool _show_load_pane      : 1 = false;
