@@ -45,7 +45,7 @@ void chunk::ensure_ground_mesh(SpriteBatch& sb)
             const auto quad = Quads::floor_quad(center, TILE_SIZE2);
             const auto texcoords = atlas->texcoords_for_id(_ground->variants[i] % atlas->num_tiles());
             const auto v = map([&](u8 k) -> Quads::vertex {
-                return { quad[k], texcoords[k], depth };
+                return { quad[k], texcoords[k], depth, {} };
             }, Quads::ccw_order);
             ground_static_mesh.add(v, depth);
         }

@@ -62,18 +62,26 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, 
     fm_assert(sp);
     const auto uv3 = loader.atlas().texcoords_for(sprite{sp}, !group.mirror_from.isEmpty());
     const auto& frame = atlas->frame(e.r, e.frame);
+    // the box spans [center - lo, center + hi)
+    const auto lo = Vector2i(e.bbox_size/2), hi = Vector2i(e.bbox_size) - lo;
+
+    // The south and east faces take the lightmap texel just outside the middle of their foot,
+    // since the box's own shadow covers its inside.
+    const auto box_mid = Vector3(center).xy() + Vector2(hi - lo)*.5f,
+               outside_se = Vector3(center).xy() + Vector2(hi) + Vector2{Quads::lightmap_texel_size/2};
+    const auto south_lightmap_sample_point = Vector2{box_mid.x(), outside_se.y()},
+               east_lightmap_sample_point  = Vector2{outside_se.x(), box_mid.y()};
 
     if (is_dynamic)
     {
         const auto depth = Depth::value_at(center, depth_offset);
-        const auto v = Quads::make_vertexes(quad, uv3, depth);
+        auto v = Quads::make_vertexes(quad, uv3, depth);
+        Quads::set_lightmap_sample_point(v, outside_se);
         sb.emit(v, depth);
     }
     else
     {
         // --- slope-based sprite split ---
-        // the box spans [center - lo, center + hi)
-        const auto lo = Vector2i(e.bbox_size/2), hi = Vector2i(e.bbox_size) - lo;
         const auto anchor = Vector3(pt) + Vector3(group.offset);
         const auto py = (anchor.x() + anchor.y())*.5f - anchor.z();
         const auto offset = Vector3(group.offset) + Vector3{0, 0, py - Math::floor(py)};
@@ -118,7 +126,7 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, 
             const float s = (x - left_x) / (right_x - left_x);
             return { quad[2] + s * (quad[0] - quad[2]) + t * (quad[3] - quad[2]),
                      uv3[2] + s * (uv3[0] - uv3[2]) + t * (uv3[3] - uv3[2]),
-                     depth };
+                     depth, {} };
         };
 
         for (u32 i = 0; i < 3; i++)
@@ -128,22 +136,26 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, 
                 continue;
             const float ta = t_at(xa), tb = t_at(xb);
             const u32 da = depth_at(xa), db = depth_at(xb);
+            // left of the SE corner is the south face
+            const auto lightmap_sample_point = xb <= x_se ? south_lightmap_sample_point : east_lightmap_sample_point;
 
             if (ta > 0.f || tb > 0.f)
             {
-                const Quads::vertexes v = {{
+                Quads::vertexes v = {{
                     vert(xb, 0.f, db), vert(xb, tb, db),
                     vert(xa, 0.f, da), vert(xa, ta, da),
                 }};
+                Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                 scenery_static_mesh.add(v, front_depth);
             }
             if (ta < 1.f || tb < 1.f)
             {
                 const u32 back_depth = xa + xb < 2 * x_nw ? back_left_depth : back_right_depth;
-                const Quads::vertexes v = {{
+                Quads::vertexes v = {{
                     vert(xb, tb, db), vert(xb, 1.f, db),
                     vert(xa, ta, da), vert(xa, 1.f, da),
                 }};
+                Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                 scenery_static_mesh.add(v, back_depth);
             }
         }

@@ -177,6 +177,7 @@ auto app::keycode_for_key(key k) -> Pair<int, int>
         { key_render_collision_boxes, SDLK_c,      KMOD_LALT  },
         { key_render_clickables,      SDLK_l,      KMOD_LALT  },
         { key_render_vobjs,           SDLK_v,      KMOD_LALT  },
+        { key_render_lightmap,        SDLK_m,      KMOD_LALT  },
         { key_render_all_z_levels,    SDLK_t,      KMOD_NONE  },
         { key_emit_timestamp,         SDLK_F2,     KMOD_NONE  },
         { key_new_file,               SDLK_n,      KMOD_LCTRL },
@@ -257,6 +258,7 @@ auto app::resolve_keybinding(int k_, int mods_) -> Pair<key, int>
                 case SDLK_c | ALT:  return key_render_collision_boxes;
                 case SDLK_l | ALT:  return key_render_clickables;
                 case SDLK_v | ALT:  return key_render_vobjs;
+                case SDLK_m | ALT:  return key_render_lightmap;
                 case SDLK_t:        return key_render_all_z_levels;
                 case SDLK_F5:       return key_quicksave;
                 // The strip loop tries the unstripped key first; without this case shift is

@@ -100,7 +100,7 @@ float app::draw_main_menu()
             bool m_none    = mode == m::none, m_floor = mode == m::floor, m_walls = mode == m::walls,
                  m_scenery = mode == m::scenery, m_vobjs = mode == m::vobj, m_tests = mode == m::tests,
                  b_collisions = _render_bboxes, b_clickables = _render_clickables,
-                 b_vobjs = _render_vobjs, b_all_z_levels = _render_all_z_levels;
+                 b_vobjs = _render_vobjs, b_lightmap = _render_lightmap, b_all_z_levels = _render_all_z_levels;
 
             ImGui::SeparatorText("Mode");
             if (ImGui::MenuItem("Select",  "1", m_none))
@@ -125,6 +125,8 @@ float app::draw_main_menu()
                 do_key(key_render_clickables);
             if (ImGui::MenuItem("Render virtual objects", "Alt+V", b_vobjs))
                 do_key(key_render_vobjs);
+            if (ImGui::MenuItem("Show lightmap", "Alt+M", b_lightmap))
+                do_key(key_render_lightmap);
             if (ImGui::MenuItem("Show all Z levels", "T", b_all_z_levels))
                 do_key(key_render_all_z_levels);
         }
@@ -604,54 +606,8 @@ void app::do_lightmap_test()
         return;
     }
 
-    auto coord = *tested_light_chunk;
-    auto [x, y, z] = coord;
-
-    auto& shader = M->lightmap_shader();
-    const auto ns = shader.iter_bounds();
-
-    shader.begin_occlusion();
-
-    for (int j = y - ns; j < y + ns; j++)
-        for (int i = x - ns; i < x + ns; i++)
-        {
-            auto c = chunk_coords_{(i16)i, (i16)j, z};
-            if (auto* chunk = w.at(c))
-            {
-                auto offset = Vector2(Vector2i(c.x, c.y) - Vector2i(x, y));
-                shader.add_chunk(offset, *chunk);
-            }
-        }
-
-    shader.end_occlusion();
-    shader.bind();
-
-    for (int j = y - ns; j < y + ns; j++)
-        for (int i = x - ns; i < x + ns; i++)
-        {
-            auto c = chunk_coords_{(i16)i, (i16)j, z};
-            if (auto* chunk = w.at(c))
-            {
-                auto offset = Vector2(Vector2i(c.x, c.y) - Vector2i(x, y));
-                for (const light& li : chunk->objects().list<light>())
-                {
-                    if (li.max_distance < 1e-6f)
-                        continue;
-                    light_s L {
-                        .center = Vector2(li.coord.local()) * TILE_SIZE2 + Vector2(li.offset),
-                        .dist = li.max_distance,
-                        .radius = li.radius,
-                        .color = li.color,
-                        .falloff = li.falloff,
-                    };
-                    shader.add_light(offset, L);
-                }
-            }
-        }
-
-    shader.finish();
+    M->lightmap_shader().render_lightmap(w, *tested_light_chunk);
     M->bind();
-
 }
 
 void app::draw_lightmap_test(float main_menu_height)

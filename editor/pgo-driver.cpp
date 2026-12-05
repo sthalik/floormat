@@ -543,7 +543,7 @@ task app::scene_modes()
     co_yield {};
 
     static constexpr key toggles[] = {
-        key_render_collision_boxes, key_render_clickables, key_render_vobjs,
+        key_render_collision_boxes, key_render_clickables, key_render_vobjs, key_render_lightmap,
     };
     for (auto k : toggles)
     {
@@ -639,7 +639,7 @@ task app::scene_input_events()
     }
 
     static constexpr key toggles[] = {
-        key_render_collision_boxes, key_render_clickables, key_render_vobjs,
+        key_render_collision_boxes, key_render_clickables, key_render_vobjs, key_render_lightmap,
         key_render_all_z_levels,
     };
     for (auto k : toggles)

@@ -28,6 +28,8 @@ struct light_s final
 };
 
 class chunk;
+class world;
+struct chunk_coords_;
 
 struct lightmap_shader final : GL::AbstractShaderProgram
 {
@@ -51,6 +53,12 @@ struct lightmap_shader final : GL::AbstractShaderProgram
     void bind();
     void finish();
     static int iter_bounds();
+
+    /// Computes accum_texture() for the chunks covered_world_rect(center) spans, on center's z level.
+    /// Needs face culling off and blending on. Leaves the lightmap's framebuffer bound.
+    void render_lightmap(world& w, chunk_coords_ center);
+    /// World xy of accum_texture() after render_lightmap(w, center), min at texture coordinate (0, 0).
+    static Range2D covered_world_rect(chunk_coords_ center);
 
     GL::Texture2D& accum_texture();
 

@@ -159,6 +159,16 @@ void main_impl::draw_world() noexcept
              > w * ((i32)b.x + b.y) + tile_size_z * b.z;
     });
 
+    Range2D lightmap_world_rect;
+    if (_do_render_lightmap)
+    {
+        // The lightmap's middle is center's NW corner, so take the corner nearest the window's middle.
+        const auto window_mid = tile_shader::pixel_to_point(sz/2, sz, _drawn_camera_offset, z_bounds.cur);
+        const auto center = (window_mid + Vector2i{chunk_size<i32>/2}).chunk3();
+        _lightmap_shader.render_lightmap(_world, center);
+        lightmap_world_rect = lightmap_shader::covered_world_rect(center);
+    }
+
     arrayResize(_clickable_scenery, 0);
     framebuffer.fb.clearDepth(0);
     GL::Renderer::enable(GL::Renderer::Feature::DepthTest);
@@ -167,26 +177,30 @@ void main_impl::draw_world() noexcept
 
     bind();
 
-    // The tint uniform uploads once per SpriteBatch::draw, so dimming other
-    // z-levels needs its own batch, drawn underneath the current level's.
+    // Uniforms upload once per SpriteBatch::draw, so dimmed or unlit z-levels need their own batch,
+    // drawn underneath the current level's.
+    const bool is_current_level_separate = z_bounds.only || _do_render_lightmap;
     const auto draw_batches = [&](const auto& emit, bool do_sort)
     {
-        if (z_bounds.only)
+        if (is_current_level_separate)
         {
             _sprite_batch.clear();
             draw_world_0([&](chunk& c, i16 x, i16 y, i8 z) {
                 if (z != z_bounds.cur)
                     emit(c, x, y, z);
             }, chunks);
-            _shader.set_tint({1, 1, 1, 0.75});
+            _shader.set_tint({1, 1, 1, z_bounds.only ? .75f : 1.f});
+            _shader.set_lightmap(nullptr, {});
             _sprite_batch.draw(_shader, do_sort);
         }
         _sprite_batch.clear();
         draw_world_0([&](chunk& c, i16 x, i16 y, i8 z) {
-            if (!z_bounds.only || z == z_bounds.cur)
+            if (!is_current_level_separate || z == z_bounds.cur)
                 emit(c, x, y, z);
         }, chunks);
         _shader.set_tint({1, 1, 1, 1});
+        if (_do_render_lightmap)
+            _shader.set_lightmap(&_lightmap_shader.accum_texture(), lightmap_world_rect);
         _sprite_batch.draw(_shader, do_sort);
     };
 
@@ -204,6 +218,7 @@ void main_impl::draw_world() noexcept
     }, true);
 
     GL::Renderer::setDepthMask(true);
+    _shader.set_lightmap(nullptr, {});
 
     GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);

@@ -257,6 +257,9 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
     const point tile_center {c.coord(), pos, {}};
     constexpr auto half = half_tile<Vector2i>;
     constexpr float X = (float)half.x(), Y = (float)half.y(), Z = TILE_SIZE.z();
+    // All parts of the wall take the light of the lightmap texel just outside the middle of its face's foot.
+    const auto lightmap_sample_point = center.xy() + (!IsWest ? Vector2{0, -Y + Quads::lightmap_texel_size/2}
+                                                              : Vector2{-X + Quads::lightmap_texel_size/2, 0});
 
     if constexpr(G == Group_::side)
     {
@@ -317,8 +320,9 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
                     for (u8 j = 0; j < 4; j++)
                     {
                         const auto k = Quads::ccw_order[j];
-                        v[j] = {quad[k] + center, texcoords[k], depth[k]};
+                        v[j] = {quad[k] + center, texcoords[k], depth[k], {}};
                     }
+                    Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                     wsl.add(v, depth[0]);
                 }
             }
@@ -385,7 +389,8 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
                             tile_center + Vector2i{-half.x(), -half.y() - (int)Depth + (int)rs.x()},
                             depth_offset);
                     }
-                    const auto v = Quads::make_vertexes(quad, texcoords, depth, center);
+                    auto v = Quads::make_vertexes(quad, texcoords, depth, center);
+                    Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                     wsl.add(v, depth[0]);
                 }
             }
@@ -454,7 +459,8 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
                                               tile_center + Vector2i{-half.x(), -half.y() + (int)rs.x()},
                                               depth_offset);
 
-                const auto v = Quads::make_vertexes(quad, texcoords, depth, center);
+                auto v = Quads::make_vertexes(quad, texcoords, depth, center);
+                Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                 wsl.add(v, depth[0]);
             }
             else if constexpr (G == Group_::side)
@@ -496,7 +502,8 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
                                                        tile_center + Vector2i{-half.x() - (int)Depth, half.y() - (int)re.x()},
                                                        depth_offset);
 
-                const auto v = Quads::make_vertexes(quad, texcoords, depth, center);
+                auto v = Quads::make_vertexes(quad, texcoords, depth, center);
+                Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                 wsl.add(v, depth[0]);
             }
             else if constexpr (G == Group_::top)
@@ -548,8 +555,9 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
                 for (u8 j = 0; j < 4; j++)
                 {
                     const auto k = Quads::ccw_order[j];
-                    v[j] = {quad[k] + center, texcoords[k], depth[k]};
+                    v[j] = {quad[k] + center, texcoords[k], depth[k], {}};
                 }
+                Quads::set_lightmap_sample_point(v, lightmap_sample_point);
                 wsl.add(v, depth[0]);
             }
             else

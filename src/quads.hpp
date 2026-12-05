@@ -10,7 +10,12 @@ struct vertex {
     Vector3 position;
     Vector3 texcoords;
     u32 depth;
+    // World units from position.xy to the point whose lightmap texel lights this vertex.
+    Vector2s lightmap_sample_offset;
 };
+
+// World units per side of a lightmap texel. Texel edges fall on tile edges.
+constexpr inline float lightmap_texel_size = 4;
 
 using index_type = UnsignedInt; // widen (e.g. UnsignedInt) to raise the per-buffer cap
 
@@ -40,5 +45,6 @@ depths depth_quad(point L, point R, i32 depth_offset);
 
 vertexes make_vertexes(const quad& q, const texcoords& tc, const depths& d, Vector3 center = {});
 vertexes make_vertexes(const quad& q, const texcoords& tc, u32 depth, Vector3 center = {});
+void set_lightmap_sample_point(vertexes& v, Vector2 point);
 
 } // namespace floormat::Quads

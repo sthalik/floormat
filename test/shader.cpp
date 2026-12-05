@@ -204,9 +204,9 @@ void test_shader_lightmap_binding()
     const auto stats = tuc.stats();
     draw();
     fm_assert_equal(stats.cache_miss, tuc.stats().cache_miss);
-    S.set_lightmap(&lightmap);
+    S.set_lightmap(&lightmap, {{}, Vector2{1}});
     draw(&lightmap);
-    S.set_lightmap(nullptr);
+    S.set_lightmap(nullptr, {});
     draw();
     tuc.invalidate();
     draw();
@@ -226,9 +226,8 @@ Image2D draw_lightmap(lightmap_shader& L, chunk& c, Vector2 light_pos)
 
 Color4ub texel_at(const Image2D& img, Vector2 pos)
 {
-    // same mapping as lightmap_shader::add_segment(): the chunk at offset 0 sits iter_bounds() chunks in
-    const auto ns = (float)lightmap_shader::iter_bounds();
-    const auto t = Vector2i((pos + chunk_size<Vector2>*ns + half_tile<Vector2>) * Vector2(img.size()) / (chunk_size<Vector2>*2*ns));
+    const auto rect = lightmap_shader::covered_world_rect({});
+    const auto t = Vector2i((pos - rect.min()) * Vector2(img.size()) / rect.size());
     return img.pixels<Color4ub>()[(usize)t.y()][(usize)t.x()];
 }
 
