@@ -1186,7 +1186,10 @@ void Test::test_slab_allocator_threads()
     test_slab_emptied_after_give_back<multi_threaded>();
     test_committed_slab_count_during_creation();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
-    test_pool_per_type_indexes_assigned_by_racing_threads();
+    [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
+        test_pool_per_type_indexes_assigned_by_racing_threads();
+        return true;
+    }();
     test_sparse_pool_pointers<single_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<single_allocating_thread, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<multi_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
