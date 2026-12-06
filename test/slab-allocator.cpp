@@ -2106,24 +2106,41 @@ static_assert(has_array_size_class_indexes<default_resource, 16>());
 static_assert(has_array_size_class_indexes<slab::memory_resource<tag_size_classes, with_8_kib_slabs>, 1>());
 static_assert(has_array_size_class_indexes<slab::memory_resource<tag_size_classes, with_8_kib_slabs>, 16>());
 
-#ifdef _WIN32
-usize commit_charge()
+#if defined _WIN32 || defined __linux__
+struct memory_usage
 {
+    usize private_bytes = 0;
+    u32 num_regions = 0;
+};
+
+memory_usage process_memory_usage()
+{
+    memory_usage ret;
+#ifdef _WIN32
     PROCESS_MEMORY_COUNTERS_EX counters = {};
     fm_assert(GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
                                    sizeof counters));
-    return counters.PrivateUsage;
-}
-
-// Counts the regions of the address space that VirtualAlloc() and similar calls reserved, each as one allocation.
-u32 num_allocations()
-{
-    u32 n = 0;
+    ret.private_bytes = counters.PrivateUsage;
     MEMORY_BASIC_INFORMATION info;
     for (uptr address = 0; VirtualQuery((const void*)address, &info, sizeof info) == sizeof info;
          address = (uptr)info.BaseAddress + info.RegionSize)
-        n += info.State != MEM_FREE && info.BaseAddress == info.AllocationBase;
-    return n;
+        ret.num_regions += info.State != MEM_FREE && info.BaseAddress == info.AllocationBase;
+#else
+    std::FILE* const f = std::fopen("/proc/self/maps", "r");
+    fm_assert(f);
+    char line[4096], perms[5];
+    unsigned long start, end;
+    while (std::fgets(line, sizeof line, f))
+        if (std::sscanf(line, "%lx-%lx %4s", &start, &end, perms) == 3)
+        {
+            ret.num_regions++;
+            if (perms[0] == 'r' && perms[1] == 'w' && perms[3] == 'p')
+                ret.private_bytes += end - start;
+        }
+    fm_assert(!std::ferror(f));
+    std::fclose(f);
+#endif
+    return ret;
 }
 
 void test_pool_pointer_pages_committed_as_size_classes_get_used()
@@ -2135,10 +2152,10 @@ void test_pool_pointer_pages_committed_as_size_classes_get_used()
     constexpr u32 n = 16;
     const auto r = std::make_unique<R[]>(n);
     void* p[n];
-    const usize charge = commit_charge();
+    const usize charge = process_memory_usage().private_bytes;
     for (u32 i = 0; i < n; i++)
         p[i] = r[i].allocate<16, 16>();
-    fm_assert(commit_charge() < charge + n * (512 << 10));
+    fm_assert(process_memory_usage().private_bytes < charge + n * (512 << 10));
     for (u32 i = 0; i < n; i++)
         r[i].deallocate<16, 16>(p[i]);
 }
@@ -2149,7 +2166,7 @@ void test_pools_without_slabs_reserving_no_memory()
                                    slab::tunables{.buffer_source = slab::buffer_source::guard_pages}>;
     R r;
     u32 num_pools = 0, last_index = (u32)-1;
-    const u32 num_allocations_before = num_allocations();
+    const u32 num_regions_before = process_memory_usage().num_regions;
     // Pools of each alignment have indexes of their own, which grow with the bytes.
     [&]<usize... I>(std::index_sequence<I...>) {
         ([&] {
@@ -2163,7 +2180,7 @@ void test_pools_without_slabs_reserving_no_memory()
             }
         }(), ...);
     }(std::make_index_sequence<10>{});
-    fm_assert(num_pools >= 64 && num_allocations() < num_allocations_before + num_pools / 4);
+    fm_assert(num_pools >= 64 && process_memory_usage().num_regions < num_regions_before + num_pools / 4);
 }
 #endif
 
@@ -2983,7 +3000,7 @@ void Test::test_slab_allocator()
     test_operator_new_large_buffers<single_allocating_thread, 8192>();
     test_operator_new_large_buffers<multi_threaded, 1>();
     test_operator_new_large_buffers<multi_threaded, 8192>();
-#ifdef _WIN32
+#if defined _WIN32 || defined __linux__
     test_pool_pointer_pages_committed_as_size_classes_get_used();
     test_pools_without_slabs_reserving_no_memory();
 #endif
