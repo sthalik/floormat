@@ -663,7 +663,8 @@ template<usize Align>
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
         u32 old;
-        fm_debug3_assert(!_arena.base || (uptr)p - (uptr)_arena.base >= _arena.arena_reservation_bytes);
+        fm_debug3_assert(atomic_load(&_arena.reservation_state, memory_order::acquire) != 2 ||
+                         (uptr)p - (uptr)_arena.base >= _arena.arena_reservation_bytes);
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
             old = _num_allocated_large_buffers--;
         else

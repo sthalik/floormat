@@ -36,6 +36,7 @@ struct tag_concurrent_reclamation;
 struct tag_array_extent_sizes;
 struct tag_fitting_free_extents_at_capacity;
 struct tag_committed_slab_count_during_creation;
+struct tag_large_array_deallocated_during_first_slab_creation;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 template<u32 I> struct sparse_pool_object { u64 words[2]; };
@@ -1084,6 +1085,32 @@ void test_sparse_pool_pointers(std::integer_sequence<u32, I...>)
     }
 }
 
+template<slab::thread_model Model>
+void test_large_array_deallocated_during_first_slab_creation()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
+                                       .max_slab_bytes = 8192, .max_first_slab_bytes = 8192,
+                                       .max_array_extent_bytes = 8192,
+                                       .bytes_until_superpages = slab::tunables::no_superpages,
+                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_large_array_deallocated_during_first_slab_creation, settings>;
+    for (u32 round = 0; round < 127; round++)
+    {
+        R r;
+        void* const p = r.template allocate_array<16>(16384);
+        void* q = nullptr;
+        run_threads<2>([&](u32 t) {
+            if (t == 0)
+                q = r.template allocate<16, 16>();
+            else
+                r.template deallocate_array<16>(p, 16384);
+        });
+        r.template deallocate<16, 16>(q);
+        fm_assert(r.num_allocated_large_buffers() == 0);
+        fm_assert((r.template num_allocated_buffers<16, 16>() == 0));
+    }
+}
+
 void test_pool_per_type_indexes_assigned_by_racing_threads()
 {
     constexpr u32 num_racing_threads = 7, num_types = 256;
@@ -1186,6 +1213,8 @@ void Test::test_slab_allocator_threads()
     test_slab_emptied_after_give_back<multi_threaded>();
     test_committed_slab_count_during_creation();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
+    test_large_array_deallocated_during_first_slab_creation<single_allocating_thread>();
+    test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
         test_pool_per_type_indexes_assigned_by_racing_threads();
         return true;
