@@ -110,6 +110,7 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
     if (P.is_deallocation_lock_free())
         D[slab].first_buffer_offset = (u32)-1;
+    clear_bit_with_summaries(s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
     set_bit_with_summaries(s, s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
     s.num_given_back_slabs++;
 }
