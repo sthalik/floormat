@@ -3005,7 +3005,9 @@ void Test::test_slab_allocator()
     test_release_unused_memory<single_allocating_thread>();
     test_release_unused_memory<multi_threaded>();
     test_decommitted_free_extents<single_threaded, false>();
+    test_decommitted_free_extents<single_threaded, true>();
     test_decommitted_free_extents<single_allocating_thread, false>();
+    test_decommitted_free_extents<single_allocating_thread, true>();
     test_decommitted_free_extents<multi_threaded, false>();
     test_decommitted_free_extents<multi_threaded, true>();
 #endif
@@ -3056,6 +3058,7 @@ void Test::test_slab_allocator()
     test_pool_per_type_index_used_by_second_resource(std::make_integer_sequence<u32, 16>{});
     test_std_allocator_objects_at_each_bitmap_word_count<single_threaded>(std::make_index_sequence<7>{});
     test_std_allocator_objects_at_each_bitmap_word_count<single_allocating_thread>(std::make_index_sequence<7>{});
+    test_std_allocator_objects_at_each_bitmap_word_count<multi_threaded>(std::make_index_sequence<7>{});
     test_buffer_index_from_multiplier<slab::tunables{}>();
     test_buffer_index_from_multiplier<slab::tunables{.max_slab_bytes = 2 << 20}>();
     test_slab_global_std_allocator();
