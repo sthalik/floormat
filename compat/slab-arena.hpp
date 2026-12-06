@@ -39,7 +39,7 @@ struct tunables
     u32 bytes_until_superpages = 1 << 20;
     slab::thread_model thread_model = slab::thread_model::single_threaded;
     bool is_slab_of_last_deallocation_cached = true;
-    slab::buffer_source buffer_source = fm_ASAN ? slab::buffer_source::operator_new : slab::buffer_source::slabs;
+    slab::buffer_source buffer_source = fm_LSAN ? slab::buffer_source::operator_new : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
     // When true, a pool gives back each empty slab but one as soon as it empties. The arena takes back the rest
     // before it grows.

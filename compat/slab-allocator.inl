@@ -11,6 +11,9 @@
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
 #endif
+#if fm_LSAN
+#include <sanitizer/lsan_interface.h>
+#endif
 
 namespace floormat::slab::detail {
 
@@ -252,6 +255,11 @@ memory_resource<Tag, Tunables>::~memory_resource() noexcept
 {
     fm_assert(_arena.num_allocated_array_extents == 0 && _num_allocated_large_buffers == 0);
     for_each_pool([](pool_type* pool) { detail::destroy_pool(pool); });
+#if fm_LSAN
+    if constexpr (!has_slabs)
+        if (_pools)
+            __lsan_unregister_root_region(_pool_pointer_memory.data(), _pool_pointer_memory.size());
+#endif
 }
 
 template<typename Tag, tunables Tunables>
@@ -362,6 +370,11 @@ uptr* memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
     if (!_pools)
     {
         _pool_pointer_memory.reserve(num_pool_pointers * sizeof(uptr));
+#if fm_LSAN
+        // LeakSanitizer doesn't scan mmap'd memory, and without slabs only this mapping points to the pools.
+        if constexpr (!has_slabs)
+            __lsan_register_root_region(_pool_pointer_memory.data(), _pool_pointer_memory.size());
+#endif
         if constexpr (is_multi_threaded)
             atomic_store(&_pools, (uptr)_pool_pointer_memory.data(), memory_order::release);
         else
