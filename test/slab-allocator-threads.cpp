@@ -37,6 +37,7 @@ struct tag_array_extent_sizes;
 struct tag_fitting_free_extents_at_capacity;
 struct tag_committed_slab_count_during_creation;
 struct tag_large_array_deallocated_during_first_slab_creation;
+struct tag_concurrent_maintenance;
 
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 template<u32 I> struct sparse_pool_object { u64 words[2]; };
@@ -1145,6 +1146,39 @@ void test_pool_per_type_indexes_assigned_by_racing_threads()
     }
 }
 
+template<slab::thread_model Model, u32 Size, bool GiveBack>
+void test_concurrent_maintenance()
+{
+    constexpr slab::tunables settings{.bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = GiveBack};
+    using R = slab::memory_resource<tag_concurrent_maintenance, settings>;
+    constexpr u32 n = 16384, num_deallocating_threads = 4;
+    for (u32 round = 0; round < 7; round++)
+    {
+        R r;
+        Array<void*> p{NoInit, n};
+        for (void*& x : p)
+            x = r.template allocate<Size, 16>();
+        run_threads<8>([&](u32 t) {
+            if (t < num_deallocating_threads)
+                for (u32 i = t; i < n; i += num_deallocating_threads)
+                    r.template deallocate<Size, 16>(p[i]);
+            else
+                for (u32 i = 0; i < 127; i++)
+                    if (t < 6)
+                        r.release_unused_memory();
+                    else if (t == 6)
+                        fm_assert((r.template num_allocated_buffers<Size, 16>() <= n));
+                    else
+                        fm_assert((r.template num_committed_slabs<Size, 16>() <= n));
+        });
+        fm_assert((r.template num_allocated_buffers<Size, 16>() == 0));
+        r.release_unused_memory();
+        fm_assert((r.template num_committed_slabs<Size, 16>() == 0));
+    }
+}
+
 template<slab::thread_model Model>
 [[maybe_unused]] void test_two_threads_allocating_at_once()
 {
@@ -1180,6 +1214,14 @@ void Test::test_slab_allocator_threads()
     test_multi_threaded();
     test_threads_creating_and_reclaiming_slabs();
     test_concurrent_reclamation();
+    test_concurrent_maintenance<single_allocating_thread, 16, false>();
+    test_concurrent_maintenance<single_allocating_thread, 16, true>();
+    test_concurrent_maintenance<single_allocating_thread, 1024, false>();
+    test_concurrent_maintenance<single_allocating_thread, 1024, true>();
+    test_concurrent_maintenance<multi_threaded, 16, false>();
+    test_concurrent_maintenance<multi_threaded, 16, true>();
+    test_concurrent_maintenance<multi_threaded, 1024, false>();
+    test_concurrent_maintenance<multi_threaded, 1024, true>();
     test_deallocating_while_allocating<single_allocating_thread, true>();
     test_deallocating_while_allocating<single_allocating_thread, false>();
     test_deallocating_while_allocating<multi_threaded, true>();

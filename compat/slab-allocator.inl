@@ -688,8 +688,18 @@ template<usize Align>
 }
 
 template<typename Tag, tunables Tunables>
+auto memory_resource<Tag, Tunables>::lock_maintenance() noexcept
+{
+    if constexpr (Tunables.thread_model == thread_model::single_allocating_thread)
+        return Locker{_maintenance_mutex};
+    else
+        return detail::null_mutex{};
+}
+
+template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
 {
+    [[maybe_unused]] const auto maintenance_lock = lock_maintenance();
     [[maybe_unused]] const auto collision_check = check_thread_collision<true>();
     if constexpr (has_slabs)
         detail::release_unused_memory(_arena);
@@ -699,6 +709,7 @@ template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 {
+    [[maybe_unused]] const auto maintenance_lock = lock_maintenance();
     constexpr u32 index = size_class_index(Size, Align);
     static_assert(index != (u32)-1);
     constexpr auto& P = pool_constants<Size, Align>;
@@ -722,6 +733,7 @@ template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has_slabs)
 {
+    [[maybe_unused]] const auto maintenance_lock = lock_maintenance();
     constexpr u32 index = size_class_index(Size, Align);
     static_assert(index != (u32)-1);
     constexpr auto& P = pool_constants<Size, Align>;

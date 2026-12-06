@@ -361,8 +361,11 @@ class memory_resource final
     // Outside multi_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // allocate() or allocate_array(), or under single_threaded deallocate() or deallocate_array().
     template<bool IsAllocating> auto check_thread_collision() noexcept;
+    auto lock_maintenance() noexcept;
 
     detail::arena _arena{Tunables};
+    [[fm_no_unique_address]] std::conditional_t<Tunables.thread_model == thread_model::single_allocating_thread,
+                                            Spinlock, detail::null_mutex> _maintenance_mutex;
     // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
     // one per pool_per_type_index value. Each is 0 before its pool's creation, once its page is committed.
     uptr _pools = 0;
