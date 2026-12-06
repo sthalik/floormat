@@ -331,6 +331,17 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES)
         install(TARGETS benchmark RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
     endfunction()
 
+    function(fm_add_hwy)
+        add_library(hwy INTERFACE)
+        if(FLOORMAT_SUBMODULE-HWY)
+            # LINK_ONLY keeps floormat-hwy's definitions out of libjxl, which sets its own HWY_DISABLED_TARGETS.
+            target_include_directories(hwy SYSTEM INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/highway")
+            target_link_libraries(hwy INTERFACE $<LINK_ONLY:floormat-hwy>)
+        else()
+            target_link_libraries(hwy INTERFACE hwy::hwy)
+        endif()
+    endfunction()
+
     function(fm_add_libjxl)
         sets(BOOL
              BUILD_TESTING                  OFF
@@ -355,15 +366,12 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES)
             cmake_policy(SET CMP0218 OLD)
         endif()
         set(CMAKE_WARN_DEPRECATED OFF) # still needed even with cmake_diagnostic()
-        add_library(hwy INTERFACE)
-        if(FLOORMAT_SUBMODULE-HWY)
-            # LINK_ONLY keeps floormat-hwy's definitions out of libjxl, which sets its own HWY_DISABLED_TARGETS.
-            target_include_directories(hwy SYSTEM INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/highway")
-            target_link_libraries(hwy INTERFACE $<LINK_ONLY:floormat-hwy>)
-        else()
-            target_link_libraries(hwy INTERFACE hwy::hwy)
-        endif()
         add_subdirectory(libjxl SYSTEM)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x86|i[3-6]86)$"
+           AND CMAKE_SIZEOF_VOID_P EQUAL 4
+           AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_definitions(jxl_cms PRIVATE SKCMS_HAS_MUSTTAIL=0)
+        endif()
     endfunction()
 
     fm_run_hook(fm-userconfig-external)
@@ -383,6 +391,7 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES)
         else()
             set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti")
         endif()
+        fm_add_hwy()
         if(FLOORMAT_SUBMODULE-JXL)
             fm_add_libjxl()
         endif()

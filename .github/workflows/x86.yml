@@ -1,0 +1,52 @@
+name: i686
+
+on:
+  push:
+    branches: [master, wip]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+
+    steps:
+    - name: Initialize environment
+      run: echo "SYSROOT=$RUNNER_TEMP/i386-root" >> "$GITHUB_ENV"
+
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+        persist-credentials: false
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get -q=2 update
+        sudo apt-get -q -y install mmdebstrap debian-archive-keyring systemd-container
+        sudo mmdebstrap --arch=i386 --variant=minbase \
+          --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
+          --include="g++,gdb,cmake,ninja-build,pkgconf,libsdl2-dev,libgl-dev,libglx-dev,xorg-dev,libc6-dbg" \
+          testing "$SYSROOT" http://deb.debian.org/debian
+
+    - name: Configure
+      run: |
+        sudo systemd-nspawn --quiet --register=no --as-pid2 --personality=x86 --resolv-conf=off \
+          -D "$SYSROOT" --bind="${{ github.workspace }}:/src" --chdir=/src \
+          -E FLOORMAT_NO_USERCONFIG=1 -E CFLAGS=-g1 -E CXXFLAGS=-g1 \
+          -- cmake -G Ninja -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build
+      run: |
+        sudo systemd-nspawn --quiet --register=no --as-pid2 --personality=x86 --resolv-conf=off \
+          -D "$SYSROOT" --bind="${{ github.workspace }}:/src" --chdir=/src \
+          -- cmake --build /src/build --target install
+
+    - name: Test without a GL context
+      run: |
+        sudo systemd-nspawn --quiet --register=no --as-pid2 --personality=x86 --resolv-conf=off \
+          -D "$SYSROOT" --bind="${{ github.workspace }}:/src" --chdir=/src/build/install \
+          -E MAGNUM_LOG=verbose -E LD_LIBRARY_PATH=/src/build/install/lib \
+          -- gdb -q -batch -x /src/.github/gdbscript.py --args bin/floormat-test --no-gl
+      timeout-minutes: 45
