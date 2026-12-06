@@ -157,7 +157,7 @@ void test_neighbor_dirty()
 
     const auto pass_gen = n.pass_gen();
     const auto gen0 = n.pass_gen_without_marking_grids();
-    auto h = w.make_object<hole>(w.make_id(), global_coords{C, {8, 8}}, hole_proto{});
+    auto h = w.make_object<hole>(w.make_id(), global_coords{C, {15, 8}}, hole_proto{});
     fm_assert(n.is_passability_modified());
     fm_assert_not_equal(gen0, n.pass_gen_without_marking_grids());
 
@@ -170,6 +170,65 @@ void test_neighbor_dirty()
     fm_assert(n.is_passability_modified());
     fm_assert_not_equal(gen1, n.pass_gen_without_marking_grids());
     fm_assert_equal(pass_gen, n.pass_gen());
+}
+
+// Bit i is set when world::neighbor_offsets[i] satisfies pred.
+template<typename F> u32 neighbor_bits(F&& pred)
+{
+    u32 ret = 0;
+    for (auto i = 0u; i < world::neighbor_offsets.size(); i++)
+        if (pred(Vector2i(world::neighbor_offsets[i])))
+            ret |= 1u << i;
+    return ret;
+}
+
+// Bit i is set when the neighbor of C at world::neighbor_offsets[i] has is_passability_modified().
+u32 marked_neighbor_bits(world& w, chunk_coords_ C)
+{
+    const auto neighbors = w.neighbors(C);
+    u32 ret = 0;
+    for (auto i = 0u; i < neighbors.size(); i++)
+        if (neighbors[i]->is_passability_modified())
+            ret |= 1u << i;
+    return ret;
+}
+
+void test_neighbors_marked_by_hole_rect()
+{
+    auto w = world();
+    constexpr chunk_coords_ C{0, 0, 0};
+    for (i16 j = -1; j <= 1; j++)
+        for (i16 i = -1; i <= 1; i++)
+            (void)w[chunk_coords_{i, j, 0}];
+    const auto marked_after = [&](auto&& change) {
+        w[C].ensure_passability();
+        for (auto* n : w.neighbors(C))
+            n->ensure_passability();
+        change();
+        fm_assert(w[C].is_passability_modified());
+        return marked_neighbor_bits(w, C);
+    };
+    const auto east = neighbor_bits([](Vector2i off) { return off == Vector2i{1, 0}; });
+    const auto north_west = neighbor_bits([](Vector2i off) { return off.x() <= 0 && off.y() <= 0; });
+
+    // A neighbor's colliders end less than 0x100 px past it, so a 64 px hole on C's middle tile reaches none.
+    bptr<hole> h;
+    fm_assert_equal(0u, marked_after([&] {
+        h = w.make_object<hole>(w.make_id(), global_coords{C, {8, 8}}, hole_proto{});
+    }));
+    fm_assert_equal(0u, marked_after([&] { h->set_enabled(false); }));
+    fm_assert_equal(0u, marked_after([&] { h->set_height(10); }));
+
+    const auto teleport = [&](local_coords pos) {
+        auto i = h->index();
+        h->teleport_to(i, global_coords{C, pos}, {}, rotation_COUNT);
+    };
+    fm_assert_equal(east, marked_after([&] { teleport({15, 8}); }));
+    fm_assert_equal(east, marked_after([&] { teleport({8, 8}); }));
+    fm_assert_equal(east, marked_after([&] { h->set_bbox({}, {127, 0}, {255, 64}, h->pass); }));
+    fm_assert_equal(east, marked_after([&] { h->set_bbox({}, {}, Vector2ub(tile_size_xy), h->pass); }));
+    fm_assert_equal(north_west, marked_after([&] { teleport({0, 0}); }));
+    fm_assert_equal(north_west, marked_after([&] { w[C].remove_object(*h, h->index()); }));
 }
 
 } // namespace
@@ -257,6 +316,7 @@ void Test::test_hole()
     test3();
     test_degenerate();
     test_neighbor_dirty();
+    test_neighbors_marked_by_hole_rect();
 
     using namespace Run;
 

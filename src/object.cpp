@@ -306,7 +306,7 @@ void object::set_bbox(Vector2b offset_, Vector2b bb_offset_, Vector2ub bb_size_,
     set_bbox_(offset_, bb_offset_, bb_size_, pass_);
     const bool b = c->_bbox_for_scenery(*this, bb);
     if (upd_pass)
-        mark_modified_with_neighbors();
+        static_cast<hole&>(*this).mark_modified_with_neighbors(bb0.pos);
     else if (Search::is_dynamic_object(*this))
     {
         c->mark_objects_modified();

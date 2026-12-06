@@ -354,7 +354,7 @@ void chunk::_replace_bbox_static(const bptr<object>& e, const bbox& x0, const bb
     if (b0 != b || b && x0 != x)
     {
         if (e->updates_passability())
-            e->mark_modified_with_neighbors();
+            static_cast<hole&>(*e).mark_modified_with_neighbors(x0.pos);
         else
             _replace_bbox_static_in_place(x0, x, b0, b);
     }

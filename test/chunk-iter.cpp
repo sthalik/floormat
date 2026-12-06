@@ -201,7 +201,7 @@ void test_member_pointer_visitors()
     const auto ch = chunk_coords_{0, 0, 0}, ch2 = chunk_coords_{1, 0, 0};
     chunk& c = Test::make_test_chunk(w, ch);
     chunk& c2 = w[ch2];
-    w.make_object<hole>(w.make_id(), {ch, {1, 1}}, hole_proto{});
+    w.make_object<hole>(w.make_id(), {ch, {15, 1}}, hole_proto{});
     const auto gen = c2.pass_gen_without_marking_grids();
     c.objects().visit<hole>(&object::mark_modified_with_neighbors);
     fm_assert(c2.pass_gen_without_marking_grids() != gen);
