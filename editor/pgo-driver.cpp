@@ -44,6 +44,7 @@
 #include "shaders/lightmap.hpp"
 #include <mg/Image.h>
 #include <mg/PixelFormat.h>
+#include <mg/Renderer.h>
 #include <mg/BatchFunctions.h>
 #include <mg/Functions.h>
 #include <mg/ImGuiIntegration/Integration.h>
@@ -54,6 +55,7 @@
 #include "compat/enum-bitset.hpp"
 #include "compat/enumerate.hpp"
 #include "compat/function-view.hpp"
+#include "compat/hash.hpp"
 #include "compat/pairwise.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/nanosecond.inl"
@@ -118,6 +120,7 @@ ArrayView<const pgo::scene> app::scenes() noexcept
         FM_SCENE(scene_object_ids, profile),
         FM_SCENE(scene_grids, profile),
         FM_SCENE(scene_lightmap, profile),
+        FM_SCENE(scene_window_sized_lightmap, profile),
         FM_SCENE(scene_cover, profile),
         FM_SCENE(scene_cover_ai, coverage),
         FM_SCENE(scene_cover_ai_map, coverage),
@@ -1934,6 +1937,57 @@ task app::scene_lightmap()
     tested_light_chunk = {};
 
     fm_debug("lightmap: %u chunks tested, %u frames each", tested, light_frames);
+}
+
+// Measures frame time over the lightmap world with "Show lightmap" off, then on.
+// The window size, from --geometry, sets the lightmap's size.
+task app::scene_window_sized_lightmap()
+{
+    constexpr u32 num_camera_positions = 9, frames_per_position = 16, short_frames_per_position = 1;
+    const auto frames = pgo_driver_use_short_scenes() ? short_frames_per_position : frames_per_position;
+
+    fm_assert(!_render_lightmap);
+    populate_scene_lightmap();
+    // Keeps do_lightmap_test() from computing the 1024x1024 lightmap every frame.
+    tested_light_chunk = {};
+
+    // One frame per position first, so the timed frames find every chunk's mesh built.
+    for (auto n = 0u; n < num_camera_positions; n++)
+    {
+        center_camera_on(lightmap_light(n));
+        co_yield {};
+    }
+
+    double ms_per_frame[2];
+    for (auto is_lightmap_on : { false, true })
+    {
+        if (is_lightmap_on)
+            do_key(key_render_lightmap);
+        GL::Renderer::finish();
+        const auto t0 = Time::now();
+        for (auto n = 0u; n < num_camera_positions; n++)
+        {
+            center_camera_on(lightmap_light(n));
+            co_yield {frames};
+        }
+        GL::Renderer::finish();
+        ms_per_frame[is_lightmap_on] = (double)Time::to_milliseconds(Time::now() - t0) / (num_camera_positions * frames);
+    }
+
+    const auto img = M->lightmap_shader().window_sized_accum_texture().image(0, {PixelFormat::RGBA8Unorm});
+    const auto data = img.data();
+    u64 sum = 0;
+    for (auto i = 0uz; i + 3 < data.size(); i += 4)
+        sum += Math::max({(u32)(u8)data[i], (u32)(u8)data[i+1], (u32)(u8)data[i+2]});
+    const auto mean = (double)sum / (double)(data.size()/4);
+    fm_debug("window-sized-lightmap: %dx%d lightmap, mean %.1f, hash %016llx, %u frames, off %.3f ms/frame, "
+             "on %.3f ms/frame", img.size().x(), img.size().y(), mean,
+             (unsigned long long)hash_buf(data.data(), data.size()), num_camera_positions * frames,
+             ms_per_frame[0], ms_per_frame[1]);
+    fm_assert(mean > 1);
+
+    do_key(key_render_lightmap);
+    fm_assert(!_render_lightmap);
 }
 
 

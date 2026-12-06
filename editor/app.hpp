@@ -249,6 +249,7 @@ private:
     pgo::task scene_maze_test();
     pgo::task scene_grids();
     pgo::task scene_lightmap();
+    pgo::task scene_window_sized_lightmap();
     pgo::task scene_cover();
     pgo::task scene_cover_ai();
     pgo::task scene_cover_ai_map();
