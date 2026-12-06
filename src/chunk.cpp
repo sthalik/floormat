@@ -70,11 +70,16 @@ void chunk::mark_ground_modified() noexcept
 
 void chunk::mark_walls_modified() noexcept
 {
+    mark_wall_mesh_modified();
+    _maybe_empty = true;
+    mark_passability_modified();
+}
+
+void chunk::mark_wall_mesh_modified() noexcept
+{
     if (!_walls_modified && is_log_verbose()) [[unlikely]]
         fm_debug("wall reload %zu", ++_reload_no_);
     _walls_modified = true;
-    _maybe_empty = true;
-    mark_passability_modified();
 }
 
 void chunk::mark_scenery_modified() noexcept

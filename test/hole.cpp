@@ -8,6 +8,7 @@
 #include "src/tile-image.hpp"
 #include "src/hole.hpp"
 #include "src/hole-cut.hpp"
+#include "src/spritebatch.hpp"
 #include "src/world.hpp"
 #include "loader/loader.hpp"
 
@@ -182,13 +183,14 @@ template<typename F> u32 neighbor_bits(F&& pred)
     return ret;
 }
 
-// Bit i is set when the neighbor of C at world::neighbor_offsets[i] has is_passability_modified().
-u32 marked_neighbor_bits(world& w, chunk_coords_ C)
+// Bit i is set when the neighbor of C at world::neighbor_offsets[i] returns true from is_marked.
+u32 marked_neighbor_bits(world& w, chunk_coords_ C,
+                         bool (chunk::*is_marked)() const noexcept = &chunk::is_passability_modified)
 {
     const auto neighbors = w.neighbors(C);
     u32 ret = 0;
     for (auto i = 0u; i < neighbors.size(); i++)
-        if (neighbors[i]->is_passability_modified())
+        if ((neighbors[i]->*is_marked)())
             ret |= 1u << i;
     return ret;
 }
@@ -217,7 +219,6 @@ void test_neighbors_marked_by_hole_rect()
         h = w.make_object<hole>(w.make_id(), global_coords{C, {8, 8}}, hole_proto{});
     }));
     fm_assert_equal(0u, marked_after([&] { h->set_enabled(false); }));
-    fm_assert_equal(0u, marked_after([&] { h->set_height(10); }));
 
     const auto teleport = [&](local_coords pos) {
         auto i = h->index();
@@ -229,6 +230,35 @@ void test_neighbors_marked_by_hole_rect()
     fm_assert_equal(east, marked_after([&] { h->set_bbox({}, {}, Vector2ub(tile_size_xy), h->pass); }));
     fm_assert_equal(north_west, marked_after([&] { teleport({0, 0}); }));
     fm_assert_equal(north_west, marked_after([&] { w[C].remove_object(*h, h->index()); }));
+}
+
+void test_height_change_marks_only_wall_meshes()
+{
+    auto w = world();
+    constexpr chunk_coords_ C{0, 0, 0};
+    for (i16 j = -1; j <= 1; j++)
+        for (i16 i = -1; i <= 1; i++)
+            w[chunk_coords_{i, j, 0}].ensure_alloc_walls();
+    const auto h = w.make_object<hole>(w.make_id(), global_coords{C, {15, 8}}, hole_proto{});
+    const auto east = neighbor_bits([](Vector2i off) { return off == Vector2i{1, 0}; });
+    SpriteBatch sb;
+
+    for (auto change : { +[](hole& x) { x.set_height(10); }, +[](hole& x) { x.set_z_offset(20); } })
+    {
+        for (i16 j = -1; j <= 1; j++)
+            for (i16 i = -1; i <= 1; i++)
+                w[chunk_coords_{i, j, 0}].ensure_passability();
+        for (i16 j = -1; j <= 1; j++)
+            for (i16 i = -1; i <= 1; i++)
+                w[chunk_coords_{i, j, 0}].ensure_wall_mesh(sb);
+        const auto pass_gen = w.max_pass_gen(C, 1);
+        change(*h);
+        fm_assert(w[C].are_walls_modified());
+        fm_assert_equal(east, marked_neighbor_bits(w, C, &chunk::are_walls_modified));
+        fm_assert(!w[C].is_passability_modified());
+        fm_assert_equal(0u, marked_neighbor_bits(w, C));
+        fm_assert_equal(pass_gen, w.max_pass_gen(C, 1));
+    }
 }
 
 } // namespace
@@ -317,6 +347,7 @@ void Test::test_hole()
     test_degenerate();
     test_neighbor_dirty();
     test_neighbors_marked_by_hole_rect();
+    test_height_change_marks_only_wall_meshes();
 
     using namespace Run;
 

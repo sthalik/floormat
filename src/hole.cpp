@@ -73,23 +73,40 @@ void hole::mark_modified_with_neighbors()
     mark_modified_with_neighbors(Range2Di{min, max});
 }
 
-void hole::mark_modified_with_neighbors(Range2Di old_rect)
+namespace {
+
+void mark_neighbors(chunk& c, Range2Di rect, Range2Di old_rect, void (chunk::*mark_neighbor)() noexcept)
 {
-    //c->mark_ground_modified(); // todo!
-    const auto [min, max] = scenery_tile(coord.local(), offset, bbox_offset, bbox_size);
     constexpr auto bounds = chunk_collision_bounds<Range2Di>;
-    const auto neighbors = c->world().neighbors(c->coord());
+    const auto neighbors = c.world().neighbors(c.coord());
     for (auto [nb, off] : zip(neighbors, world::neighbor_offsets))
     {
         // add_holes_from_chunk() adds the hole to nb's hole_rtree() only when this holds. A rect failing it
         // overlaps none of nb's colliders, as long as they lie inside chunk_collision_bounds.
         const auto neighbor_origin = Vector2i(off) * chunk_size<Vector2i>;
-        if (nb && (rect_intersects(min - neighbor_origin, max - neighbor_origin, bounds.min(), bounds.max()) ||
+        if (nb && (rect_intersects(rect.min() - neighbor_origin, rect.max() - neighbor_origin,
+                                   bounds.min(), bounds.max()) ||
                    rect_intersects(old_rect.min() - neighbor_origin, old_rect.max() - neighbor_origin,
                                    bounds.min(), bounds.max())))
-            nb->mark_modified_by_neighbor();
+            (nb->*mark_neighbor)();
     }
+}
+
+} // namespace
+
+void hole::mark_modified_with_neighbors(Range2Di old_rect)
+{
+    //c->mark_ground_modified(); // todo!
+    const auto [min, max] = scenery_tile(coord.local(), offset, bbox_offset, bbox_size);
+    mark_neighbors(*c, Range2Di{min, max}, old_rect, &chunk::mark_modified_by_neighbor);
     c->mark_walls_modified();
+}
+
+void hole::mark_wall_mesh_modified_with_neighbors()
+{
+    const auto [min, max] = scenery_tile(coord.local(), offset, bbox_offset, bbox_size);
+    mark_neighbors(*c, Range2Di{min, max}, Range2Di{min, max}, &chunk::mark_wall_mesh_modified);
+    c->mark_wall_mesh_modified();
 }
 
 i32 hole::depth_offset() const
@@ -102,7 +119,7 @@ void hole::set_height(u8 heightʹ)
     if (height != heightʹ)
     {
         non_const(height) = heightʹ;
-        mark_modified_with_neighbors();
+        mark_wall_mesh_modified_with_neighbors();
     }
 }
 
@@ -111,7 +128,7 @@ void hole::set_z_offset(u8 z)
     if (z_offset != z)
     {
         non_const(z_offset) = z;
-        mark_modified_with_neighbors();
+        mark_wall_mesh_modified_with_neighbors();
     }
 }
 
