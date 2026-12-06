@@ -253,23 +253,8 @@ lightmap_shader::lightmap_shader(texture_unit_cache& tuc) : tuc{tuc}
 
 void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
 {
-    float range = 0;
-
     fm_assert(light.falloff < light_falloff::COUNT);
-    switch (light.falloff)
-    {
-    case light_falloff::COUNT: std::unreachable();
-    case light_falloff::constant:
-        range = TILE_MAX_DIM;
-        break;
-    case light_falloff::linear:
-    case light_falloff::quadratic:
-        range = light.dist;
-        break;
-    }
-
-    range *= tile_size<float>;
-    range = std::fmax(0.f, range);
+    const auto range = std::fmax(0.f, light.dist * tile_size<float>);
 
     const auto center = light.center + neighbor_offset * chunk_size<Vector2>;
 
