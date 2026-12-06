@@ -41,6 +41,11 @@ float distance_to_segment(vec2 p, vec2 a, vec2 b) {
 
 void main() {
     v_offset_from_light = vec2(0);
+    // Every enabled clip distance must be written, and only shadow mode clips.
+    gl_ClipDistance[0] = 1.0;
+    gl_ClipDistance[1] = 1.0;
+    gl_ClipDistance[2] = 1.0;
+    gl_ClipDistance[3] = 1.0;
 
     if (mode == 0u &&
         distance_to_segment(light_center, a_segment.xy, a_segment.zw) > max(range, radius) + 1.0)
@@ -81,6 +86,18 @@ void main() {
 
         vec2 offset_a = vec2(-lr,  lr) * normalize(delta_a).yx;
         vec2 offset_b = vec2( lr, -lr) * normalize(delta_b).yx;
+
+        // Quads without area are dropped. With the light on the segment, clipping between opposite far vertices
+        // gives a direction set by rounding error. With it at an endpoint, that far vertex has no direction.
+        vec2 far_a = delta_a - offset_a, far_b = delta_b - offset_b;
+        if (endpoint_a == light_center || endpoint_b == light_center ||
+            dot(far_a, far_b) < 0.0 &&
+            abs(far_a.x * far_b.y - far_a.y * far_b.x) < 1e-5 * length(far_a) * length(far_b))
+        {
+            gl_Position = vec4(2, 2, 0, 1);
+            return;
+        }
+
         vec2 offset   = mix(offset_a, offset_b, a_shadow_coord.x);
 
         // project: w=1 for near vertices, w=0 for far (projected to infinity)
@@ -105,6 +122,13 @@ void main() {
 
         v_proj_pos = vec3(proj_pos_2d, w * light_penetration);
         v_endpoints = vec4(endpoint_a, endpoint_b) / light_penetration;
+
+        // The light pass reads the shadow mask only inside the light's range square.
+        vec2 from_light = proj_pos_2d - light_center * w;
+        gl_ClipDistance[0] = range * w - from_light.x;
+        gl_ClipDistance[1] = range * w + from_light.x;
+        gl_ClipDistance[2] = range * w - from_light.y;
+        gl_ClipDistance[3] = range * w + from_light.y;
 
         // world_to_clip is affine, so the far vertices stay at infinity.
         gl_Position = vec4((world_to_clip * vec3(proj_pos_2d, w)).xy, 0, w);

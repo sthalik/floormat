@@ -308,6 +308,43 @@ void test_lightmap_wall_doorway()
     GL::defaultFramebuffer.bind();
 }
 
+void test_lightmap_light_at_occluder_corner()
+{
+    GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
+    GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
+    GL::Renderer::enable(GL::Renderer::Feature::Blending);
+
+    texture_unit_cache tuc;
+    lightmap_shader L{tuc};
+
+    auto w = world();
+    auto proto = scenery_proto(loader.scenery("table0"));
+    proto.offset = {};
+    proto.bbox_offset = {};
+    proto.bbox_size = Vector2ub(tile_size_xy/2);
+    proto.pass = pass_mode::blocked;
+    // The light sits on a corner of the box. The two segments ending there cast no shadow, and lightmap.frag
+    // zeroes the shadow of the other two because they face away from the light.
+    const auto light_pos = Vector2(8, 8) * TILE_SIZE2 - Vector2(proto.bbox_size)/2;
+    w.make_scenery(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
+    const auto img = draw_lightmap(L, w[chunk_coords_{0, 0, 0}], light_pos);
+
+    constexpr float range = TILE_MAX_DIM * tile_size_xy;
+    const auto rect = lightmap_shader::covered_world_rect({});
+    const auto texel_size = rect.size() / Vector2(img.size());
+    const auto pixels = img.pixels<Color4ub>();
+    for (auto j = 0u; j < (u32)img.size().y(); j++)
+        for (auto i = 0u; i < (u32)img.size().x(); i++)
+        {
+            const auto offset_from_light = rect.min() + (Vector2(Vector2ui{i, j}) + Vector2{.5f}) * texel_size - light_pos;
+            if (offset_from_light.length() < range - 2*texel_size.x())
+                fm_assert_equal(Color4ub{255}, pixels[j][i]);
+        }
+
+    GL::Renderer::disable(GL::Renderer::Feature::Blending);
+    GL::defaultFramebuffer.bind();
+}
+
 void test_lightmap_window_sized_doorway()
 {
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
@@ -397,6 +434,7 @@ void test_shader()
     test_tuc_eviction();
     test_lightmap_object_shadows();
     test_lightmap_wall_doorway();
+    test_lightmap_light_at_occluder_corner();
     test_lightmap_window_sized_doorway();
 }
 
