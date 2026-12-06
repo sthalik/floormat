@@ -119,6 +119,18 @@
 #define fm_ASAN 0
 #endif
 
+// ASan includes LeakSanitizer but doesn't set __has_feature(leak_sanitizer).
+#if fm_ASAN
+#define fm_LSAN 1
+#elifdef __has_feature
+#if __has_feature(leak_sanitizer)
+#define fm_LSAN 1
+#endif
+#endif
+#ifndef fm_LSAN
+#define fm_LSAN 0
+#endif
+
 #ifdef __SANITIZE_THREAD__
 #define fm_TSAN 1
 #elifdef __has_feature
