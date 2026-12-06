@@ -52,6 +52,11 @@ constexpr auto world_to_clip_around_center = Matrix3{
 // The bottom margin is widest because walls and scenery sample it at their foot, which can be below the window.
 constexpr auto window_margin_min = Vector2i{128, 256}, window_margin_max = Vector2i{128, 128};
 
+constexpr GL::Renderer::Feature clip_distance_features[] = {
+    GL::Renderer::Feature::ClipDistance0, GL::Renderer::Feature::ClipDistance1,
+    GL::Renderer::Feature::ClipDistance2, GL::Renderer::Feature::ClipDistance3,
+};
+
 template<typename T, typename U>
 GL::Mesh make_light_mesh(T&& vert, U&& index)
 {
@@ -330,6 +335,8 @@ void lightmap_shader::bind(Framebuffer& target, const Matrix3& target_world_to_c
     target.accum_fb.bind();
     target.accum_fb.clearColor(1, Color4{0, 0, 0, 1});
     GL::Renderer::enable(GL::Renderer::Feature::ScissorTest);
+    for (auto f : clip_distance_features)
+        GL::Renderer::enable(f);
     using BlendFunction = Magnum::GL::Renderer::BlendFunction;
     GL::Renderer::setBlendFunction(BlendFunction::One, BlendFunction::One);
     scratch_texture_unit = tuc.bind(target.scratch);
@@ -363,6 +370,8 @@ void lightmap_shader::blur_accum_texture()
 void lightmap_shader::finish()
 {
     GL::Renderer::disable(GL::Renderer::Feature::ScissorTest);
+    for (auto f : clip_distance_features)
+        GL::Renderer::disable(f);
     using BlendFunction = Magnum::GL::Renderer::BlendFunction;
     GL::Renderer::setBlendFunction(BlendFunction::SourceAlpha, BlendFunction::OneMinusSourceAlpha);
 }
