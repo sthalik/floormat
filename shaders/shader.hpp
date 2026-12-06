@@ -32,8 +32,9 @@ struct tile_shader final : private GL::AbstractShaderProgram
     Vector4 tint() const;
     tile_shader& set_tint(const Vector4& tint);
     bool is_lightmap_enabled() const;
-    /// world_rect is the world xy the texture covers, min at texture coordinate (0, 0).
-    tile_shader& set_lightmap(GL::AbstractTexture* tex, Range2D world_rect);
+    /// window_rect is the texture's area in GL window coordinates (y up), min at texture coordinate (0, 0).
+    /// floor_z is the world z of the floor the lightmap was computed for.
+    tile_shader& set_lightmap(GL::AbstractTexture* tex, Range2D window_rect, float floor_z);
 
     template<typename T = float> static constexpr Math::Vector2<T> project(const Math::Vector3<T>& pt);
     template<typename T = float> static constexpr Math::Vector2<T> unproject(const Math::Vector2<T>& px);
@@ -64,8 +65,8 @@ private:
         EnableLightmapUniform = 3,
         SamplerUniform = 4, LightmapSamplerUniform = 5,
         CameraDepthUniform = 6,
-        LightmapOriginUniform = 7, LightmapWorldSizeUniform = 8,
-        UNIFORM_COUNT = 9
+        LightmapOriginUniform = 7, LightmapSizeUniform = 8, LightmapFloorZUniform = 9,
+        UNIFORM_COUNT = 10
     };
 
     void setUniform(Uniform u, auto value);
@@ -81,7 +82,8 @@ private:
         "lightmap_sampler"_s,
         "camera_depth"_s,
         "lightmap_origin"_s,
-        "lightmap_world_size"_s,
+        "lightmap_size"_s,
+        "lightmap_floor_z"_s,
     };
 
     static constexpr StringView attribute_names[] = {
@@ -94,7 +96,8 @@ private:
     texture_unit_cache& tuc; // NOLINT(*-avoid-const-or-ref-data-members)
     GL::AbstractTexture* _lightmap = nullptr;
     GL::Texture2D _lightmap_fallback;
-    Range2D _lightmap_world_rect{{}, Vector2{1}};
+    Range2D _lightmap_window_rect{{}, Vector2{1}};
+    float _lightmap_floor_z = 0;
     Vector2d _camera_offset;
     Vector2i _camera_offsetʹ;
     Vector4 _tint, _real_tint;

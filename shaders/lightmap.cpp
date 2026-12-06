@@ -11,10 +11,12 @@
 #include "src/spatial-index.hpp"
 #include "src/quads-gl.hpp"
 #include "loader/loader.hpp"
+#include "shader.hpp"
 #include <bit>
 #include <utility>
 #include <cr/StructuredBindings.h>
 #include <cr/ArrayViewStl.h>
+#include <cr/GrowableArray.h>
 #include <cr/Pair.h>
 #include <cr/Iterable.h>
 #include <mg/Color.h>
@@ -40,7 +42,15 @@ constexpr auto image_size   = chunk_size<Vector2> * neighbor_count;
 constexpr auto clip_start = Vector2{-1, -1};
 constexpr auto clip_scale = 2/image_size;
 
-constexpr auto image_size_ratio = real_image_size / image_size;
+constexpr auto world_to_clip_around_center = Matrix3{
+    Vector3{clip_scale.x(), 0, 0},
+    Vector3{0, clip_scale.y(), 0},
+    Vector3{clip_start + (half_tile<Vector2> + Vector2((float)half_neighbors) * chunk_size<Vector2>) * clip_scale, 1},
+};
+
+// Window pixels the window-sized lightmap extends past the window's left and bottom edges, then right and top.
+// The bottom margin is widest because walls and scenery sample it at their foot, which can be below the window.
+constexpr auto window_margin_min = Vector2i{128, 256}, window_margin_max = Vector2i{128, 128};
 
 template<typename T, typename U>
 GL::Mesh make_light_mesh(T&& vert, U&& index)
@@ -55,9 +65,7 @@ GL::Mesh make_light_mesh(T&& vert, U&& index)
 struct Block final
 {
     Vector4 light_color;
-    Vector2 scale;
-    Vector2 center_fragcoord;
-    Vector2 center_clip;
+    Vector2 light_center;
     float range;
     u32 falloff;
     float radius;
@@ -66,13 +74,14 @@ struct Block final
 
 } // namespace
 
-auto lightmap_shader::make_framebuffer(Vector2i size) -> Framebuffer
+auto lightmap_shader::make_framebuffer(Vector2i size, GL::SamplerWrapping wrapping, GL::SamplerFilter accum_filter)
+    -> Framebuffer
 {
     Framebuffer framebuffer;
 
     framebuffer.scratch = GL::Texture2D{};
     framebuffer.scratch
-        .setWrapping(GL::SamplerWrapping::ClampToBorder)
+        .setWrapping(wrapping)
         .setBorderColor(Color4{0, 0, 0, 1})
         .setStorage(1, GL::TextureFormat::RGBA8, size)
         .setMinificationFilter(GL::SamplerFilter::Nearest)
@@ -80,11 +89,11 @@ auto lightmap_shader::make_framebuffer(Vector2i size) -> Framebuffer
 
     framebuffer.accum = GL::Texture2D{};
     framebuffer.accum
-        .setWrapping(GL::SamplerWrapping::ClampToBorder)
+        .setWrapping(wrapping)
         .setBorderColor(Color4{0, 0, 0, 1})
         .setStorage(1, GL::TextureFormat::RGBA8, size)
-        .setMinificationFilter(GL::SamplerFilter::Nearest)
-        .setMagnificationFilter(GL::SamplerFilter::Nearest);
+        .setMinificationFilter(accum_filter)
+        .setMagnificationFilter(accum_filter);
 
     framebuffer.fb = GL::Framebuffer{{ {}, size }};
     framebuffer.fb
@@ -208,7 +217,9 @@ lightmap_shader::lightmap_shader(texture_unit_cache& tuc) : tuc{tuc}
         fm_assert(loc != -1);
     }
 
-    framebuffer = make_framebuffer(Vector2i((int)real_image_size));
+    framebuffer = make_framebuffer(Vector2i((int)real_image_size), GL::SamplerWrapping::ClampToBorder,
+                                   GL::SamplerFilter::Nearest);
+    arrayReserve(chunks_near_window, 64);
 
     auto blend_vertexes = Quads::quad {{
         {  1, -1, 0 }, /* 3--1  1 */
@@ -223,9 +234,7 @@ lightmap_shader::lightmap_shader(texture_unit_cache& tuc) : tuc{tuc}
 
     Block block {
         .light_color = 0xffffffff_rgbaf,
-        .scale = Vector2(1),
-        .center_fragcoord = Vector2(0, 0),
-        .center_clip = Vector2(-1, -1),
+        .light_center = Vector2(0, 0),
         .range = 1.f,
         .falloff = (u32)light_falloff::constant,
         .radius = 0.f,
@@ -239,8 +248,6 @@ lightmap_shader::lightmap_shader(texture_unit_cache& tuc) : tuc{tuc}
 
 void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
 {
-    neighbor_offset += Vector2((float)half_neighbors);
-
     float range = 0;
 
     fm_assert(light.falloff < light_falloff::COUNT);
@@ -259,35 +266,38 @@ void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
     range *= tile_size<float>;
     range = std::fmax(0.f, range);
 
-    auto center_fragcoord = light.center + neighbor_offset * chunk_size<Vector2> + half_tile<Vector2>;
-    auto center_clip = clip_start + center_fragcoord * clip_scale;
-
-    // light radius in pixels
+    const auto center = light.center + neighbor_offset * chunk_size<Vector2>;
 
     Block block = {
         .light_color = Vector4(light.color)  / 255.f,
-        .scale = Vector2(1) / real_image_size,
-        .center_fragcoord = center_fragcoord * image_size_ratio,
-        .center_clip = center_clip,
-        .range = range * image_size_ratio.sum()/2,
+        .light_center = center,
+        .range = range,
         .falloff = (u32)light.falloff,
-        .radius = light.radius * image_size_ratio.sum()/2,
+        .radius = light.radius,
         ._pad0 = {},
     };
 
     block_uniform_buf.setSubData(0, {&block, 1});
 
+    auto& target = *render_target;
+    const auto size = target.fb.viewport().size();
+    const auto fragcoord_at = [&](Vector2 corner) {
+        return (world_to_clip.transformPoint(center + corner * range) + Vector2{1}) * .5f * Vector2(size);
+    };
+    const auto p00 = fragcoord_at({-1, -1}), p10 = fragcoord_at({1, -1}),
+               p01 = fragcoord_at({-1, 1}), p11 = fragcoord_at({1, 1});
+    const auto lo = Math::min(Math::min(p00, p10), Math::min(p01, p11)),
+               hi = Math::max(Math::max(p00, p10), Math::max(p01, p11));
     const auto scissor_box = Math::intersect(
-        Range2Di{Vector2i{Math::floor(block.center_fragcoord - Vector2{block.range})},
-                 Vector2i{Math::ceil(block.center_fragcoord + Vector2{block.range})}}.padded(Vector2i{1}),
-        Range2Di{{}, Vector2i{(int)real_image_size}});
+        Range2Di{Vector2i{Math::floor(lo)}, Vector2i{Math::ceil(hi)}}.padded(Vector2i{1}),
+        Range2Di{{}, size});
     GL::Renderer::setScissor(scissor_box);
 
     // --- Pass 1: accumulate shadow mask to attachment 0 ---
-    framebuffer.fb.bind();
+    target.fb.bind();
 
     // clear shadow mask to black (no shadow)
-    framebuffer.fb.clearColor(0, Color4{0, 0, 0, 1});
+    target.fb.clearColor(0, Color4{0, 0, 0, 1});
 
     using BlendFunction = Magnum::GL::Renderer::BlendFunction;
     GL::Renderer::setBlendFunction(BlendFunction::One, BlendFunction::One);
@@ -300,7 +310,7 @@ void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
     AbstractShaderProgram::draw(mesh_view);
 
     // --- Pass 2: compute light * (1 - shadow), accumulate to accum_fb ---
-    framebuffer.accum_fb.bind();
+    target.accum_fb.bind();
 
     setUniform(ModeUniform, BlendLightmapMode);
     setUniform(SamplerUniform, scratch_texture_unit);
@@ -309,12 +319,45 @@ void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
 
 void lightmap_shader::bind()
 {
-    framebuffer.accum_fb.bind();
-    framebuffer.accum_fb.clearColor(1, Color4{0, 0, 0, 1});
+    bind(framebuffer, world_to_clip_around_center);
+}
+
+void lightmap_shader::bind(Framebuffer& target, const Matrix3& target_world_to_clip)
+{
+    render_target = &target;
+    world_to_clip = target_world_to_clip;
+    setUniform(WorldToClipUniform, world_to_clip);
+    target.accum_fb.bind();
+    target.accum_fb.clearColor(1, Color4{0, 0, 0, 1});
     GL::Renderer::enable(GL::Renderer::Feature::ScissorTest);
     using BlendFunction = Magnum::GL::Renderer::BlendFunction;
     GL::Renderer::setBlendFunction(BlendFunction::One, BlendFunction::One);
-    scratch_texture_unit = tuc.bind(framebuffer.scratch);
+    scratch_texture_unit = tuc.bind(target.scratch);
+}
+
+void lightmap_shader::blur_accum_texture()
+{
+    // Three iterations of a 3-texel box approximate a Gaussian blur with σ = √2 texels.
+    constexpr auto num_box_blur_iterations = 3u;
+
+    auto& target = *render_target;
+    GL::Renderer::disable(GL::Renderer::Feature::ScissorTest);
+    using BlendFunction = Magnum::GL::Renderer::BlendFunction;
+    GL::Renderer::setBlendFunction(BlendFunction::One, BlendFunction::Zero);
+    const auto accum_unit = tuc.bind(target.accum), scratch_unit = tuc.bind(target.scratch);
+
+    for (auto i = 0u; i < num_box_blur_iterations; i++)
+    {
+        target.fb.bind();
+        setUniform(ModeUniform, BoxBlurHorizontalMode);
+        setUniform(SamplerUniform, accum_unit);
+        AbstractShaderProgram::draw(light_mesh);
+
+        target.accum_fb.bind();
+        setUniform(ModeUniform, BoxBlurVerticalMode);
+        setUniform(SamplerUniform, scratch_unit);
+        AbstractShaderProgram::draw(light_mesh);
+    }
 }
 
 void lightmap_shader::finish()
@@ -355,31 +398,108 @@ void lightmap_shader::render_lightmap(world& w, chunk_coords_ center)
     for_each_chunk([&](Vector2 offset, chunk& c) { add_chunk(offset, c); });
     end_occlusion();
     bind();
-    for_each_chunk([&](Vector2 offset, chunk& c) {
-        for (const light& li : c.objects().list<light>())
-            if (li.max_distance >= 1e-6f)
-                add_light(offset, light_s{
-                    .center = Vector2(li.coord.local()) * tile_size<Vector2> + Vector2(li.offset),
-                    .dist = li.max_distance,
-                    .radius = li.radius,
-                    .color = li.color,
-                    .falloff = li.falloff,
-                });
-    });
+    for_each_chunk([&](Vector2 offset, chunk& c) { add_chunk_lights(offset, c); });
     finish();
+}
+
+GL::Texture2D& lightmap_shader::window_sized_accum_texture()
+{
+    fm_debug_assert(window_sized_framebuffer.accum.id());
+    return window_sized_framebuffer.accum;
+}
+
+Range2D lightmap_shader::covered_window_rect(Vector2i window_size)
+{
+    return Range2D{Range2Di{-window_margin_min, window_size + window_margin_max}};
+}
+
+void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks,
+                                                   Vector2i window_size, Vector2i camera_offset, i8 z_level)
+{
+    const auto size = window_size + window_margin_min + window_margin_max;
+    if (!window_sized_framebuffer.accum.id() || window_sized_framebuffer.fb.viewport().size() != size)
+        window_sized_framebuffer = make_framebuffer(size, GL::SamplerWrapping::ClampToEdge, GL::SamplerFilter::Linear);
+
+    bool has_visible_chunk = false;
+    Vector2i min, max;
+    for (auto ch : visible_chunks)
+        if (ch.z == z_level)
+        {
+            const auto xy = Vector2i{ch.x, ch.y};
+            min = has_visible_chunk ? Math::min(min, xy) : xy;
+            max = has_visible_chunk ? Math::max(max, xy) : xy;
+            has_visible_chunk = true;
+        }
+
+    arrayClear(chunks_near_window);
+    if (has_visible_chunk)
+    {
+        const auto n = (usize)(max - min + Vector2i{3}).product();
+        if (arrayCapacity(chunks_near_window) < n)
+            arrayReserve(chunks_near_window, n + n/2);
+        for (int j = min.y() - 1; j <= max.y() + 1; j++)
+            for (int i = min.x() - 1; i <= max.x() + 1; i++)
+            {
+                bool is_near_visible_chunk = false;
+                for (auto ch : visible_chunks)
+                    if (ch.z == z_level && Math::abs(ch.x - i) <= 1 && Math::abs(ch.y - j) <= 1)
+                    {
+                        is_near_visible_chunk = true;
+                        break;
+                    }
+                if (is_near_visible_chunk)
+                    if (auto* c = w.at(chunk_coords_{(i16)i, (i16)j, z_level}))
+                        arrayAppend(chunks_near_window, c);
+            }
+    }
+
+    // Must match tile_shader's projection of world xy, relative to chunk `min`, onto z_level's floor.
+    const auto origin = Vector3i{min * chunk_size<i32>, z_level * tile_size_z};
+    const auto origin_pixel = tile_shader::point_to_pixel(origin, window_size, camera_offset);
+    const auto origin_fragcoord = Vector2{origin_pixel.x(), (float)window_size.y() - origin_pixel.y()}
+                                + Vector2(window_margin_min);
+    const auto scale = 2 / Vector2(size);
+    const auto target_world_to_clip = Matrix3{
+        Vector3{scale.x(), -scale.y()/2, 0},
+        Vector3{-scale.x(), -scale.y()/2, 0},
+        Vector3{origin_fragcoord * scale - Vector2{1}, 1},
+    };
+
+    const auto offset_of = [&](const chunk& c) {
+        return Vector2(Vector2i{c.coord().x, c.coord().y} - min);
+    };
+
+    begin_occlusion();
+    for (auto* c : chunks_near_window)
+        add_chunk(offset_of(*c), *c);
+    end_occlusion();
+    bind(window_sized_framebuffer, target_world_to_clip);
+    for (auto* c : chunks_near_window)
+        add_chunk_lights(offset_of(*c), *c);
+    blur_accum_texture();
+    finish();
+}
+
+void lightmap_shader::add_chunk_lights(Vector2 neighbor_offset, chunk& c)
+{
+    for (const light& li : c.objects().list<light>())
+        if (li.max_distance >= 1e-6f)
+            add_light(neighbor_offset, light_s{
+                .center = Vector2(li.coord.local()) * tile_size<Vector2> + Vector2(li.offset),
+                .dist = li.max_distance,
+                .radius = li.radius,
+                .color = li.color,
+                .falloff = li.falloff,
+            });
 }
 
 void lightmap_shader::add_segment(Vector2 neighbor_offset, Vector2 endpoint_a, Vector2 endpoint_b)
 {
-    auto off = neighbor_offset*chunk_size<Vector2> + half_tile<Vector2>;
+    const auto off = neighbor_offset*chunk_size<Vector2>;
     endpoint_a += off;
     endpoint_b += off;
 
-    // convert to clip space for the segment endpoints
-    auto a_clip = clip_start + endpoint_a * clip_scale;
-    auto b_clip = clip_start + endpoint_b * clip_scale;
-
-    auto seg = Vector4{a_clip.x(), a_clip.y(), b_clip.x(), b_clip.y()};
+    auto seg = Vector4{endpoint_a.x(), endpoint_a.y(), endpoint_b.x(), endpoint_b.y()};
 
     auto& verts = alloc_quad();
     // shadow_coord.x = endpoint select (0 = A, 1 = B)
@@ -392,8 +512,6 @@ void lightmap_shader::add_segment(Vector2 neighbor_offset, Vector2 endpoint_a, V
 
 void lightmap_shader::add_chunk(Vector2 neighbor_offset, chunk& c)
 {
-    neighbor_offset += Vector2(half_neighbors);
-
     add_colliders(neighbor_offset, c);
 }
 

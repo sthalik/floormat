@@ -65,10 +65,10 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, 
     // the box spans [center - lo, center + hi)
     const auto lo = Vector2i(e.bbox_size/2), hi = Vector2i(e.bbox_size) - lo;
 
-    // The south and east faces take the lightmap texel just outside the middle of their foot,
+    // The south and east faces sample the lightmap just outside the middle of their foot,
     // since the box's own shadow covers its inside.
     const auto box_mid = Vector3(center).xy() + Vector2(hi - lo)*.5f,
-               outside_se = Vector3(center).xy() + Vector2(hi) + Vector2{Quads::lightmap_texel_size/2};
+               outside_se = Vector3(center).xy() + Vector2(hi) + Vector2{Quads::lightmap_sample_point_distance_from_face};
     const auto south_lightmap_sample_point = Vector2{box_mid.x(), outside_se.y()},
                east_lightmap_sample_point  = Vector2{outside_se.x(), box_mid.y()};
 

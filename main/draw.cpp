@@ -159,15 +159,8 @@ void main_impl::draw_world() noexcept
              > w * ((i32)b.x + b.y) + tile_size_z * b.z;
     });
 
-    Range2D lightmap_world_rect;
     if (_do_render_lightmap)
-    {
-        // The lightmap's middle is center's NW corner, so take the corner nearest the window's middle.
-        const auto window_mid = tile_shader::pixel_to_point(sz/2, sz, _drawn_camera_offset, z_bounds.cur);
-        const auto center = (window_mid + Vector2i{chunk_size<i32>/2}).chunk3();
-        _lightmap_shader.render_lightmap(_world, center);
-        lightmap_world_rect = lightmap_shader::covered_world_rect(center);
-    }
+        _lightmap_shader.render_window_sized_lightmap(_world, chunks, sz, _drawn_camera_offset, z_bounds.cur);
 
     arrayResize(_clickable_scenery, 0);
     framebuffer.fb.clearDepth(0);
@@ -190,7 +183,7 @@ void main_impl::draw_world() noexcept
                     emit(c, x, y, z);
             }, chunks);
             _shader.set_tint({1, 1, 1, z_bounds.only ? .75f : 1.f});
-            _shader.set_lightmap(nullptr, {});
+            _shader.set_lightmap(nullptr, {}, 0);
             _sprite_batch.draw(_shader, do_sort);
         }
         _sprite_batch.clear();
@@ -200,7 +193,8 @@ void main_impl::draw_world() noexcept
         }, chunks);
         _shader.set_tint({1, 1, 1, 1});
         if (_do_render_lightmap)
-            _shader.set_lightmap(&_lightmap_shader.accum_texture(), lightmap_world_rect);
+            _shader.set_lightmap(&_lightmap_shader.window_sized_accum_texture(),
+                                 lightmap_shader::covered_window_rect(sz), (float)(z_bounds.cur * tile_size_z));
         _sprite_batch.draw(_shader, do_sort);
     };
 
@@ -218,7 +212,7 @@ void main_impl::draw_world() noexcept
     }, true);
 
     GL::Renderer::setDepthMask(true);
-    _shader.set_lightmap(nullptr, {});
+    _shader.set_lightmap(nullptr, {}, 0);
 
     GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);

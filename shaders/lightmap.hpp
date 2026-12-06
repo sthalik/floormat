@@ -6,6 +6,7 @@
 #include <array>
 #include <cr/Optional.h>
 #include <cr/StringView.h>
+#include <mg/Matrix3.h>
 #include <mg/Vector4.h>
 #include <mg/AbstractShaderProgram.h>
 #include <mg/Framebuffer.h>
@@ -62,6 +63,15 @@ struct lightmap_shader final : GL::AbstractShaderProgram
 
     GL::Texture2D& accum_texture();
 
+    /// Computes window_sized_accum_texture(), one texel per window pixel, from z_level's chunks in visible_chunks
+    /// and their neighbors. Needs face culling off and blending on.
+    void render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks,
+                                      Vector2i window_size, Vector2i camera_offset, i8 z_level);
+    /// GL window coordinates (y up) of window_sized_accum_texture(), min at texture coordinate (0, 0).
+    static Range2D covered_window_rect(Vector2i window_size);
+
+    GL::Texture2D& window_sized_accum_texture();
+
     using Segment    = GL::Attribute<0, Vector4>;
     using ShadowCoord = GL::Attribute<1, Vector2>;
 
@@ -70,8 +80,8 @@ struct lightmap_shader final : GL::AbstractShaderProgram
 
 private:
     enum Uniform : u8 {
-        SamplerUniform = 0, ModeUniform = 1,
-        UNIFORM_COUNT = 2
+        SamplerUniform = 0, ModeUniform = 1, WorldToClipUniform = 2,
+        UNIFORM_COUNT = 3
     };
 
     // a separate index space from the uniform locations above.
@@ -87,17 +97,24 @@ private:
     static constexpr StringView uniform_names[UNIFORM_COUNT] = {
         "sampler0"_s,
         "mode"_s,
+        "world_to_clip"_s,
     };
 
     enum ShaderMode : u32
     {
-        DrawShadowsMode      = 0,
-        BlendLightmapMode    = 2,
+        DrawShadowsMode         = 0,
+        BlendLightmapMode       = 2,
+        BoxBlurHorizontalMode   = 3,
+        BoxBlurVerticalMode     = 4,
     };
 
-    static Framebuffer make_framebuffer(Vector2i size);
+    static Framebuffer make_framebuffer(Vector2i size, GL::SamplerWrapping wrapping, GL::SamplerFilter accum_filter);
     GL::Mesh make_occlusion_mesh();
 
+    /// world_to_clip maps world xy relative to the chunk at neighbor_offset 0 to target's clip space.
+    void bind(Framebuffer& target, const Matrix3& world_to_clip);
+    void add_chunk_lights(Vector2 neighbor_offset, chunk& c);
+    void blur_accum_texture();
     void add_colliders(Vector2 neighbor_offset, chunk& c);
     void add_segment(Vector2 neighbor_offset, Vector2 endpoint_a, Vector2 endpoint_b);
     [[nodiscard]] std::array<shadow_vertex, 4>& alloc_quad();
@@ -107,8 +124,11 @@ private:
                block_uniform_buf{GL::Buffer::TargetHint::Uniform, };
     Array<std::array<shadow_vertex, 4>> vertexes;
     Array<Quads::indexes> indexes;
+    Array<chunk*> chunks_near_window;
     u32 count = 0, capacity = 0;
-    Framebuffer framebuffer;
+    Framebuffer framebuffer, window_sized_framebuffer;
+    Framebuffer* render_target = &framebuffer;
+    Matrix3 world_to_clip;
     i32 scratch_texture_unit = 0;
     GL::Mesh occlusion_mesh{NoCreate};
     static constexpr auto starting_capacity = 32;

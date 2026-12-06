@@ -257,9 +257,9 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
     const point tile_center {c.coord(), pos, {}};
     constexpr auto half = half_tile<Vector2i>;
     constexpr float X = (float)half.x(), Y = (float)half.y(), Z = TILE_SIZE.z();
-    // All parts of the wall take the light of the lightmap texel just outside the middle of its face's foot.
-    const auto lightmap_sample_point = center.xy() + (!IsWest ? Vector2{0, -Y + Quads::lightmap_texel_size/2}
-                                                              : Vector2{-X + Quads::lightmap_texel_size/2, 0});
+    // All parts of the wall sample the lightmap just outside the middle of its face's foot.
+    constexpr auto d = Quads::lightmap_sample_point_distance_from_face;
+    const auto lightmap_sample_point = center.xy() + (!IsWest ? Vector2{0, -Y + d} : Vector2{-X + d, 0});
 
     if constexpr(G == Group_::side)
     {

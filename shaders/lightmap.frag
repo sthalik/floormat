@@ -7,9 +7,7 @@ uniform uint mode;
 layout (std140)
 uniform Lightmap {
     vec4 light_color;
-    vec2 scale;
-    vec2 center_fragcoord;
-    vec2 center_clip;
+    vec2 light_center;
     float range;
     uint falloff;
     float radius;
@@ -20,6 +18,7 @@ in vec4 v_penumbras;
 in vec3 v_edges;
 in vec3 v_proj_pos;
 in vec4 v_endpoints;
+in vec2 v_offset_from_light;
 
 layout (location = 0) out vec4 color0;
 layout (location = 1) out vec4 color1;
@@ -50,11 +49,11 @@ void main() {
     }
     else if (mode == 2u) // light+blend mode: compute light * (1 - shadow_mask)
     {
-        float shadow_mask = texture(sampler0, gl_FragCoord.xy * scale).r;
+        float shadow_mask = texelFetch(sampler0, ivec2(gl_FragCoord.xy), 0).r;
         float mask = clamp(1.0 - shadow_mask, 0.0, 1.0);
 
         float L = range;
-        float dist = distance(gl_FragCoord.xy, center_fragcoord);
+        float dist = length(v_offset_from_light);
         float A = 1.0;
         if (falloff == 0u) // linear
             A = max(0.0, (L - dist) / L);
@@ -68,5 +67,16 @@ void main() {
         }
 
         color1 = vec4(light_color.rgb * light_color.a * A * mask, 1.0);
+    }
+    else // box blur modes: 3 is horizontal, 4 vertical
+    {
+        ivec2 pos = ivec2(gl_FragCoord.xy);
+        ivec2 last = textureSize(sampler0, 0) - 1;
+        ivec2 dir = mode == 3u ? ivec2(1, 0) : ivec2(0, 1);
+        vec3 sum = texelFetch(sampler0, clamp(pos - dir, ivec2(0), last), 0).rgb
+                 + texelFetch(sampler0, pos, 0).rgb
+                 + texelFetch(sampler0, clamp(pos + dir, ivec2(0), last), 0).rgb;
+        color0 = vec4(sum / 3.0, 1.0);
+        color1 = color0;
     }
 }
