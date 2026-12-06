@@ -221,7 +221,7 @@ void test_mark_modified_through_base_ref()
     for (const auto* n : neighbors)
         fm_assert(n);
 
-    const auto holeʹ = w.make_object<hole>(w.make_id(), {ch, {8, 8}}, hole_proto{});
+    const auto holeʹ = w.make_object<hole>(w.make_id(), {ch, {0, 0}}, hole_proto{});
     const auto critterʹ = w.make_object<critter>(w.make_id(), {ch, {2, 2}}, critter_proto{});
     const auto genericʹ = w.make_scenery(w.make_id(), {ch, {4, 2}}, scenery_proto(loader.scenery("table1")));
     const auto doorʹ = w.make_scenery(w.make_id(), {ch, {6, 2}}, scenery_proto(loader.scenery("door1")));
@@ -254,11 +254,18 @@ void test_mark_modified_through_base_ref()
     fm_assert_not_equal(before[0].pass_gen, after[0].pass_gen);
     fm_assert_equal(before[0].pass_gen_without_marking_grids, after[0].pass_gen_without_marking_grids);
     fm_assert(after[0].is_passability_modified && after[0].are_walls_modified);
+    // The hole on ch's north-west tile reaches only the neighbors toward -x and -y.
     for (auto k = 1u; k < 9; k++)
     {
-        fm_assert_equal(before[k].pass_gen, after[k].pass_gen);
-        fm_assert_not_equal(before[k].pass_gen_without_marking_grids, after[k].pass_gen_without_marking_grids);
-        fm_assert(after[k].is_passability_modified && after[k].are_walls_modified);
+        const auto off = world::neighbor_offsets[k-1];
+        if (off.x() > 0 || off.y() > 0)
+            fm_assert(after[k] == before[k]);
+        else
+        {
+            fm_assert_equal(before[k].pass_gen, after[k].pass_gen);
+            fm_assert_not_equal(before[k].pass_gen_without_marking_grids, after[k].pass_gen_without_marking_grids);
+            fm_assert(after[k].is_passability_modified && after[k].are_walls_modified);
+        }
     }
     for (auto k = 0u; k < 9; k++)
         fm_assert_equal(before[k].objects_gen, after[k].objects_gen);

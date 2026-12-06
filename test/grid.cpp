@@ -2803,9 +2803,9 @@ void test_hole_change_leaves_far_grids_current()
         for (auto x = -1; x <= 4; x++)
         {
             const auto& c = w[at(x)];
-            const auto d = Math::abs(x);
-            if (c.is_passability_modified() != (d <= 1) || (c.pass_gen() != pass_gen[x+1]) != (d == 0) ||
-                (c.pass_gen_without_marking_grids() != pass_gen_without_marking_grids[x+1]) != (d == 1))
+            // The hole reaches only the east neighbor.
+            if (c.is_passability_modified() != (x == 0 || x == 1) || (c.pass_gen() != pass_gen[x+1]) != (x == 0) ||
+                (c.pass_gen_without_marking_grids() != pass_gen_without_marking_grids[x+1]) != (x == 1))
             {
                 ERR << "!!! fatal: chunk" << x << "has the wrong dirty flag or stamps after" << what;
                 fm_abort("a hole change touched the wrong chunks");

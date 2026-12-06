@@ -41,10 +41,13 @@ struct hole final : object
     explicit operator hole_proto() const;
 
     friend class world;
+    friend class chunk;
     friend struct object;
 
 private:
     void mark_modified_with_neighbors();
+    // old_rect is the hole's rect before a move or resize, in its chunk's frame.
+    void mark_modified_with_neighbors(Range2Di old_rect);
 };
 
 template<> struct object_type_<struct hole> : std::integral_constant<object_type, object_type::hole> {};

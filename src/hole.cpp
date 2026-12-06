@@ -1,11 +1,16 @@
 #include "hole.hpp"
 #include "tile-defs.hpp"
+#include "tile-bbox.hpp"
+#include "rect-intersects.hpp"
 #include "chunk.hpp"
 #include "world.hpp"
 #include "loader/loader.hpp"
 #include "loader/vobj-cell.hpp"
 #include "compat/non-const.hpp"
 #include "compat/borrowed-ptr.inl"
+#include "compat/zip.hpp"
+#include <cr/StructuredBindings.h>
+#include <mg/Range.h>
 
 namespace floormat {
 
@@ -64,10 +69,26 @@ hole::operator hole_proto() const
 
 void hole::mark_modified_with_neighbors()
 {
+    const auto [min, max] = scenery_tile(coord.local(), offset, bbox_offset, bbox_size);
+    mark_modified_with_neighbors(Range2Di{min, max});
+}
+
+void hole::mark_modified_with_neighbors(Range2Di old_rect)
+{
     //c->mark_ground_modified(); // todo!
-    for (auto* const cʹ : c->world().neighbors(c->coord()))
-        if (cʹ)
-            cʹ->mark_modified_by_neighbor();
+    const auto [min, max] = scenery_tile(coord.local(), offset, bbox_offset, bbox_size);
+    constexpr auto bounds = chunk_collision_bounds<Range2Di>;
+    const auto neighbors = c->world().neighbors(c->coord());
+    for (auto [nb, off] : zip(neighbors, world::neighbor_offsets))
+    {
+        // add_holes_from_chunk() adds the hole to nb's hole_rtree() only when this holds. A rect failing it
+        // overlaps none of nb's colliders, as long as they lie inside chunk_collision_bounds.
+        const auto neighbor_origin = Vector2i(off) * chunk_size<Vector2i>;
+        if (nb && (rect_intersects(min - neighbor_origin, max - neighbor_origin, bounds.min(), bounds.max()) ||
+                   rect_intersects(old_rect.min() - neighbor_origin, old_rect.max() - neighbor_origin,
+                                   bounds.min(), bounds.max())))
+            nb->mark_modified_by_neighbor();
+    }
     c->mark_walls_modified();
 }
 
