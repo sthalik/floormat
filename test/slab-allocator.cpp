@@ -286,9 +286,11 @@ void test_ascending_order()
     a.deallocate(p[3]);
     a.deallocate(p[17]);
     fm_assert(a.num_allocated_buffers() == n - 3);
-    p[3] = allocate_bytes(a);
-    p[17] = allocate_bytes(a);
-    p[29] = allocate_bytes(a);
+    char* const q[] = {allocate_bytes(a), allocate_bytes(a), allocate_bytes(a)};
+    fm_assert(q[0] == p[3] && q[1] == p[17] && q[2] == p[29]);
+    p[3] = q[0];
+    p[17] = q[1];
+    p[29] = q[2];
     check_buffers(p, 24);
     for (u32 i = 0; i < n; i++)
         a.deallocate(p[i]);
