@@ -147,20 +147,17 @@ if(WIN32)
     enable_language(RC)
 endif()
 
-# In MSVC debug builds, -Otb3 on floormat-hwy (external/CMakeLists.txt) gives Highway's
-# Sort16Rows a stack frame larger than the default 1 MiB stack. Linux has no option for it,
-# because its kernel sizes the main stack from RLIMIT_STACK alone. FreeBSD's kernel raises
-# RLIMIT_STACK to the PT_GNU_STACK size that -z stack-size writes. Set before the userconfig is
-# loaded, because link.exe, ld and lld take the last stack option, so a userconfig's own wins.
+# Every main thread gets MSVC's default 1 MiB stack, so a frame too large for Windows also fails elsewhere.
+# On Linux and FreeBSD, cmake/stack-size.c sets RLIMIT_STACK, since no linker option can lower it there.
+set(FLOORMAT_STACK_SIZE 1048576)
 if(MSVC)
-    add_link_options(-STACK:41943040)
+    add_link_options(-STACK:${FLOORMAT_STACK_SIZE})
 else()
     if(WIN32)
-        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:--stack,41943040>)
+        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:--stack,${FLOORMAT_STACK_SIZE}>)
     elseif(APPLE)
-        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:-stack_size,0x2800000>)
-    elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
-        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:-z,stack-size=41943040>)
+        math(EXPR fm_stack_size_hex "${FLOORMAT_STACK_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
+        add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:-stack_size,${fm_stack_size_hex}>)
     endif()
 endif()
 
@@ -170,9 +167,9 @@ if(NOT "$ENV{FLOORMAT_NO_USERCONFIG}" AND NOT FLOORMAT_NO_USERCONFIG)
     fm_load_userconfig()
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_library(floormat-linux-stack OBJECT cmake/linux-stack-size.c)
-    target_compile_definitions(floormat-linux-stack PRIVATE FLOORMAT_STACK_SIZE=41943040)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    add_library(floormat-stack-size OBJECT cmake/stack-size.c)
+    target_compile_definitions(floormat-stack-size PRIVATE FLOORMAT_STACK_SIZE=${FLOORMAT_STACK_SIZE})
 endif()
 
 if(WIN32)
@@ -229,6 +226,10 @@ else()
 
     if(NOT APPLE)
         add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fuse-cxa-atexit>)
+    endif()
+    if(floormat-x86)
+        # set_fp_mask() flushes subnormals through MXCSR, which x87 math ignores.
+        add_compile_options(-msse2 -mfpmath=sse)
     endif()
     if(WIN32)
         add_link_options(-Wl,--nxcompat -Wl,--dynamicbase)
@@ -323,8 +324,8 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/win32-app-manifest.cmake")
 
 function(fm_install_executable self)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_sources(${self} PRIVATE $<TARGET_OBJECTS:floormat-linux-stack>)
+    if(TARGET floormat-stack-size)
+        target_sources(${self} PRIVATE $<TARGET_OBJECTS:floormat-stack-size>)
     endif()
 
     get_property(self_ TARGET "${self}" PROPERTY OUTPUT_NAME)

@@ -10,6 +10,7 @@
 #include <type_traits>
 #include <version>
 #include "guard-page-memory-resource.hpp"
+#include <mg/Functions.h>
 
 namespace floormat::slab::detail {
 
@@ -91,7 +92,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
 
     // Offsets in 16-byte units must fit a u32.
     constexpr u64 max_arena_bytes = (u64{1} << 36) - 16;
-    const u64 arena_bytes = tunables.arena_reservation_bytes < max_arena_bytes ? tunables.arena_reservation_bytes : max_arena_bytes;
+    const u64 arena_bytes = Math::min((u64)tunables.arena_reservation_bytes, max_arena_bytes);
     max_slabs = to_u32((arena_bytes - first_slab_bytes) / slab_bytes + 1);
     fm_assert(max_slabs > 0 && max_slabs <= arena::array_extent_size_high_bit_marker);
 

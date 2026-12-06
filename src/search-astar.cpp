@@ -569,7 +569,7 @@ void do_dir(chunk_bitmaps& bm, Search::cache& cache,
     {
         // The cache's cells are one step wide.
         chunk_idx = cells.chunk_idx;
-        tile_idx = (u32)((isize)cells.tile_idx + (isize)dir.y() * cache.div_count_ + dir.x());
+        tile_idx = (u32)((isize)cells.tile_idx + (isize)dir.y() * (isize)cache.div_count_ + dir.x());
     }
     else
     {

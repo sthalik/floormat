@@ -5,6 +5,7 @@
 #include "compat/chase-lev-deque.inl"
 #include <algorithm>
 #include <bit>
+#include <tuple>
 #include <utility>
 #include <cr/Array.h>
 
@@ -1003,6 +1004,7 @@ void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
     constexpr u32 num_threads = 4, num_types = sizeof...(I), num_objects_per_thread_and_type = 61;
     constexpr u32 num_objects_per_type = num_threads * num_objects_per_thread_and_type;
     R r;
+    const std::tuple a{slab::allocator<distinct_16_byte_object<I>, R>{&r}...};
     Array<void*> p{NoInit, num_types * num_objects_per_type};
     auto object_at = [&](u32 t, u32 i, u32 k) -> void*& {
         return p[(t * num_types + i) * num_objects_per_thread_and_type + k];
@@ -1011,14 +1013,14 @@ void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
         for (u32 k = 0; k < num_objects_per_thread_and_type; k++)
             for (u32 j = 0; j < num_types; j++)
                 ((I == (j + t) % num_types
-                  ? (void)(object_at(t, I, k) = r.allocate<16, 8, distinct_16_byte_object<I>>())
+                  ? (void)(object_at(t, I, k) = std::get<I>(a).allocate())
                   : (void)0), ...);
     });
-    fm_assert(((r.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == num_objects_per_type) && ...));
+    fm_assert(((std::get<I>(a).num_allocated_buffers() == num_objects_per_type) && ...));
     for (u32 t = 0; t < num_threads; t++)
         for (u32 k = 0; k < num_objects_per_thread_and_type; k++)
-            (r.deallocate<16, 8, distinct_16_byte_object<I>>(object_at(t, I, k)), ...);
-    fm_assert(((r.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
+            (std::get<I>(a).deallocate(object_at(t, I, k)), ...);
+    fm_assert(((std::get<I>(a).num_allocated_buffers() == 0) && ...));
 }
 
 constexpr slab::tunables with_2_mib_slab_limit(slab::thread_model model, slab::buffer_source source)
@@ -1071,15 +1073,16 @@ void test_sparse_pool_pointers(std::integer_sequence<u32, I...>)
     for (u32 round = 0; round < 3; round++)
     {
         R r;
+        const std::tuple a{slab::allocator<sparse_pool_object<I>, R>{&r}...};
         char* p[sizeof...(I)] = {};
-        fm_assert(((r.template num_allocated_buffers<16, 8, sparse_pool_object<I>>() == 0) && ...));
+        fm_assert(((std::get<I>(a).num_allocated_buffers() == 0) && ...));
         auto allocate_object = [&]<u32 K>() {
-            p[K] = static_cast<char*>(r.template allocate<16, 8, sparse_pool_object<K>>());
+            p[K] = static_cast<char*>(std::get<K>(a).allocate());
             write_pattern(p[K], 16, 193 + K + round * 17);
         };
         auto check_absent_pools = [&] {
-            fm_assert(r.template num_allocated_buffers<16, 8, sparse_pool_object<0>>() == 0);
-            fm_assert(r.template num_allocated_buffers<16, 8, sparse_pool_object<1>>() == 0);
+            fm_assert(std::get<0>(a).num_allocated_buffers() == 0);
+            fm_assert(std::get<1>(a).num_allocated_buffers() == 0);
         };
         if constexpr (Model == multi_threaded)
             run_threads<5>([&](u32 t) {
@@ -1109,7 +1112,7 @@ void test_sparse_pool_pointers(std::integer_sequence<u32, I...>)
             }
         auto deallocate_object = [&]<u32 K>() {
             if constexpr (K != 1)
-                r.template deallocate<16, 8, sparse_pool_object<K>>(p[K]);
+                std::get<K>(a).deallocate(p[K]);
         };
         if constexpr (Model == single_threaded)
             (deallocate_object.template operator()<I>(), ...);
@@ -1120,13 +1123,13 @@ void test_sparse_pool_pointers(std::integer_sequence<u32, I...>)
         fm_assert(has_pattern(untyped, 32768, 1009 + round));
         r.template deallocate<32768, 8192>(untyped);
         r.release_unused_memory();
-        fm_assert(((r.template num_allocated_buffers<16, 8, sparse_pool_object<I>>() == 0) && ...));
+        fm_assert(((std::get<I>(a).num_allocated_buffers() == 0) && ...));
         if constexpr (Source == slab::buffer_source::slabs)
-            fm_assert(((r.template num_committed_slabs<16, 8, sparse_pool_object<I>>() == 0) && ...));
+            fm_assert(((std::get<I>(a).num_committed_slabs() == 0) && ...));
         (allocate_object.template operator()<I>(), ...);
         for (u32 i = 0; i < std::size(p); i++)
             fm_assert(has_pattern(p[i], 16, 193 + i + round * 17));
-        (r.template deallocate<16, 8, sparse_pool_object<I>>(p[I]), ...);
+        (std::get<I>(a).deallocate(p[I]), ...);
     }
 }
 

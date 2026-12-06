@@ -8,6 +8,7 @@
 #include "compat/function-view.hpp"
 #include "search-octile.hpp"
 #include "compat/fill.hpp"
+#include "compat/checked-cast.hpp"
 #include <bit>
 
 namespace floormat::Search {
@@ -50,7 +51,7 @@ u32 max_window_side(u32 max_dist) { return (u32)(((u64)max_dist + 1) / chunk_siz
 
 // Nodes lie in the octagon of octile radius R around the from/to midpoint, of area 4R²·axial/diag and
 // perimeter under 8R. By Pick's theorem it holds at most area + half the perimeter + 1 lattice points.
-double node_bound(u32 max_dist, u32 div_size)
+u64 node_bound(u32 max_dist, u32 div_size)
 {
     const auto oct = octile{div_size};
     const double R = max_dist/2. + div_size, d = div_size;
@@ -59,14 +60,14 @@ double node_bound(u32 max_dist, u32 div_size)
     constexpr double W = 2*seed_search_radius + 1;
     const auto seed_side = (double)(2*(seed_search_radius + div_size - 1)/div_size + 1);
     const double seed_nodes = 3*W*W + seed_side*seed_side + 16;
-    return Math::floor(4*R*R*oct.axial/(oct.diag*d*d) + 8*R/d) + 2 + seed_nodes;
+    return (u64)(Math::floor(4*R*R*oct.axial/(oct.diag*d*d) + 8*R/d) + 2 + seed_nodes);
 }
 
 u64 max_bytes(u32 max_dist, u32 div_size)
 {
     const auto side = (u64)max_window_side(max_dist), cells_per_chunk = (u64)(chunk_size_xy/div_size)*(chunk_size_xy/div_size);
     const auto nodes = node_bound(max_dist, div_size);
-    if (nodes >= (double)(u64{1} << 40))
+    if (nodes >= u64{1} << 40)
         return (u64)-1;
     return side*side*cells_per_chunk*sizeof(cache::cell) + (u64)nodes*cache::node_size;
 }
@@ -80,9 +81,8 @@ Vector2ui cache::get_size_to_allocate(point from, point to, u32 max_dist)
 
 u32 cache::max_node_count(u32 max_dist, u32 div_size)
 {
-    const auto n = node_bound(max_dist, div_size);
-    fm_assert(n < (double)(u64{1} << 32));
-    return (u32)n;
+    auto n = node_bound(max_dist, div_size);
+    return checked_cast<u32>(n);
 }
 
 u32 cache::max_dist_limit(u32 div_size)
@@ -124,7 +124,7 @@ u32 cache::allocate(point from, point to, u32 max_dist, u32 div_size)
 
     if (memory.size() < need)
     {
-        memory.reserve(std::bit_ceil(need));
+        memory.reserve(checked_cast<usize>(std::bit_ceil(need)));
         nodes_committed = 0;
         cells_committed = memory.size();
     }

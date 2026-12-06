@@ -12,6 +12,8 @@
 #define fm_ASAN 0
 #endif
 
+// FreeBSD's ASan maps its shadow memory after .preinit_array runs, so this function can't be instrumented.
+__attribute__((no_sanitize("address")))
 static void set_stack_size(void)
 {
     struct rlimit limit;
@@ -22,7 +24,7 @@ static void set_stack_size(void)
 #endif
         return;
     }
-    if (limit.rlim_cur >= FLOORMAT_STACK_SIZE)
+    if (limit.rlim_cur == FLOORMAT_STACK_SIZE)
         return;
 
     limit.rlim_cur = FLOORMAT_STACK_SIZE;

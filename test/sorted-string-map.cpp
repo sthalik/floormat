@@ -214,7 +214,7 @@ void test_against_std_map()
             expected.try_emplace(key, step);
             break;
         case 6:
-            fm_assert(m.emplace_hint(m.begin() + next(m.size() + 1), view(key), step)->first == view(key));
+            fm_assert(m.emplace_hint(m.begin() + isize(next(m.size() + 1)), view(key), step)->first == view(key));
             expected.try_emplace(key, step);
             break;
         }

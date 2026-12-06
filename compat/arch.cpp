@@ -3,8 +3,8 @@
 #if defined __x86_64__ || defined _M_X64 || defined __SSE__ || defined _M_IX86_FP && _M_IX86_FP >= 1
 #   define FLOORMAT_FP_MXCSR
 #   include <pmmintrin.h>
-#elif defined _MSC_VER && (defined _M_ARM64 || defined _M_ARM)
-#   define FLOORMAT_FP_CONTROLFP
+#endif
+#ifdef _WIN32
 #   include <float.h>
 #endif
 
@@ -13,14 +13,8 @@ namespace floormat {
 void set_fp_mask() noexcept
 {
 #if defined FLOORMAT_FP_MXCSR
-    u32 bits = _MM_MASK_MASK | _MM_FLUSH_ZERO_ON;
-    // Setting DAZ faults on a CPU without it. Every x86-64 or SSE3 CPU has it.
-#   if defined __x86_64__ || defined _M_X64 || defined __SSE3__ || defined __AVX__
-    bits |= _MM_DENORMALS_ZERO_ON;
-#   endif
-    _mm_setcsr(_mm_getcsr() | bits);
-#elifdef FLOORMAT_FP_CONTROLFP
-    (void)_controlfp(_DN_FLUSH, _MCW_DN);
+    // Setting DAZ faults on CPUs without it, such as the Pentium III and early Pentium 4 steppings.
+    _mm_setcsr(_mm_getcsr() | _MM_MASK_MASK | _MM_FLUSH_ZERO_ON | _MM_DENORMALS_ZERO_ON);
 // ARM's FZ bit flushes denormal inputs as well as results.
 #elif defined __aarch64__ || defined __arm64__
     u64 fpcr;
@@ -30,6 +24,9 @@ void set_fp_mask() noexcept
     u32 fpscr;
     __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
     __asm__ volatile("vmsr fpscr, %0" : : "r"(fpscr | u32{1} << 24));
+#endif
+#ifdef _WIN32
+    (void)_controlfp(_DN_FLUSH, _MCW_DN);
 #endif
 }
 

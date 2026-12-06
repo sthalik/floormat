@@ -542,7 +542,7 @@ void SpriteBatch::draw(tile_shader& shader, bool do_sort)
         // quad_indexes(i) depends only on i, so already-uploaded entries never go stale
         if (size > slot.index_uploaded)
         {
-            slot.index_buffer_handle.setSubData(slot.index_uploaded * sizeof(Quads::indexes),
+            slot.index_buffer_handle.setSubData(GLintptr(slot.index_uploaded * sizeof(Quads::indexes)),
                                                 ArrayView{ I.data() + slot.index_uploaded, size - slot.index_uploaded });
             slot.index_uploaded = size;
         }

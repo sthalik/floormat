@@ -16,7 +16,7 @@ static_assert(packs_to<plane_wide_table>({0, 1, 0}, 1 << 16) && packs_to<plane_w
 static_assert(packs_to<plane_wide_table>({0xffffffff, 1, 0}, (u64{1} << 33) - 1));
 static_assert(packs_to<plane_large_table>({1, 0, 0}, 1) && packs_to<plane_large_table>({0, 1, 0}, 8) && packs_to<plane_large_table>({8, 0, 0}, 64));
 static_assert(packs_to<plane_large_table>({0, 8, 0}, 128) && packs_to<plane_large_table>({16, 0, 0}, 256) && packs_to<plane_large_table>({0, 16, 0}, 1024));
-static_assert(packs_to<plane_large_table>({63, 63, 0}, 4095) && top_bytes<plane_large_table> == 24 << 4);
+static_assert(packs_to<plane_large_table>({63, 63, 0}, 4095) && top_bytes<plane_large_table> == (24uz << 4) * sizeof(nullptr) / 8);
 
 void check_plane_wide()
 {

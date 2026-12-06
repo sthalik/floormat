@@ -107,14 +107,20 @@ void set_target(Table& t)
     tracked::hook = act_on<Table>;
 }
 
+constexpr auto chunk_table_mem_source = sizeof nullptr == 4 ? mlt_source::heap : mlt_source::superpage;
+
 constexpr inline mlt_params chunk_like_params = mlt_params{
     .levels = { {.bits = 14}, {.bits = 4}, {.bits = 18, .dynamic = true}, },
-    .top_source = mlt_source::superpage,
-    .page_source = mlt_source::superpage,
+    .top_source = chunk_table_mem_source,
+    .page_source = chunk_table_mem_source,
 }.validate();
 
+constexpr auto object_table_bits_first_level  = sizeof(void*) == 4 ? 18 : 17,
+               object_table_bits_second_level = sizeof(void*) == 4 ? 19 : 18;
+
 constexpr inline mlt_params id_like_params = mlt_params{
-    .levels = { {.bits = 17}, {.bits = 18, .dynamic = true}, },
+    .levels = { {.bits = object_table_bits_first_level},
+                {.bits = object_table_bits_second_level, .dynamic = true}, },
     .top_source = mlt_source::superpage,
     .page_source = mlt_source::superpage,
     .free_empty = true,
@@ -133,15 +139,25 @@ constexpr inline mlt_params deep_params = mlt_params{
     .free_empty = true,
 }.validate();
 
+constexpr auto byte_table_bits_first_level  = sizeof(void*) == 4 ? 18 : 17,
+               byte_table_bits_second_level = 21;
+
 constexpr inline mlt_params byte_params = mlt_params{
-    .levels = { {.bits = 17}, {.bits = 21, .dynamic = true}, },
-    .top_source = mlt_source::superpage,
-    .page_source = mlt_source::superpage,
-    .free_empty = true,
-}.validate();
+    .levels = {
+            { .bits = byte_table_bits_first_level },
+            { .bits = byte_table_bits_second_level, .dynamic = true }, },
+        .top_source = mlt_source::superpage,
+        .page_source = mlt_source::superpage,
+        .free_empty = true,
+    }.validate();
+
+constexpr auto short_table_bits_first_level  = sizeof(void*) == 4 ? 19 : 18,
+               short_table_bits_second_level = 20;
 
 constexpr inline mlt_params short_params = mlt_params{
-    .levels = { {.bits = 18}, {.bits = 20, .dynamic = true}, },
+    .levels = {
+        {.bits = short_table_bits_first_level},
+        {.bits = short_table_bits_second_level, .dynamic = true}, },
     .top_source = mlt_source::superpage,
     .page_source = mlt_source::superpage,
 }.validate();

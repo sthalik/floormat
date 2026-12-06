@@ -139,7 +139,8 @@ void check_chunk_like()
 
 void check_id_like()
 {
-    static_assert(id_like_table::key_bits == 35);
+    constexpr u32 expected_key_bits = sizeof nullptr == 4 ? 37 : 35;
+    static_assert(id_like_table::key_bits == expected_key_bits);
     constexpr u64 page = u64{1} << id_like_table::page_bits;
     constexpr u64 mask = page - 1;
     constexpr u64 k0 = 1025, k1 = page + 7, k2 = (u64{1} << 35) - 1, k3 = 5 * page + 3;

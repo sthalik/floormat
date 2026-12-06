@@ -78,12 +78,12 @@ constexpr erased_constraints::range erased_range_from_range(const Math::Vector<N
                                                             const Math::Vector<N, T>& max0)
 {
     static_assert(N <= 4);
-    static_assert(sizeof T{} <= sizeof 0uz);
+    static_assert(sizeof T{} <= sizeof erased_constraints::range::element::u);
     using type = erased_constraints::range::type_;
 
     using Element = std::conditional_t<std::is_floating_point_v<T>, float,
-                                       std::conditional_t<std::is_unsigned_v<T>, usize,
-                                                          std::make_signed_t<usize>>>;
+                                       std::conditional_t<std::is_unsigned_v<T>, erased_constraints::range::U,
+                                                          erased_constraints::range::I>>;
 
     Math::Vector4<Element> min{limits<Element>::min}, max{limits<Element>::max};
     for (auto i = 0u; i < N; i++)
@@ -99,20 +99,14 @@ constexpr erased_constraints::range erased_range_from_range(const Math::Vector<N
     }
     else if constexpr(std::is_unsigned_v<T>)
     {
-        static_assert(sizeof T{} <= sizeof 0uz);
         return { .min = {.u4 = min}, .max = {.u4 = max}, .type = type::type_uint4 };
     }
     else if constexpr(std::is_signed_v<T>)
     {
-        static_assert(sizeof T{} <= sizeof 0uz);
         return { .min = {.i4 = min}, .max = {.i4 = max}, .type = type::type_int4 };
     }
     else
-    {
-        static_assert(sizeof T{} == (usize)-1);
-        static_assert(sizeof T{} != (usize)-1);
-        return {};
-    }
+        static_assert(false);
 }
 
 template<typename T>

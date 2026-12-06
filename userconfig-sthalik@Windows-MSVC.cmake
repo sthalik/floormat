@@ -37,7 +37,6 @@ function(fm-userconfig-external)
              SDL_STATIC                                         OFF
              SDL_SHARED                                         ON
              SDL_FORCE_STATIC_VCRT                              OFF
-             SDL_LIBC                                           ON
              CORRADE_BUILD_STATIC                               OFF
              CORRADE_PLUGINMANAGER_NO_DYNAMIC_PLUGIN_SUPPORT    OFF
              MAGNUM_BUILD_STATIC                                OFF

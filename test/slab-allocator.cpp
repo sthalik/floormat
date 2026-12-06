@@ -12,6 +12,7 @@
 #include <memory_resource>
 #include <type_traits>
 #include <new>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -1517,7 +1518,7 @@ void test_std_containers()
         for (u64 i = 0; i < 100; i++)
             vector.push_back({{i * 31, i * 37}});
         fm_assert((uptr)vector.data() % 64 == 0 && v.num_allocated_buffers() == 0);
-        for (u64 i = 0; i < 100; i++)
+        for (usize i = 0; i < 100; i++)
             fm_assert(vector[i].values[0] == i * 31 && vector[i].values[1] == i * 37);
     }
     fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
@@ -2150,7 +2151,7 @@ void test_pool_pointer_pages_committed_as_size_classes_get_used()
     constexpr slab::tunables tunables{.max_slab_bytes = 2 << 20, .buffer_source = slab::buffer_source::guard_pages,
                                       .has_pool_per_type = false};
     using R = slab::memory_resource<tag_pool_pointer_pages_committed_as_size_classes_get_used, tunables>;
-    static_assert(R::num_size_classes * sizeof(uptr) > (2 << 20) - 4096);
+    static_assert(R::num_size_classes * sizeof(uptr) > (2 << 20) * sizeof nullptr / 8 - 4096);
     constexpr u32 n = 16;
     const auto r = std::make_unique<R[]>(n);
     void* p[n];
@@ -2422,7 +2423,7 @@ void test_arrays_above_largest_slab()
 {
     using R = slab::memory_resource<tag_arrays_above_largest_slab, without_guard_pages(single_threaded)>;
     constexpr u32 slab_bytes = R::tunables.max_slab_bytes, extent_bytes = R::tunables.max_array_extent_bytes;
-    static_assert(slab_bytes < extent_bytes && extent_bytes == 32 << 20);
+    static_assert(slab_bytes < extent_bytes && extent_bytes == slab::tunables{}.max_array_extent_bytes);
     constexpr u32 sizes[] = {slab_bytes + 16, extent_bytes, extent_bytes + 16};
     R r;
     const slab::detail::arena& arena = r.arena();
@@ -2672,18 +2673,20 @@ void test_pool_per_type_index_used_by_second_resource(std::integer_sequence<u32,
     constexpr u32 last = sizeof...(I) - 1;
     using L = distinct_16_byte_object<last>;
     R r1, r2;
-    void* const p[] = {r1.allocate<16, 8, distinct_16_byte_object<I>>()...};
+    const std::tuple a1{slab::allocator<distinct_16_byte_object<I>, R>{&r1}...};
+    const std::tuple a2{slab::allocator<distinct_16_byte_object<I>, R>{&r2}...};
+    void* const p[] = {std::get<I>(a1).allocate()...};
     fm_assert(slab::detail::pool_per_type_index<L> != (u32)-1);
-    fm_assert(((r1.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 1) && ...));
+    fm_assert(((std::get<I>(a1).num_allocated_buffers() == 1) && ...));
     void* const v = r2.allocate<16, 8>();
-    fm_assert(((r2.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
-    void* const q = r2.allocate<16, 8, L>();
-    fm_assert(((r2.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == (I == last ? 1u : 0u)) && ...));
+    fm_assert(((std::get<I>(a2).num_allocated_buffers() == 0) && ...));
+    void* const q = std::get<last>(a2).allocate();
+    fm_assert(((std::get<I>(a2).num_allocated_buffers() == (I == last ? 1u : 0u)) && ...));
     fm_assert(r1.num_allocated_buffers<16, 8>() == 0 && r2.num_allocated_buffers<16, 8>() == 1);
-    r2.deallocate<16, 8, L>(q);
+    std::get<last>(a2).deallocate(q);
     r2.deallocate<16, 8>(v);
-    (r1.deallocate<16, 8, distinct_16_byte_object<I>>(p[I]), ...);
-    fm_assert(((r1.num_allocated_buffers<16, 8, distinct_16_byte_object<I>>() == 0) && ...));
+    (std::get<I>(a1).deallocate(p[I]), ...);
+    fm_assert(((std::get<I>(a1).num_allocated_buffers() == 0) && ...));
 }
 
 template<typename T, typename R>

@@ -1,7 +1,9 @@
 #include "hash-table-load-factor.hpp"
+#include "assert.hpp"
 #include "array-size.hpp"
 #include "lower-bound.hpp"
 #include <cr/Math.h>
+#include <mg/Functions.h>
 
 namespace floormat::Hash {
 
@@ -44,15 +46,23 @@ constexpr float test(usize element_count) {
     return get_value(element_count, open_addressing_load_factor_table);
 }
 
-static_assert(test(          0) == 0.80f);
-static_assert(test(         32) == 0.80f);
-static_assert(test(         33) == 0.75f);
-static_assert(test(        250) == 0.75f);
-static_assert(test(        251) == 0.70f);
-static_assert(test( 90'000'000) == 0.40f);
-static_assert(test(100'000'000) == 0.40f);
-static_assert(test(100'000'001) == 0.40f);
-static_assert(test((usize)-1)  == 0.40f);
+template<float a, float b>
+constexpr bool compare()
+{
+    constexpr float eps = 1e-8f;
+    fm_assert(Math::abs(a - b) < eps);
+    return true;
+}
+
+static_assert(compare< test(          0), 0.80f >());
+static_assert(compare< test(         32), 0.80f >());
+static_assert(compare< test(         33), 0.75f >());
+static_assert(compare< test(        250), 0.75f >());
+static_assert(compare< test(        251), 0.70f >());
+static_assert(compare< test( 90'000'000), 0.40f >());
+static_assert(compare< test(100'000'000), 0.40f >());
+static_assert(compare< test(100'000'001), 0.40f >());
+static_assert(compare< test((usize)-1),   0.40f >());
 
 } // namespace
 

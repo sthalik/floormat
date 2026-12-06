@@ -9,6 +9,7 @@
 #include <cstring>
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
+#include "checked-cast.hpp"
 #endif
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -967,7 +968,7 @@ allocate_from_free_extent:
     write_extent_pagemap_entries(a, has_free_front ? (usize)first : start, (usize)end, slab);
 #if fm_ASAN
     if (!has_free_front)
-        __asan_poison_memory_region(a.base + start, first - start);
+        __asan_poison_memory_region(a.base + start, checked_cast<usize>(first - start));
 #endif
     atomic_store(&a.bump_offset, (u32)(end / 16), memory_order::relaxed);
     commit_arena_bytes(a, bump, (usize)end, first_superpage, num_superpages);

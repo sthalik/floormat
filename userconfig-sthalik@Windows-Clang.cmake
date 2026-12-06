@@ -1,6 +1,11 @@
 if(CMAKE_BUILD_TYPE MATCHES "^[Dd][Ee][Bb][Uu][Gg]$")
     if(FLOORMAT_ASAN OR FLOORMAT_COVERAGE)
-        add_compile_options(-O3 -march=native)
+        if(CMAKE_SIZEOF_VOID_P GREATER 4)
+            add_compile_options(-O3 -march=native)
+        else()
+            # 32-bit tests run the instructions 32-bit release builds use.
+            add_compile_options(-O3 -march=westmere)
+        endif()
     endif()
     if(FLOORMAT_COVERAGE)
         add_definitions(
@@ -191,14 +196,20 @@ if(FLOORMAT_ASAN)
     unset(fm_asan_old)
 endif()
 
-if(FLOORMAT_ASAN AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-asan/.")
-    sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-asan")
-elseif(CMAKE_BUILD_TYPE MATCHES "^[Dd][Ee][Bb][Uu][Gg]$" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-debug/.")
-    sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-debug")
-elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-release/.")
-    sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-release")
+set(OpenCV_STATIC ON CACHE INTERNAL "" FORCE)
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-x86-release/.")
+        sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-x86-release")
+    endif()
+else()
+    if(FLOORMAT_ASAN AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-asan/.")
+        sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-asan")
+    elseif(CMAKE_BUILD_TYPE MATCHES "^[Dd][Ee][Bb][Uu][Gg]$" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-debug/.")
+        sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-debug")
+    elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-release/.")
+        sets(PATH OpenCV_DIR "${CMAKE_CURRENT_LIST_DIR}/build/external/opencv/clang-release")
+    endif()
 endif()
-set(OpenCV_STATIC ON CACHE BOOL "" FORCE)
 
 set(CMAKE_INSTALL_MESSAGE NEVER)
 
@@ -211,30 +222,44 @@ set(CMAKE_INSTALL_MESSAGE NEVER)
 # unaligned 32-byte access slow. Integer arithmetic stays at 128 bits either way.
 # fm-userconfig-post below sets =256 on files where 128-bit copies are hot.
 # sse42, avx1 and avx2 exist to measure what each half costs. Nothing ships them.
-if(NOT DEFINED FLOORMAT_SIMD)
+if(CMAKE_SIZEOF_VOID_P GREATER 4)
     set(FLOORMAT_SIMD "avx128" CACHE STRING "")
-endif()
-set_property(CACHE FLOORMAT_SIMD PROPERTY STRINGS sse42 avx1 avx128 avx2)
-if(FLOORMAT_SIMD STREQUAL "avx128")
-    set(fm_simd "-march=x86-64-v2 -mavx -mno-avx2 -mprefer-vector-width=128")
-elseif(FLOORMAT_SIMD STREQUAL "avx1")
-    set(fm_simd "-march=x86-64-v2 -mavx -mno-avx2")
-elseif(FLOORMAT_SIMD STREQUAL "avx2")
-    set(fm_simd "-march=x86-64-v2 -mavx2 -maes")
-elseif(FLOORMAT_SIMD STREQUAL "sse42")
-    set(fm_simd "-march=x86-64-v2")
+    set(_cpu "-march=x86-64-v2")
 else()
-    message(FATAL_ERROR "FLOORMAT_SIMD must be 'sse42', 'avx1', 'avx128' or 'avx2', "
+    # Forced because avx1, avx128 and avx2 add AVX, which Westmere lacks.
+    set(FLOORMAT_SIMD "none" CACHE STRING "" FORCE)
+    set(_cpu "-march=westmere")
+endif()
+set_property(CACHE FLOORMAT_SIMD PROPERTY STRINGS none sse42 avx1 avx128 avx2)
+
+if(FLOORMAT_SIMD STREQUAL "avx128")
+    set(fm_simd "${_cpu} -mavx -mno-avx2 -mprefer-vector-width=128")
+elseif(FLOORMAT_SIMD STREQUAL "avx1")
+    set(fm_simd "${_cpu} -mavx -mno-avx2")
+elseif(FLOORMAT_SIMD STREQUAL "avx2")
+    set(fm_simd "${_cpu} -mavx2 -maes")
+elseif(FLOORMAT_SIMD STREQUAL "sse42")
+    set(fm_simd "${_cpu}")
+elseif(FLOORMAT_SIMD STREQUAL "none")
+    if(CMAKE_SIZEOF_VOID_P GREATER 4)
+        set(fm_simd "-mpopcnt")
+    else()
+        set(fm_simd "${_cpu}")
+    endif()
+else()
+    message(FATAL_ERROR "FLOORMAT_SIMD must be 'none', 'sse42', 'avx1', 'avx128' or 'avx2', "
                         "got '${FLOORMAT_SIMD}'")
 endif()
 
 sets(STRING
-     CMAKE_C_FLAGS "${fm_simd} -ggdb -gcolumn-info"
-     CMAKE_C_FLAGS_DEBUG "-fstack-protector-all -ggdb -gdwarf-aranges"
-     CMAKE_C_FLAGS_RELEASE "-O3 -mpopcnt -fomit-frame-pointer -fno-stack-protector -static"
+     CMAKE_C_FLAGS "-ggdb -gcolumn-info -gdwarf-aranges"
+     CMAKE_C_FLAGS_DEBUG "-fstack-protector-all -mno-avx -mno-avx2 -mno-aes"
+     CMAKE_C_FLAGS_RELEASE "${fm_simd} -O3 -fomit-frame-pointer -fno-stack-protector -static"
      CMAKE_EXE_LINKER_FLAGS_DEBUG ""
      CMAKE_SHARED_LINKER_FLAGS_DEBUG ""
 )
+unset(_cpu)
+unset(fm_simd)
 
 sets(STRING
      CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS}"
@@ -247,6 +272,12 @@ add_definitions(-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES)
 if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 18)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fassume-nothrow-exception-dtor>)
 endif()
+
+add_compile_options(
+    $<$<CONFIG:Debug>:-fno-omit-frame-pointer>
+    $<$<CONFIG:Debug>:-fno-optimize-sibling-calls>
+    $<$<CONFIG:Debug>:-fasynchronous-unwind-tables>
+)
 
 # for building submodule dependencies
 function(fm-userconfig-external)

@@ -4972,11 +4972,13 @@ void test_cover_script_leave_peek_enclosed()
     fm_assert(n <= 1);
 }
 
+constexpr u32 threat_reaches[] = { 2*(u32)tile_size_xy, 3*(u32)tile_size_xy/2, (u32)tile_size_xy };
+
 } // namespace
 
+// Under ASan, clang gave one test calling all these helpers a frame over the 1 MiB main thread stack.
 void Test::test_cover_point()
 {
-    const u32 threat_reaches[] = { 2*(u32)tile_size_xy, 3*(u32)tile_size_xy/2, (u32)tile_size_xy };
     test_hides_behind_wall({4, 8}, {12, 8}, {7, 8}, {16, 96}, {1, 0});
     test_hides_behind_wall({8, 12}, {8, 4}, {8, 9}, {96, 16}, {0, -1});
     // Cell-centred candidates sit 4 px off the pillar's centre line, so the 24 px body fits the
@@ -5030,7 +5032,11 @@ void Test::test_cover_point()
         test_shift_to_only_spot(3, false, size);
         test_shift_to_only_spot(-1, false, size);
     }
-    const auto [hidden, peek] = test_cover_script();
+}
+
+void Test::test_cover_point2()
+{
+    const auto hidden = test_cover_script().hidden;
     test_cover_script_at_wall_end(hidden);
     // cover_scene's gun is at the body's center, and test_cover_script's is not, so they peek from
     // different spots.
@@ -5069,6 +5075,12 @@ void Test::test_cover_point()
     test_cover_script_no_path_far_change();
     test_cover_script_no_path_door_opens();
     test_cover_script_no_path_critter_leaves();
+}
+
+void Test::test_cover_point3()
+{
+    const auto c0 = peek_with_gun(0);
+    const auto hidden = c0.hidden;
     test_movement_range_cache();
     test_movement_range_border_around_block();
     test_reachable_lattice_points();
@@ -5108,6 +5120,12 @@ void Test::test_cover_point()
     test_cover_script_retreat_end_seen(hidden, false);
     test_cover_script_retreat_end_seen(hidden, true);
     test_cover_script_search_resumes_octant_after_retreat_restart(hidden);
+}
+
+void Test::test_cover_point4()
+{
+    const auto [hidden, peek] = test_cover_script();
+    const auto c0 = peek_with_gun(0);
     test_cover_script_far_cover(false);
     test_cover_script_far_cover(true);
     test_cover_script_cover_over_two_chunks_away();
@@ -5137,6 +5155,10 @@ void Test::test_cover_point()
     const auto c = test_cover_script(hidden + side*((int)body.y() + 1));
     fm_assert(c.hidden == hidden);
     fm_assert((Vector3i(c.peek).y() - Vector3i(c.hidden).y())*side.y() < 0);
+}
+
+void Test::test_cover_point5()
+{
     test_seen_on_path();
     test_search_drops_exposed_cover_seen_by_threat_in_neighbor_octant();
     test_unreachable_spots_outside_disc_removed();
@@ -5157,6 +5179,10 @@ void Test::test_cover_point()
     test_search_takes_reachable_in_reach_spot();
     test_search_caps_body_checks_per_update(false);
     test_search_caps_body_checks_per_update(true);
+}
+
+void Test::test_cover_point6()
+{
     test_cover_script_rehides(0);
     for (const auto threat_reach : threat_reaches)
         test_cover_script_rehides(threat_reach);

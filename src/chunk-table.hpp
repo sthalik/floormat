@@ -12,6 +12,8 @@ struct chunk_coords_;
 
 namespace floormat::detail {
 
+namespace { constexpr auto chunk_table_mem_source = sizeof nullptr == 4 ? mlt_source::heap : mlt_source::superpage; }
+
 // key: oy | ox | z | ly:9 | lx:9
 constexpr inline mlt_params chunk_table_params = mlt_params{
     .levels = {
@@ -19,8 +21,8 @@ constexpr inline mlt_params chunk_table_params = mlt_params{
         {.bits = {0, 0, (u32)std::bit_width(u32(chunk_z_count - 1))}},
         {.bits = {9, 9, 0}, .dynamic = true},
     },
-    .top_source = mlt_source::superpage,
-    .page_source = mlt_source::superpage,
+    .top_source  = chunk_table_mem_source,
+    .page_source = chunk_table_mem_source,
 }.validate();
 
 class chunk_table

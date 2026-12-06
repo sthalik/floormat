@@ -29,7 +29,7 @@ namespace {
 struct file_id { u64 dev, ino; };
 struct file_id_hash {
     usize operator()(const file_id& id) const noexcept {
-        return id.dev * 0x9E3779B97F4A7C15ull ^ id.ino;
+        return usize(id.dev * 0x9E3779B97F4A7C15ull ^ id.ino);
     }
 };
 struct file_id_eq {

@@ -6,7 +6,7 @@ namespace floormat::entities::erased_constraints {
 
 struct range final
 {
-    using U = usize;
+    using U = std::common_type_t<usize, u64>;
     using I = std::make_signed_t<U>;
     enum type_ : unsigned char {
         type_none,

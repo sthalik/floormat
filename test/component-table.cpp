@@ -443,7 +443,7 @@ void test_random_operations()
             t.get<stats_field::experience>(row) = m.experience;
             t.get<label_field::text>(row) = m.text;
             t.get<label_field::tracked>(row).value = m.tracked_value;
-            model.insert(model.begin() + row, move(m));
+            model.insert(model.begin() + isize(row), move(m));
         }
         else if (kind < 60)
         {
@@ -451,17 +451,17 @@ void test_random_operations()
             is_id_used[(model[row].id - id_at(0)) / 3] = false;
             num_used_ids--;
             t.erase_row(row);
-            model.erase(model.begin() + row);
+            model.erase(model.begin() + isize(row));
         }
         else if (kind < 80)
         {
             const u32 row = random_below(t.size());
             model_row m = move(model[row]);
-            model.erase(model.begin() + row);
+            model.erase(model.begin() + isize(row));
             std::vector<model_row>& dst_model = models[1 - k];
             const u32 dst_row = t.move_row_to(tables[1 - k], row);
             fm_assert(dst_row == model_lower_bound(dst_model, m.id));
-            dst_model.insert(dst_model.begin() + dst_row, move(m));
+            dst_model.insert(dst_model.begin() + isize(dst_row), move(m));
         }
         else
         {

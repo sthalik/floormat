@@ -105,7 +105,7 @@ void test_default_constructed_containers()
         std::basic_string<char, std::char_traits<char>, containers_allocator<char>> s(1000, 'x');
         s += "tail";
         fm_assert(is_in_arena(r, v.data()) && is_in_arena(r, &*m.begin()) && is_in_arena(r, s.data()));
-        for (u64 i = 0; i < 1000; i++)
+        for (usize i = 0; i < 1000; i++)
             fm_assert(v[i] == i * 7);
         for (u32 i = 0; i < 300; i++)
             fm_assert(m.at(i) == u64{i} * 3);

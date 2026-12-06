@@ -136,7 +136,7 @@ u32 erase_if(sorted_string_map<T>& m, Pred&& pred)
     for (u32 i = 0; i < size; i++)
     {
         const u32 offset = strings.offsets_array[i], key_size = strings.lengths_array[i];
-        if (pred(m.begin()[i]))
+        if (pred(m.begin()[i32(i)]))
         {
             destroy_at(m._values + i);
             num_string_bytes_removed += key_size + 1;

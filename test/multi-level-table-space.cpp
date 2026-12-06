@@ -20,7 +20,7 @@ namespace {
 using chunk_table_mlt = multi_level_table<chunk*, detail::chunk_table_params>;
 
 static_assert(move_only<chunk_table_mlt>);
-static_assert(top_bytes<chunk_table_mlt> == 4 << 20 && sizeof(chunk*) << chunk_table_mlt::page_bits == 2 << 20);
+static_assert(top_bytes<chunk_table_mlt> == (4uz << 20) * sizeof nullptr / 8 && sizeof(chunk*) << chunk_table_mlt::page_bits == (2uz << 20) * sizeof nullptr / 8);
 
 static_assert(chunk_table_mlt::dims == 3 && chunk_table_mlt::key_bits == 37);
 static_assert(packs_to<chunk_table_mlt>({1, 0, 0}, 1) && packs_to<chunk_table_mlt>({0, 1, 0}, 1 << 9) && packs_to<chunk_table_mlt>({0, 0, 1}, 1 << 18));
@@ -36,7 +36,7 @@ static_assert(packs_to<space_zero_free_table>({0, 0, 1}, 16) && packs_to<space_z
 static_assert(packs_to<space_one_entry_table>({1, 0, 0}, 1) && packs_to<space_one_entry_table>({0, 0, 1}, 2));
 static_assert(packs_to<space_large_table>({0, 0, 1}, 16) && packs_to<space_large_table>({4, 0, 0}, 64) && packs_to<space_large_table>({0, 4, 0}, 128));
 static_assert(packs_to<space_large_table>({8, 0, 0}, 256) && packs_to<space_large_table>({0, 8, 0}, 512) && packs_to<space_large_table>({0, 0, 4}, 1024));
-static_assert(packs_to<space_large_table>({15, 15, 7}, 2047) && top_bytes<space_large_table> == 24 << 3);
+static_assert(packs_to<space_large_table>({15, 15, 7}, 2047) && top_bytes<space_large_table> == (24uz << 3) * sizeof nullptr / 8);
 
 void check_chunk_table()
 {

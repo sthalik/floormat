@@ -12,8 +12,6 @@
 #pragma GCC diagnostic ignored "-Wswitch-default"
 #endif
 
-#define HAVE_LIBC 1
-#include <SDL_keycode.h>
 #include <imgui_internal.h>
 
 #ifdef __GNUG__
