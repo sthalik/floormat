@@ -24,6 +24,7 @@ struct object_proto
     bptr<anim_atlas> atlas;
     Vector2b offset, bbox_offset;
     Vector2ub bbox_size = Vector2ub(tile_size_xy);
+    u8 z_offset = 0;
     u32 delta = 0;
     u16 frame = 0;
     object_type type : 3              = object_type::none;
@@ -121,6 +122,10 @@ protected:
     // In scenery, it would make generic_scenery and door_scenery bigger on MSVC, which doesn't reuse a base's
     // tail padding.
     const scenery_type _scenery_type;
+public:
+    // After _scenery_type, it takes a byte of tail padding. Next to offset, it would make object 8 bytes bigger.
+    const u8 z_offset;
+protected:
 
     object(object_id id, class chunk& c, const object_proto& proto, object_type type, enum scenery_type scenery_type);
     void set_bbox_(Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size, pass_mode pass);

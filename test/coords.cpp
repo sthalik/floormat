@@ -42,17 +42,20 @@ constexpr bool test_point_components()
     constexpr Vector2b offsets[] = {
         -half_tile<Vector2b>, Vector2b{tile_size<Vector2i> - half_tile<Vector2i> - Vector2i{1}}, {-1, 1},
     };
+    constexpr u8 z_offsets[] = { 0, 1, tile_size_z - 1 };
     for (const auto c : chunks)
         for (const auto t : tiles)
             for (const auto o : offsets)
-            {
-                const auto pt = point{c, t, o};
-                const auto xy = Vector2i{c.x, c.y}*i32{TILE_MAX_DIM} + Vector2i(t);
-                const auto pos = Vector3i{xy*tile_size_xy + Vector2i(o), c.z*tile_size_z};
-                fm_assert(Vector3i(pt) == pos && point{pos} == pt);
-                fm_assert(pt.chunk3() == c && pt.local() == t && pt.offset() == o);
-                fm_assert(pt.coord() == global_coords{c, t} && Vector2i(pt.coord()) == xy);
-            }
+                for (const auto z : z_offsets)
+                {
+                    const auto pt = point{c, t, o, z};
+                    const auto xy = Vector2i{c.x, c.y}*i32{TILE_MAX_DIM} + Vector2i(t);
+                    const auto pos = Vector3i{xy*tile_size_xy + Vector2i(o), c.z*tile_size_z + z};
+                    fm_assert(Vector3i(pt) == pos && point{pos} == pt);
+                    fm_assert(pt.chunk3() == c && pt.local() == t && pt.offset() == o && pt.z_offset() == z);
+                    fm_assert(pt.coord() == global_coords{c, t} && Vector2i(pt.coord()) == xy);
+                    fm_assert((z == 0) == (pt == point{c, t, o}));
+                }
     return true;
 }
 
@@ -94,6 +97,32 @@ void test_normalize_point()
     fm_assert_equal(point{{{ -1,   1,    1}, { 7,  9}}, { 31, -31} }, norm(c, {  30, -62 }));
     fm_assert_equal(point{{{  0,   2,    1}, { 7,  9}}, {  1,  31} }, norm(c, {1024, 1024}));
     fm_assert_equal(point{{{ 8194, -8191,2}, {15,  1}}, {  1,   1} }, norm(d, {2048, 1087}));
+
+    const auto e = point{{-1, 1, 2}, {0, 15}, {0, 0}, 100};
+    fm_assert_equal(point{{-2, 2, 2}, {15, 0}, {-1, 1}, 100}, norm(e, {-65, 65}));
+    fm_assert_equal(point{{-2, 2, 2}, {15, 0}, {-1, 1}, 100}, e + Vector2i{-65, 65});
+}
+
+void test_normalize_point_z()
+{
+    const auto norm = [](const point& pt, Vector3i delta) { return point::normalize_coords(pt, delta); };
+    const auto a = point{{-1, 1, 2}, {0, 15}, {0, 0}, 100};
+    fm_assert_equal(point{{-1, 1, 2}, {0, 15}, {0, 0}, tile_size_z - 1}, norm(a, {0, 0, tile_size_z - 101}));
+    fm_assert_equal(point{{-1, 1, 3}, {0, 15}, {0, 0}, 0}, norm(a, {0, 0, tile_size_z - 100}));
+    fm_assert_equal(point{{-1, 1, 2}, {0, 15}, {0, 0}, 0}, norm(a, {0, 0, -100}));
+    fm_assert_equal(point{{-1, 1, 1}, {0, 15}, {0, 0}, tile_size_z - 1}, norm(a, {0, 0, -101}));
+    fm_assert_equal(point{{-2, 2, 4}, {15, 0}, {-1, 1}, 4}, norm(a, {-65, 65, 2*tile_size_z - 96}));
+    fm_assert_equal(point{{-1, 1, 0}, {0, 15}, {0, 0}, 100}, norm(a, {0, 0, -2*tile_size_z}));
+
+    const auto bottom = point{{0, 0, chunk_z_min}, {}, {}, 0};
+    fm_assert_equal(most_negative_point_z, Vector3i(bottom).z());
+    fm_assert_equal(point{{0, 0, chunk_z_min}, {}, {}, tile_size_z - 1}, norm(bottom, {0, 0, tile_size_z - 1}));
+    fm_assert_equal(point{{0, 0, chunk_z_min + 1}, {}, {}, 0}, norm(bottom, {0, 0, tile_size_z}));
+
+    const auto top = point{{0, 0, chunk_z_max}, {}, {}, tile_size_z - 1};
+    fm_assert_equal(most_positive_point_z + tile_size_z - 1, Vector3i(top).z());
+    fm_assert_equal(point{{0, 0, chunk_z_max}, {}, {}, 0}, norm(top, {0, 0, 1 - tile_size_z}));
+    fm_assert_equal(point{{0, 0, chunk_z_max - 1}, {}, {}, tile_size_z - 1}, norm(top, {0, 0, -tile_size_z}));
 }
 
 void test_point()
@@ -276,6 +305,11 @@ static_assert(point{most_positive_point}.chunk3() == chunk_coords_{chunk_xy_max,
               && point{most_positive_point}.local() == local_coords{15, 15} && point{most_positive_point}.offset() == Vector2b{31, 31});
 static_assert(point{{3, -4, 7}, {5, 6}, {-32, 31}}.offset() == Vector2b{-32, 31}
               && point{{3, -4, 7}, {5, 6}, {-32, 31}}.coord() == global_coords{{3, -4, 7}, {5, 6}});
+static_assert(point{{3, -4, -7}, {5, 6}, {-32, 31}, 9}.z_offset() == 9
+              && point{{3, -4, -7}, {5, 6}, {-32, 31}, 9}.coord() == global_coords{{3, -4, -7}, {5, 6}});
+static_assert(point::from_coord(global_coords{{3, -4, -7}, {5, 6}}, {-32, 31}, 9) == point{{3, -4, -7}, {5, 6}, {-32, 31}, 9}
+              && point::from_coord(global_coords{{chunk_xy_max, chunk_xy_max, chunk_z_max}, {15, 15}}, {31, 31}, tile_size_z - 1)
+                 == point{most_positive_point + Vector3i{0, 0, tile_size_z - 1}});
 
 constexpr auto point_in_level_3 = Vector3i{5, -7, 3*tile_size_z + 17};
 static_assert(Vector3i(point{point_in_level_3}) == point_in_level_3 && point{point_in_level_3}.chunk3().z == 3);
@@ -296,6 +330,7 @@ void Test::test_coords()
     fm_assert(test_point_components());
     fm_assert(test_point_order());
     test_normalize_point();
+    test_normalize_point_z();
     test_point();
     test_pixel_to_point();
     fm_assert(test_chunk_coords_assign());

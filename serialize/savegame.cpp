@@ -161,10 +161,12 @@ using proto_t  = u16;
 // 31: drop critter::offset_frac, store object::delta in ns
 // 32: add world frame number and game time
 // 33: move anim and scenery atlases under art/
-static constexpr proto_t proto_version = 33;
+// 34: store chunk z as unsigned points above chunk_z_min, move z_offset from hole to object
+static constexpr proto_t proto_version = 34;
 
 static constexpr usize string_max          = 512;
 static constexpr proto_t proto_version_min  = 20;
+static constexpr i32 tile_size_z_before_proto_34 = 192;
 static constexpr auto file_magic            = ".floormat.save"_s;
 static constexpr auto chunk_magic           = (u16)0xadde;
 static constexpr auto object_magic          = (u16)0x0bb0;
@@ -257,6 +259,8 @@ struct visitor_ : visitor_base<IsNewest>
 
         self.visit(s.tile, f);
         visit(obj.offset, f);
+        if (self.PROTO >= 34) [[likely]]
+            visit(obj.z_offset, f);
         visit(obj.bbox_offset, f);
         visit(obj.bbox_size, f);
         if (self.PROTO >= 23) [[likely]]
@@ -285,13 +289,6 @@ struct visitor_ : visitor_base<IsNewest>
                 obj.frame = 0;
         visit(obj.r, f);
         visit(obj.pass, f);
-    }
-
-    template<typename F> static inline void visit(qual<chunk_coords_>& coord, F&& f)
-    {
-        visit(coord.x, f);
-        visit(coord.y, f);
-        visit(coord.z, f);
     }
 
     enum : u8 {
@@ -463,8 +460,24 @@ struct visitor_ : visitor_base<IsNewest>
         });
         visit_flags<fields>(s, f);
 
-        visit(s.z_offset, f);
-        visit(s.height, f);
+        if constexpr (IsWriter)
+            visit(s.height, f);
+        else if (PROTO >= 34) [[likely]]
+            visit(s.height, f);
+        else
+        {
+            u8 elevation;
+            visit(elevation, f);
+            visit(s.height, f);
+            if (elevation < tile_size_z) [[likely]]
+                s.z_offset = elevation;
+            else
+            {
+                // An elevation of tile_size_z or more cut nothing.
+                s.z_offset = tile_size_z - 1;
+                s.height = 0;
+            }
+        }
     }
 };
 
@@ -691,7 +704,10 @@ ok:     void();
             static_assert(null<u32> == 0x7fffffff && highbit<u32> == 0x80000000);
             auto magic = chunk_magic;
             visit(magic, f);
-            visit(ch.coord(), f);
+            const auto coord = ch.coord();
+            visit(coord.x, f);
+            visit(coord.y, f);
+            visit((u16)(coord.z * tile_size_z - most_negative_point_z), f);
             for (u32 i = 0; i < TILE_COUNT; i++)
                 serialize_tile_([&](u32 index) {
                     return maybe_intern_atlas(ch[index].ground_atlas(), atlas_type::ground);
@@ -1056,6 +1072,7 @@ ok:
         object_proto p;
         visit_object_header(p, s, f);
         fm_soft_assert(!(id >> object_table::key_bits));
+        fm_soft_assert(p.z_offset < tile_size_z);
         if (PROTO < 28) [[unlikely]]
             p.bbox_size = fix_stupid_bbox(p.bbox_size);
 
@@ -1277,13 +1294,26 @@ ok:
         fm_soft_assert(magic == chunk_magic);
 
         i16 x, y;
-        i8 z;
+        i32 z_points;
         visit(x, r);
         visit(y, r);
-        visit(z, r);
+        if (PROTO >= 34) [[likely]]
+        {
+            u16 z_points_above_min;
+            visit(z_points_above_min, r);
+            z_points = z_points_above_min + most_negative_point_z;
+        }
+        else
+        {
+            i8 z;
+            visit(z, r);
+            z_points = z * tile_size_z_before_proto_34;
+        }
         fm_soft_assert(x >= chunk_xy_min && x <= chunk_xy_max && y >= chunk_xy_min && y <= chunk_xy_max);
+        fm_soft_assert(z_points % tile_size_z == 0);
+        const auto z = z_points / tile_size_z;
         fm_soft_assert(z >= chunk_z_min && z <= chunk_z_max);
-        auto& c = w[chunk_coords_{x, y, z}];
+        auto& c = w[chunk_coords_{x, y, (i8)z}];
 
         auto ground = Pointer<chunk::ground_stuff>{InPlaceInit};
         auto walls = Pointer<chunk::wall_stuff>{InPlaceInit};

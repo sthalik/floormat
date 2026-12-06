@@ -33,7 +33,7 @@ bool hole_proto::operator==(const object_proto& oʹ) const
         return false;
 
     const auto& o = static_cast<const hole_proto&>(oʹ);
-    return height == o.height && z_offset == o.z_offset && flags == o.flags;
+    return height == o.height && flags == o.flags;
 }
 
 hole_proto::hole_proto()
@@ -46,7 +46,7 @@ hole_proto::hole_proto()
 hole_proto::hole_proto(object_proto base) : object_proto{move(base)} {}
 
 hole::hole(object_id id, floormat::chunk& c, const hole_proto& proto):
-    object{id, c, proto, object_type_<hole>::value, scenery_type::none}, height{proto.height}, z_offset{proto.z_offset}, flags{proto.flags}
+    object{id, c, proto, object_type_<hole>::value, scenery_type::none}, height{proto.height}, flags{proto.flags}
 {
 }
 
@@ -62,7 +62,6 @@ hole::operator hole_proto() const
 {
     hole_proto ret{object_proto(*this)};
     ret.height = height;
-    ret.z_offset = z_offset;
     ret.flags = flags;
     return ret;
 }
@@ -119,15 +118,6 @@ void hole::set_height(u8 heightʹ)
     if (height != heightʹ)
     {
         non_const(height) = heightʹ;
-        mark_wall_mesh_modified_with_neighbors();
-    }
-}
-
-void hole::set_z_offset(u8 z)
-{
-    if (z_offset != z)
-    {
-        non_const(z_offset) = z;
         mark_wall_mesh_modified_with_neighbors();
     }
 }

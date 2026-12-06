@@ -40,13 +40,14 @@ object::object(object_id id, class chunk& c, const object_proto& proto, object_t
     offset{proto.offset}, bbox_offset{clamp_bbox_offset(proto.bbox_offset)},
     bbox_size{proto.bbox_size}, frame{proto.frame},
     delta{proto.delta}, r{proto.r}, pass{proto.pass},
-    _type{type}, _scenery_type{scenery_type}
+    _type{type}, _scenery_type{scenery_type}, z_offset{proto.z_offset}
 {
     fm_assert(id);
     fm_assert(atlas);
     fm_soft_assert(atlas->check_rotation(r));
     fm_soft_assert(frame < atlas->info().nframes);
     fm_assert(offset >= -half_tile<Vector2b> && offset < half_tile<Vector2b>);
+    fm_assert(z_offset < tile_size_z);
 }
 
 object::~object() noexcept
@@ -138,13 +139,17 @@ bool object::can_move_to(Vector2i delta)
     return can_move_to(delta, coord, offset, bbox_offset, bbox_size);
 }
 
-void object::teleport_to(usize& i, point pt, rotation new_r)
-{
-    teleport_to(i, pt.coord(), pt.offset(), new_r);
-}
-
 void object::teleport_to(usize& i, global_coords coord_, Vector2b offset_, rotation new_r)
 {
+    teleport_to(i, point::from_coord(coord_, offset_, z_offset), new_r);
+}
+
+void object::teleport_to(usize& i, point pt, rotation new_r)
+{
+    const auto coord_ = pt.coord();
+    const auto offset_ = pt.offset();
+    const auto z_offset_ = pt.z_offset();
+
     if (new_r == rotation_COUNT)
         new_r = r;
     else if (!atlas->check_rotation(new_r))
@@ -156,7 +161,7 @@ void object::teleport_to(usize& i, global_coords coord_, Vector2b offset_, rotat
 
     const auto eʹ = c->objects().ptr(*this, i);
 
-    if (coord_ == coord && offset_ == offset && new_r == r)
+    if (coord_ == coord && offset_ == offset && z_offset_ == z_offset && new_r == r)
         return;
 
     const bool dyn = is_dynamic(), upd_pass = updates_passability(), upd_walls = updates_walls();
@@ -171,12 +176,17 @@ void object::teleport_to(usize& i, global_coords coord_, Vector2b offset_, rotat
 
     if (coord_.chunk3() == coord.chunk3())
     {
+        const bool only_z_offset_changed = coord_ == coord && offset_ == offset && new_r == r;
         non_const(coord) = coord_;
+        non_const(z_offset) = z_offset_;
         set_bbox_(offset_, bb_offset, bb_size, pass);
         non_const(r) = new_r;
         // A rebuild in _replace_bbox_() reads the new fields.
         c->_replace_bbox_(eʹ, bb0, bb1, b0, b1, upd_pass);
-        if (!dyn)
+        // Only the cut moves, so passability stays, as in hole::set_height().
+        if (upd_walls && only_z_offset_changed)
+            static_cast<hole&>(*this).mark_wall_mesh_modified_with_neighbors();
+        else if (!dyn)
         {
             c->mark_scenery_modified();
             if (upd_walls)
@@ -192,6 +202,7 @@ void object::teleport_to(usize& i, global_coords coord_, Vector2b offset_, rotat
         auto& c2 = w[coord_.chunk3()];
         c = &c2;
         non_const(coord) = coord_;
+        non_const(z_offset) = z_offset_;
         non_const(r) = new_r;
         set_bbox_(offset_, bb_offset, bb_size, pass);
         i = c2.add_objectʹ(eʹ);
@@ -202,7 +213,7 @@ bool object::move_to(usize& i, Vector2i delta, rotation new_r)
 {
     if (!can_rotate(new_r))
         return false;
-    teleport_to(i, point::normalize_coords(coord, offset, delta), new_r);
+    teleport_to(i, point::normalize_coords(coord, offset, z_offset, delta), new_r);
     return true;
 }
 
@@ -280,6 +291,7 @@ object::operator object_proto() const
     ret.offset = offset;
     ret.bbox_offset = bbox_offset;
     ret.bbox_size = bbox_size;
+    ret.z_offset = z_offset;
     ret.delta = delta;
     ret.frame = frame;
     ret.type = type();
@@ -331,7 +343,10 @@ point object::position() const
     const auto off = offset;
     const int x = off.x(), y = off.y();
     [[assume(x >= -half_tile<int> && x < half_tile<int> && y >= -half_tile<int> && y < half_tile<int>)]];
-    return {coord, off};
+    // asserted by the constructor, and teleport_to() takes it from a point
+    const auto z = z_offset;
+    [[assume(z < tile_size_z)]];
+    return point::from_coord(coord, off, z);
 }
 object_type object::type() const noexcept { return _type; }
 object_type object::type_of() const noexcept { return _type; }

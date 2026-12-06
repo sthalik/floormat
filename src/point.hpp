@@ -11,8 +11,11 @@ struct point
     constexpr point();
     constexpr point(global_coords coord, Vector2b offset);
     constexpr point(chunk_coords_ coord, local_coords tile, Vector2b offset);
+    constexpr point(chunk_coords_ coord, local_coords tile, Vector2b offset, u8 z_offset);
     constexpr point(chunk_coords_ coord, intra_coord ic);
     explicit constexpr point(Vector3i pixel);
+    // A constructor taking these would be chosen by point{{x, y, z}, {tx, ty}, {}}.
+    static constexpr point from_coord(global_coords coord, Vector2b offset, u8 z_offset);
 
     constexpr bool operator==(const point&) const noexcept;
     friend constexpr std::strong_ordering operator<=>(const point& a, const point& b);
@@ -25,6 +28,7 @@ struct point
     constexpr chunk_coords_ chunk3() const;
     constexpr local_coords local() const;
     constexpr Vector2b offset() const;
+    constexpr u8 z_offset() const;
     template<intra_coord_base::Type TYPE = intra_coord_base::Checking> constexpr basic_intra_coord<TYPE> intra() const;
 
     friend Debug& operator<<(Debug& dbg, const point& pt);
@@ -33,9 +37,13 @@ struct point
     static constexpr u64 distance_squared(Vector2i delta);
     static constexpr u64 distance_squared(point a, point b);
     static constexpr u32 distance_l1(point a, point b);
+    // Movement and pathfinding are 2D, so they compare a critter's position with this.
+    static constexpr bool is_equal_ignoring_z_offset(point a, point b);
 
     static point normalize_coords(global_coords coord, Vector2b cur_offset, Vector2i delta);
+    static point normalize_coords(global_coords coord, Vector2b cur_offset, u8 z_offset, Vector2i delta);
     static point normalize_coords(point pt, Vector2i delta);
+    static point normalize_coords(point pt, Vector3i delta);
 
     friend point operator+(point pt, Vector2i delta);
     friend point operator+(Vector2i delta, point pt);
@@ -48,6 +56,7 @@ private:
 };
 
 static_assert(sizeof(point) == 8);
+static_assert(tile_size_z <= 256);
 
 constexpr point::point() = default;
 [[fm_always_inline]] constexpr point::point(global_coords coord, Vector2b offset) :
@@ -60,8 +69,30 @@ constexpr point::point() = default;
 constexpr point::point(chunk_coords_ coord, local_coords tile, Vector2b offset) :
     point{global_coords{coord, tile}, offset}
 {}
+constexpr point::point(chunk_coords_ coord, local_coords tile, Vector2b offset, u8 z_offset) :
+    _bits{global_coords::pack_point(global_coords::unpack_point(global_coords{coord, tile}._bits)
+                                    + Vector3i{offset.x(), offset.y(), z_offset})}
+{
+    fm_assert(offset >= -half_tile<Vector2b> && offset < tile_size<Vector2b> - half_tile<Vector2b>);
+    fm_assert(z_offset < tile_size_z);
+}
+
+[[fm_always_inline]] constexpr point point::from_coord(global_coords coord, Vector2b offset, u8 z_offset)
+{
+    fm_assert(z_offset < tile_size_z);
+    point ret{coord, offset};
+    ret._bits += u64{z_offset} << global_coords::point_shift_counts[2];
+    return ret;
+}
 
 constexpr bool point::operator==(const point&) const noexcept = default;
+
+constexpr bool point::is_equal_ignoring_z_offset(point a, point b)
+{
+    using G = global_coords;
+    const auto za = u32(a._bits >> G::point_shift_counts[2]), zb = u32(b._bits >> G::point_shift_counts[2]);
+    return ((a._bits ^ b._bits) & ~G::point_bitmasks[2]) == 0 && za / u32{tile_size_z} == zb / u32{tile_size_z};
+}
 
 constexpr global_coords point::coord() const
 {
@@ -97,6 +128,13 @@ constexpr Vector2b point::offset() const
     const auto x = u32((_bits & G::point_bitmasks[0]) >> G::point_shift_counts[0]);
     const auto y = u32((_bits & G::point_bitmasks[1]) >> G::point_shift_counts[1]);
     return { i8(i32(x % u32{tile_size_xy}) - half_tile<i32>), i8(i32(y % u32{tile_size_xy}) - half_tile<i32>), };
+}
+
+constexpr u8 point::z_offset() const
+{
+    using G = global_coords;
+    const auto z = u32((_bits & G::point_bitmasks[2]) >> G::point_shift_counts[2]);
+    return u8(z % u32{tile_size_z});
 }
 
 } // namespace floormat

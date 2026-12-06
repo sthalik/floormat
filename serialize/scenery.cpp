@@ -126,6 +126,8 @@ void adl_serializer<scenery_proto>::to_json(floormat::nlohmann_json& j, const sc
     }, f.subtype);
     if (f.offset != default_scenery.offset)
         j["offset"] = Vector2i(f.offset);
+    if (f.z_offset != default_scenery.z_offset)
+        j["z-offset"] = (i32)f.z_offset;
     if (f.bbox_offset != default_scenery.bbox_offset)
         j["bbox-offset"] = Vector2i(f.bbox_offset);
     if (f.bbox_size != default_scenery.bbox_size)
@@ -150,9 +152,11 @@ void adl_serializer<scenery_proto>::from_json(const floormat::nlohmann_json& j, 
     auto r           = f.atlas->first_rotation();   get("rotation", r);
     pass_mode pass   = f.pass;                      get("pass-mode", pass);
     auto offset      = Vector2i(f.offset);          get("offset", offset);
+    auto z_offset    = (i32)f.z_offset;             get("z-offset", z_offset);
     auto bbox_offset = Vector2i(f.bbox_offset);     get("bbox-offset", bbox_offset);
     auto bbox_size   = Vector2ui(f.bbox_size);      get("bbox-size", bbox_size);
     fm_soft_assert(offset >= -half_tile<Vector2i> && offset < half_tile<Vector2i>);
+    fm_soft_assert(z_offset >= 0 && z_offset < tile_size_z);
     fm_soft_assert(bbox_offset == Vector2i(Vector2b(bbox_offset)));
     fm_soft_assert(bbox_size == Vector2ui(Vector2ub(bbox_size)));
 
@@ -169,6 +173,7 @@ void adl_serializer<scenery_proto>::from_json(const floormat::nlohmann_json& j, 
         f.frame = frame;
         f.pass = pass;
         f.offset = Vector2b(offset);
+        f.z_offset = (u8)z_offset;
         f.bbox_offset = Vector2b(bbox_offset);
         f.bbox_size = Vector2ub(bbox_size);
         { bool interactive = G.interactive; get("interactive", interactive); s.interactive = interactive; }
@@ -188,6 +193,7 @@ void adl_serializer<scenery_proto>::from_json(const floormat::nlohmann_json& j, 
         f.pass = pass_mode::blocked;
         s.closing = false;
         f.offset = Vector2b(offset);
+        f.z_offset = (u8)z_offset;
         f.bbox_offset = Vector2b(bbox_offset);
         f.bbox_size = Vector2ub(bbox_size);
         { bool interactive = D.interactive; get("interactive", interactive); s.interactive = interactive; }

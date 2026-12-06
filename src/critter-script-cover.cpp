@@ -494,7 +494,7 @@ void cover_script::restart_search(critter& C)
 void cover_script::resume_search(critter& C)
 {
     st = state::search;
-    if (search.from() != C.position())
+    if (!point::is_equal_ignoring_z_offset(search.from(), C.position()))
         restart_search(C);
 }
 
@@ -509,7 +509,7 @@ void cover_script::search_step(critter& C)
     {
         // The search checks nothing on the retreat walk, so it leaves pass_gen_at_last_check and the threat's move
         // to check_retreat(), which search_every_move skips.
-        needs_retreat_LOS_check |= threat->position() != threat_pos;
+        needs_retreat_LOS_check |= !point::is_equal_ignoring_z_offset(threat->position(), threat_pos);
         threat_pos = threat->position();
     }
     else
@@ -595,7 +595,7 @@ void cover_script::end_search(critter& C, Optional<Cover::cover_search::reachabl
             find_peek_pos(C, threat_pos);
         if (is_search_not_done || !c.peek)
             walk_to_peek_spot_or_cover(C, move(reachable.path));
-        else if (const auto& p = *c.peek; p.pos == C.position())
+        else if (const auto& p = *c.peek; point::is_equal_ignoring_z_offset(p.pos, C.position()))
             walk_to_peek_spot_or_cover(C, move(reachable.path));
         else
             path_to_found_cover = move(reachable.path);
@@ -671,7 +671,7 @@ void cover_script::retreat_step(critter& C)
         is_retreat_exposed = r.is_exposed;
         // The search goes on measured from C when the threat sees C on the path, else from the end of a path
         // starting at its origin. Other paths keep the origin and the search's progress.
-        if (search.is_running() && (r.is_exposed ? search.from() != C.position() : search.from() == C.position()))
+        if (search.is_running() && r.is_exposed != point::is_equal_ignoring_z_offset(search.from(), C.position()))
             search.restart(r.is_exposed ? C.position() : walk.dest(), threat_pos);
     }
     else if (r.done)
@@ -687,7 +687,7 @@ void cover_script::retreat_step(critter& C)
 // when there is no path.
 bool cover_script::walk_to(critter& C, point to, state then)
 {
-    if (C.position() == to)
+    if (point::is_equal_ignoring_z_offset(C.position(), to))
     {
         st = then;
         return true;
@@ -705,7 +705,7 @@ void cover_script::walk_to_cover(critter& C, path_search_result path)
 {
     if (path.is_found())
         walk = critter_walk{move(path)};
-    else if (const auto& c = *cover; C.position() != c.pos)
+    else if (const auto& c = *cover; !point::is_equal_ignoring_z_offset(C.position(), c.pos))
         walk = critter_walk{c.pos};
     else
     {
@@ -1057,7 +1057,7 @@ void cover_script::walk_update(const bptr<critter>& C, usize& i, const Ns& dt)
         if (st == state::to_cover)
         {
             const auto& c = *cover;
-            if (C->position() != c.pos)
+            if (!point::is_equal_ignoring_z_offset(C->position(), c.pos))
                 walk = critter_walk{c.pos};
             else
                 st = state::hidden;

@@ -8,6 +8,7 @@
 #include "src/tile-image.hpp"
 #include "src/hole.hpp"
 #include "src/hole-cut.hpp"
+#include "src/pass-through.hpp"
 #include "src/spritebatch.hpp"
 #include "src/world.hpp"
 #include "loader/loader.hpp"
@@ -243,7 +244,11 @@ void test_height_change_marks_only_wall_meshes()
     const auto east = neighbor_bits([](Vector2i off) { return off == Vector2i{1, 0}; });
     SpriteBatch sb;
 
-    for (auto change : { +[](hole& x) { x.set_height(10); }, +[](hole& x) { x.set_z_offset(20); } })
+    const auto raise_by_30 = +[](hole& x) {
+        auto i = x.index();
+        x.teleport_to(i, point::normalize_coords(x.position(), Vector3i{0, 0, 30}), x.r);
+    };
+    for (auto change : { +[](hole& x) { x.set_height(10); }, raise_by_30 })
     {
         for (i16 j = -1; j <= 1; j++)
             for (i16 i = -1; i <= 1; i++)
@@ -259,6 +264,37 @@ void test_height_change_marks_only_wall_meshes()
         fm_assert_equal(0u, marked_neighbor_bits(w, C));
         fm_assert_equal(pass_gen, w.max_pass_gen(C, 1));
     }
+}
+
+void test_cut_starts_at_z_offset()
+{
+    auto w = world();
+    constexpr chunk_coords_ C{0, 0, 0};
+    auto& c = w[C];
+    hole_proto p;
+    p.height = 53;
+    p.z_offset = 101;
+    const auto h = w.make_object<hole>(w.make_id(), global_coords{C, {8, 8}}, p);
+
+    const auto cut = [&] {
+        const auto ctr = Vector2{8, 8} * tile_size<Vector2>;
+        u32 count = 0;
+        Math::Range1D<u8> ret;
+        chunk::get_all_holes_in_bbox([&](Math::Range2D<float>, Math::Range1D<u8> z) { count++; ret = z; },
+                                     c, ctr - Vector2{1}, ctr + Vector2{1}, can_see_through_mask);
+        fm_assert_equal(1u, count);
+        return ret;
+    };
+    const auto set_z_offset = [&](u8 z_offset) {
+        auto i = h->index();
+        h->teleport_to(i, point{C, {8, 8}, {}, z_offset}, h->r);
+    };
+
+    fm_assert(cut() == (Math::Range1D<u8>{101, 154}));
+    set_z_offset(157);
+    fm_assert(cut() == (Math::Range1D<u8>{157, tile_size_z}));
+    set_z_offset(tile_size_z - 1);
+    fm_assert(cut() == (Math::Range1D<u8>{tile_size_z - 1, tile_size_z}));
 }
 
 } // namespace
@@ -348,6 +384,7 @@ void Test::test_hole()
     test_neighbor_dirty();
     test_neighbors_marked_by_hole_rect();
     test_height_change_marks_only_wall_meshes();
+    test_cut_starts_at_z_offset();
 
     using namespace Run;
 

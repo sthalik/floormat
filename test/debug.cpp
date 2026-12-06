@@ -136,6 +136,7 @@ void test_coord_printers()
     check("intra_coord<Wrapping>{-1,1103}", [](Debug& d) { d << wrapping_coord{Vector2i{-1, 1103}}; });
     check("point{{1,2,3},{4,5},{6,7}}", [](Debug& d) { d << point{{1, 2, 3}, {4, 5}, {6, 7}}; });
     check("point{{-1,0,0},{15,15},{31,-32}}", [](Debug& d) { d << point{{-1, 0, 0}, {15, 15}, {31, -32}}; });
+    check("point{{1,2,-3},{4,5},{6,7},191}", [](Debug& d) { d << point{{1, 2, -3}, {4, 5}, {6, 7}, 191}; });
     check("at point{{1,2,3},{4,5},{6,7}} x", [](Debug& d) { d << "at" << point{{1, 2, 3}, {4, 5}, {6, 7}} << "x"; });
 }
 

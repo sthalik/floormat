@@ -178,11 +178,6 @@ template<> struct entity_accessors<hole, inspect_intent_t>
         using E = Entity<hole>;
         auto tuple0 = entity_accessors<object, inspect_intent_t>::accessors();
         auto tuple = std::tuple{
-            E::type<u8>::field{"elevation"_s,
-                &hole::z_offset,
-                &hole::set_z_offset,
-                constantly(constraints::range<u8>{0, tile_size_z}),
-            },
             E::type<u8>::field{"height"_s,
                 &hole::height,
                 &hole::set_height,

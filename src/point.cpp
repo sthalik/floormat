@@ -10,8 +10,12 @@ Debug& operator<<(Debug& dbg, const point& pt)
     auto c = Vector3i(pt.chunk3());
     auto t = Vector2i(pt.local());
     auto o = pt.offset();
-    return dbg << cat("point{{", c.x(), ",", c.y(), ",", c.z(), "},{", t.x(), ",", t.y(), "},{",
-                      o.x(), ",", o.y(), "}}");
+    if (const auto z = (u32)pt.z_offset())
+        return dbg << cat("point{{", c.x(), ",", c.y(), ",", c.z(), "},{", t.x(), ",", t.y(), "},{",
+                          o.x(), ",", o.y(), "},", z, "}");
+    else
+        return dbg << cat("point{{", c.x(), ",", c.y(), ",", c.z(), "},{", t.x(), ",", t.y(), "},{",
+                          o.x(), ",", o.y(), "}}");
 }
 
 point operator+(point pt, Vector2i delta) { return point::normalize_coords(pt, delta); }
@@ -19,20 +23,31 @@ point operator+(Vector2i delta, point pt) { return point::normalize_coords(pt, d
 point operator-(point pt, Vector2i delta) { return point::normalize_coords(pt, -delta); }
 point operator-(Vector2i delta, point pt) { return point::normalize_coords(pt, -delta); }
 
-point point::normalize_coords(global_coords coord, Vector2b cur, Vector2i new_off)
+point point::normalize_coords(global_coords coord, Vector2b cur, u8 z_offset, Vector2i new_off)
 {
+    fm_debug3_assert(z_offset < tile_size_z);
     const auto [tiles, r] = floor_divmod<tile_size_xy>(Vector2i(cur) + new_off + half_tile<Vector2i>);
     const auto c = coord + tiles;
     // r is in [0, tile_size_xy), so the offset is in range
     const auto offset = r - half_tile<Vector2i>;
     point ret;
-    ret._bits = global_coords::pack_point(global_coords::unpack_point(c._bits) + Vector3i{offset, 0});
+    ret._bits = global_coords::pack_point(global_coords::unpack_point(c._bits) + Vector3i{offset, z_offset});
     return ret;
+}
+
+point point::normalize_coords(global_coords coord, Vector2b cur, Vector2i new_off)
+{
+    return normalize_coords(coord, cur, 0, new_off);
 }
 
 point point::normalize_coords(point pt, Vector2i delta)
 {
-    return normalize_coords(pt.coord(), pt.offset(), delta);
+    return normalize_coords(pt.coord(), pt.offset(), pt.z_offset(), delta);
+}
+
+point point::normalize_coords(point pt, Vector3i delta)
+{
+    return point{Vector3i(pt) + delta};
 }
 
 

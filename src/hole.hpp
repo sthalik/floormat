@@ -14,7 +14,7 @@ struct hole_proto final : object_proto
     hole_proto& operator=(hole_proto&&) noexcept;
     bool operator==(const object_proto& proto) const override;
 
-    u8 height = tile_size_z, z_offset = 0;
+    u8 height = tile_size_z;
     struct Flags
     {
         bool enabled : 1 = true;
@@ -25,7 +25,7 @@ struct hole_proto final : object_proto
 
 struct hole final : object
 {
-    const u8 height = tile_size_z, z_offset = 0;
+    const u8 height = tile_size_z;
     const hole_proto::Flags flags;
 
     hole(object_id id, class chunk& c, const hole_proto& proto);
@@ -35,7 +35,6 @@ struct hole final : object
     void update(const bptr<object>& ptr, usize& i, const Ns& dt);
 
     void set_height(u8 height);
-    void set_z_offset(u8 z);
     void set_enabled(bool value);
 
     explicit operator hole_proto() const;

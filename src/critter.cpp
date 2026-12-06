@@ -534,8 +534,10 @@ void critter::update_movement(usize& i, const Ns& dt, rotation new_r)
         delta = {};
 }
 
-auto critter::move_toward(usize& index, Ns& dt, const point& dest) -> move_result
+auto critter::move_toward(usize& index, Ns& dt, const point& destʹ) -> move_result
 {
+    // Moves are 2D, so the critter keeps its own z offset.
+    const auto dest = point::from_coord(destʹ.coord(), destʹ.offset(), z_offset);
     fm_assert(bbox_size.x() && bbox_size.y());
 
     if (speed == 0) [[unlikely]]
@@ -627,7 +629,7 @@ auto critter::move_toward(usize& index, Ns& dt, const point& from, const point& 
     fm_assert(from.chunk3().z == dest.chunk3().z);
 
     const auto ch = from.chunk3();
-    const auto origin = point{ch, {}, {}};
+    const auto origin = point{ch, {}, {}, z_offset};
     const auto line = Raycast::bresenham_line{from - origin, dest - origin};
     const auto steps = line.steps();
     const auto pos = position();

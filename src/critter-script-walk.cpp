@@ -103,7 +103,7 @@ auto critter_walk::walk_line(const bptr<critter>& c, usize& i, const Ns& dtʹ) -
     auto res = c->move_toward(i, dt, _dest);
     if (res.blocked)
         return walk_result::blocked;
-    return c->position() == _dest ? walk_result::arrived : walk_result::none;
+    return point::is_equal_ignoring_z_offset(c->position(), _dest) ? walk_result::arrived : walk_result::none;
 }
 
 auto critter_walk::walk_path(const bptr<critter>& c, usize& i, const Ns& dtʹ) -> walk_result
@@ -111,7 +111,7 @@ auto critter_walk::walk_path(const bptr<critter>& c, usize& i, const Ns& dtʹ) -
     auto dt = dtʹ;
     while (dt != Ns{})
     {
-        while (path_index < path.size() && c->position() == path.path()[path_index])
+        while (path_index < path.size() && point::is_equal_ignoring_z_offset(c->position(), path.path()[path_index]))
             path_index++;
         if (path_index == path.size())
             return walk_result::arrived;
@@ -139,7 +139,7 @@ auto critter_walk::walk_smoothed(const bptr<critter>& c, usize& i, const Ns& dt�
             return walk_result::displaced;
         if (ret.blocked)
             return walk_result::blocked;
-        if (c->position() != to)
+        if (!point::is_equal_ignoring_z_offset(c->position(), to))
             return walk_result::none;
         if (++path_index == sp.size())
             return walk_result::arrived;

@@ -495,6 +495,27 @@ struct script_walker
     }
 };
 
+// Paths and walk targets have z offset 0, so a raised critter must arrive by x and y and keep its z offset.
+void test_walk_raised()
+{
+    constexpr auto ch = chunk_coords_{0, 0, 0};
+    constexpr u8 z = 37;
+    const auto from = point{ch, {2, 6}, {}, z}, to = point{ch, {12, 9}, {5, -3}};
+    for (auto mode = 0u; mode < 3; mode++)
+    {
+        script_walker W;
+        W.place(from);
+        if (mode == 0)
+            W.npc->script.do_reassign(critter_script::make_walk_script(to), W.npc);
+        else
+            W.walk(W.find_path(from, to, mode == 2));
+        W.walk_to_end();
+        fm_assert(W.npc->last_walk == critter::walk_result::arrived);
+        fm_assert(W.npc->position() == point::from_coord(to.coord(), to.offset(), z));
+        fm_assert(point::is_equal_ignoring_z_offset(W.npc->position(), to) && W.npc->position() != to);
+    }
+}
+
 bool on_segment(point a, point b, point p)
 {
     const auto origin = point{a.chunk3(), {}, {}};
@@ -814,6 +835,7 @@ void Test::test_critter()
     test_turn_boxed_in();
     test_walk_flush();
     test_walk_bbox_offset();
+    test_walk_raised();
     test_player_character_id_lowest();
 
     if (is_noisy)

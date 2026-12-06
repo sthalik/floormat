@@ -213,13 +213,14 @@ void write_patched(StringView path, ArrayView<const char> save, float from, u32 
     write_patched(path, save, {(const char*)&from_bits, sizeof from_bits}, {(const char*)&to, sizeof to});
 }
 
-std::array<char, 7> chunk_header_bytes(i16 x, i16 y, i8 z)
+std::array<char, 8> chunk_header_bytes(i16 x, i16 y, u16 z_points_above_min)
 {
     constexpr auto chunk_magic = (u16)0xadde;
     const auto magic = Serialize::maybe_byteswap(chunk_magic);
     x = Serialize::maybe_byteswap(x);
     y = Serialize::maybe_byteswap(y);
-    std::array<char, 7> ret;
+    const auto z = Serialize::maybe_byteswap(z_points_above_min);
+    std::array<char, 8> ret;
     static_assert(sizeof magic + sizeof x + sizeof y + sizeof z == sizeof ret);
     std::memcpy(&ret[0], &magic, sizeof magic);
     std::memcpy(&ret[2], &x, sizeof x);
@@ -229,7 +230,7 @@ std::array<char, 7> chunk_header_bytes(i16 x, i16 y, i8 z)
 }
 
 void check_chunk_header_rejected(StringView path, ArrayView<const char> save,
-                                 const std::array<char, 7>& from, const std::array<char, 7>& to)
+                                 const std::array<char, 8>& from, const std::array<char, 8>& to)
 {
     write_patched(path, save, {from.data(), from.size()}, {to.data(), to.size()});
     bool caught = false;
@@ -439,6 +440,42 @@ void test_save_objs()
         const auto obj2 = w.find_object<generic_scenery>(id);
         //const auto obj3 = w.find_object<door_scenery>(id); // must fail
         fm_assert(obj == obj2);
+    }
+
+    {   // --- z offset ---
+        auto w = world();
+        constexpr auto ch = chunk_coords_{-1, 2, chunk_z_min};
+        auto table = scenery_proto(loader.scenery("table1"));
+        table.offset = {-27, 23};
+        table.z_offset = tile_size_z - 1;
+        const auto table_id = w.make_id();
+        (void)w.make_scenery(table_id, {ch, {2, 3}}, move(table));
+        light_proto lp;
+        lp.z_offset = 37;
+        const auto light_id = w.make_id();
+        (void)w.make_object<light>(light_id, global_coords{ch, {5, 6}}, lp);
+
+        auto w2 = reload_from_save(tmp, w);
+        fm_assert(w2.find_object(table_id)->position() == point{ch, {2, 3}, {-27, 23}, tile_size_z - 1});
+        fm_assert(w2.find_object(light_id)->position() == point{ch, {5, 6}, {}, 37});
+        assert_chunks_equal(w.at(ch), w2.at(ch));
+
+        // The object header holds offset, then z_offset.
+        // A valid edit must load, so the last load can only fail on z_offset.
+        const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-objs-patched.dat"_s);
+        const auto save = Path::read(tmp);
+        fm_assert(save);
+        constexpr char from[] = { (char)-27, 23, (char)(tile_size_z - 1) };
+        constexpr char valid[] = { (char)-27, 23, (char)(tile_size_z - 2) };
+        constexpr char out_of_range[] = { (char)-27, 23, (char)tile_size_z };
+        write_patched(patched, *save, from, valid);
+        auto w3 = world::deserialize(patched, loader_policy::error);
+        fm_assert(w3.find_object(table_id)->z_offset == tile_size_z - 2);
+        write_patched(patched, *save, from, out_of_range);
+        bool caught = false;
+        try { (void)world::deserialize(patched, loader_policy::error); }
+        catch (const floormat::exception&) { caught = true; }
+        fm_assert(caught);
     }
 
 #if 0
@@ -1087,7 +1124,11 @@ void test_save_coord_extremes()
     const auto fixture = Path::join(loader.TEMP_PATH, "test/save/proto-33-coord-extremes.dat"_s);
     auto w3 = world::deserialize(fixture, loader_policy::ignore);
     for (auto ch : coords)
+    {
         fm_assert(w3.at(ch) && !w3.at(ch)->empty(true));
+        for (const auto& obj : w3.at(ch)->objects())
+            fm_assert(Vector3i(obj->position()).z() == ch.z * tile_size_z);
+    }
     fm_assert(w3.has_chunks_at_z(chunk_z_min) && w3.has_chunks_at_z(chunk_z_max));
     w3.chunk_table_prepare_frame();
 }
@@ -1102,11 +1143,12 @@ void test_save_chunk_coords_out_of_range()
     w.serialize(tmp);
     const auto save = Path::read(tmp);
     fm_assert(save);
-    const auto header = chunk_header_bytes(ch.x, ch.y, ch.z);
+    constexpr auto z_points = [](i32 z) { return (u16)(z * tile_size_z - most_negative_point_z); };
+    const auto header = chunk_header_bytes(ch.x, ch.y, z_points(ch.z));
 
     // A valid edit must load, so the loads below can only fail on the coordinates.
     constexpr auto ch2 = chunk_coords_{chunk_xy_min, chunk_xy_max, chunk_z_min};
-    const auto header2 = chunk_header_bytes(ch2.x, ch2.y, ch2.z);
+    const auto header2 = chunk_header_bytes(ch2.x, ch2.y, z_points(ch2.z));
     write_patched(patched, *save, {header.data(), header.size()}, {header2.data(), header2.size()});
     {
         auto w2 = world::deserialize(patched, loader_policy::error);
@@ -1116,10 +1158,10 @@ void test_save_chunk_coords_out_of_range()
 
     for (auto xy : { i16(chunk_xy_min - 1), i16(chunk_xy_max + 1) })
     {
-        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(xy, ch.y, ch.z));
-        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(ch.x, xy, ch.z));
+        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(xy, ch.y, z_points(ch.z)));
+        check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(ch.x, xy, z_points(ch.z)));
     }
-    for (auto z : { i8(chunk_z_min - 1), i8(chunk_z_max + 1) })
+    for (auto z : { z_points(chunk_z_max + 1), u16(z_points(ch.z) - 1), (u16)-1 })
         check_chunk_header_rejected(patched, *save, header, chunk_header_bytes(ch.x, ch.y, z));
 }
 
