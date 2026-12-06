@@ -70,6 +70,8 @@ public:
     void set_wall_west(local_coords pos, const wall_image_proto& img);
     void mark_ground_modified() noexcept;
     void mark_walls_modified() noexcept;
+    /// For a change to the wall mesh that leaves every collision box as it was, such as a hole's height.
+    void mark_wall_mesh_modified() noexcept;
     void mark_scenery_modified() noexcept;
     void mark_passability_modified() noexcept;
     /// @brief Call after a critter is added, removed, moved, turned or changes pass mode.

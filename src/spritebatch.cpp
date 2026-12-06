@@ -384,8 +384,11 @@ void SpriteBatch::emit(SpriteList& list)
     const auto* const Din = list.Depths.data();
     auto* const V = impl.vertex_dest + first;
     auto* const D = impl.depths.data() + first;
-    std::memcpy(V, Vin, size * sizeof *Vin);
-    std::memcpy(D, Din, size * sizeof *Din);
+    if (size)
+    {
+        std::memcpy(V, Vin, size * sizeof *Vin);
+        std::memcpy(D, Din, size * sizeof *Din);
+    }
     impl.emit_pos += size;
     end_chunk<false>();
 }
