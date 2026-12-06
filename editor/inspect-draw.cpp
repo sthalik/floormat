@@ -89,8 +89,7 @@ void app::entity_friendly_name(char* buf, usize len, const object& obj)
         }
         std::snprintf(buf, len, "light #%hhx%hhx%hhx%hhx %s:%.2f",
                       L.color.r(), L.color.g(), L.color.b(), L.color.a(),
-                      type,
-                      L.falloff == light_falloff::constant ? 0. : (double)L.max_distance);
+                      type, (double)L.max_distance);
         return;
     }
     case object_type::scenery: {

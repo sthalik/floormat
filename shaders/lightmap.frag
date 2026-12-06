@@ -57,9 +57,8 @@ void main() {
         float A = 1.0;
         if (falloff == 0u) // linear
             A = max(0.0, (L - dist) / L);
-        else if (falloff == 1u) // constant: full brightness within range, nothing past it.
-            A = step(dist, L);   // Without this the range add_light() computes for it is unused
-                                 // and one such light whitens the whole lightmap.
+        else if (falloff == 1u) // constant
+            A = step(dist, L);
         else if (falloff == 2u) // quadratic
         {
             float tmp = max(0.0, L - dist);

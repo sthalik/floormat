@@ -867,9 +867,7 @@ void generate_lightmap_scene(world& w)
                 // the blend between them read as a mix rather than as a brighter blob.
                 const auto rgb = light_colors[k * 7 % array_size(light_colors)];
                 p.color = { rgb.x(), rgb.y(), rgb.z(), lm_light_alpha(rgb) };
-                // A constant light is a flat full-brightness disc of TILE_MAX_DIM tiles whatever
-                // its range -- add_light() hardcodes that -- so a second one anywhere near it
-                // whites out the preview. One, in the corner chunk only the first block reaches.
+                // One constant light, in the corner chunk, which only the first tested block reaches.
                 p.falloff = cx == lm_chunk_min && cy == lm_chunk_min && m == 0
                             ? light_falloff::constant : spec.falloff;
                 p.max_distance = spec.range;

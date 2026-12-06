@@ -225,7 +225,8 @@ Image2D draw_lightmap(lightmap_shader& L, chunk& c, Vector2 light_pos)
     L.add_chunk({}, c);
     L.end_occlusion();
     L.bind();
-    L.add_light({}, light_s{.center = light_pos, .color = Vector4ub{255}, .falloff = light_falloff::constant});
+    L.add_light({}, light_s{.center = light_pos, .dist = TILE_MAX_DIM, .color = Vector4ub{255},
+                            .falloff = light_falloff::constant});
     L.finish();
     return L.accum_texture().image(0, Image2D{PixelFormat::RGBA8Unorm});
 }
@@ -359,7 +360,7 @@ void test_lightmap_window_sized_doorway()
     auto w = world();
     add_wall_with_doorway(w);
     auto proto = light_proto{};
-    proto.max_distance = 1;
+    proto.max_distance = TILE_MAX_DIM;
     proto.falloff = light_falloff::constant;
     (void)w.make_object<light>(w.make_id(), {{0, 0, 0}, {8, 12}}, move(proto));
     const chunk_coords_ visible_chunks[] = {{0, 0, 0}};
