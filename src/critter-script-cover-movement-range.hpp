@@ -48,6 +48,7 @@ class movement_range
 public:
     movement_range();
 
+    // todo not thread-safe, rebuilds stale grids and R-trees
     // Returns `from`, then for r = max_dist, 3/4 and 1/2 of it, points about 24 px apart along each border of the
     // area walkable from it within r px. Critters don't count as blockers, since they may move out of the way.
     ArrayView<const point> border(world& w, Grid::GridRegistry& pools, point from, Optional<u32> bbox_side,

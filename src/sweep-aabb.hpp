@@ -24,6 +24,7 @@ struct swept_collider_result
     bool has_collider;
 };
 
+// todo not thread-safe, rebuilds stale grids and R-trees
 // Returns the first step whose box of bbox_size, at its point or an orthogonal point of the move into it, overlaps
 // a collider p blocks. The line is in chunk ch's frame. pool must have min_pass == pass and a box at least as big.
 swept_collider_result find_swept_collider(world& w, chunk_coords_ ch, const Raycast::bresenham_line& line,
