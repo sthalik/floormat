@@ -42,6 +42,7 @@ public:
     Grid::GridRegistry& pool_registry();
     u32 last_node_count() const { return node_count; }
 
+    // todo not thread-safe, rebuilds stale grids and R-trees
     // To route around critters, p must block them, as Search::blocks_all_but(self) does.
     // todo add simple bresenham short-circuit
     template<int Debug = 0, bool FindClosestOnFailure = true>

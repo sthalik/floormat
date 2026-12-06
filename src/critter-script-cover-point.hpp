@@ -81,6 +81,7 @@ void nearest_tiles(u32 radius, Array<Vector2i>& out);
 
 struct finder
 {
+    // todo not thread-safe, rebuilds stale grids and R-trees
     /// @brief The first spot near q.pos where a body of q.body_size fits by pred, which counts
     /// critters, and q.threat sees no pixel of it.
     ///
