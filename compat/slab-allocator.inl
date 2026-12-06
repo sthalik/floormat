@@ -445,7 +445,7 @@ void* memory_resource<Tag, Tunables>::allocate_without_slabs(usize bytes, usize 
         return _guard_page_resource.allocate(bytes, alignment);
     else
     {
-        void* const p = alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__
+        void* const p = bytes < alignment || alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__
                         ? ::operator new(bytes, std::align_val_t{alignment}, std::nothrow)
                         : ::operator new(bytes, std::nothrow);
         if (!p) [[unlikely]]
@@ -460,12 +460,12 @@ void memory_resource<Tag, Tunables>::deallocate_without_slabs(void* p, usize byt
     if constexpr (Tunables.buffer_source == buffer_source::guard_pages)
         _guard_page_resource.deallocate(p, bytes, alignment);
 #ifdef __cpp_sized_deallocation
-    else if (alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+    else if (bytes < alignment || alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
         ::operator delete(p, bytes, std::align_val_t{alignment});
     else
         ::operator delete(p, bytes);
 #else
-    else if (alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+    else if (bytes < alignment || alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
         ::operator delete(p, std::align_val_t{alignment});
     else
         ::operator delete(p);
