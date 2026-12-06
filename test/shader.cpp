@@ -4,6 +4,9 @@
 #include "src/world.hpp"
 #include "src/chunk.hpp"
 #include "src/hole.hpp"
+#include "src/light.hpp"
+#include "src/quads.hpp"
+#include "src/quads-gl.hpp"
 #include "src/tile-image.hpp"
 #include "src/scenery-proto.hpp"
 #include "shaders/shader.hpp"
@@ -11,12 +14,15 @@
 #include "shaders/texture-unit-cache.hpp"
 #include "loader/loader.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include <cr/ArrayViewStl.h>
 #include <cr/Pair.h>
 #include <cr/StridedArrayView.h>
+#include <mg/Buffer.h>
 #include <mg/Color.h>
 #include <mg/DefaultFramebuffer.h>
 #include <mg/Framebuffer.h>
 #include <mg/Image.h>
+#include <mg/ImageView.h>
 #include <mg/Mesh.h>
 #include <mg/PixelFormat.h>
 #include <mg/Renderbuffer.h>
@@ -204,9 +210,9 @@ void test_shader_lightmap_binding()
     const auto stats = tuc.stats();
     draw();
     fm_assert_equal(stats.cache_miss, tuc.stats().cache_miss);
-    S.set_lightmap(&lightmap, {{}, Vector2{1}});
+    S.set_lightmap(&lightmap, {{}, Vector2{1}}, 0);
     draw(&lightmap);
-    S.set_lightmap(nullptr, {});
+    S.set_lightmap(nullptr, {}, 0);
     draw();
     tuc.invalidate();
     draw();
@@ -270,6 +276,17 @@ void test_lightmap_object_shadows()
     GL::defaultFramebuffer.bind();
 }
 
+void add_wall_with_doorway(world& w)
+{
+    auto& c = w[chunk_coords_{0, 0, 0}];
+    const auto wall = wall_image_proto{ loader.wall_atlas("concrete1"), 0 };
+    for (auto x = 0u; x < TILE_MAX_DIM; x++)
+        c.set_wall_north({x, 8u}, wall);
+    auto proto = hole_proto{};
+    proto.offset = {0, (i8)-half_tile<i32>};
+    (void)w.make_object<hole>(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
+}
+
 void test_lightmap_wall_doorway()
 {
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
@@ -280,16 +297,68 @@ void test_lightmap_wall_doorway()
     lightmap_shader L{tuc};
 
     auto w = world();
-    auto& c = w[chunk_coords_{0, 0, 0}];
-    const auto wall = wall_image_proto{ loader.wall_atlas("concrete1"), 0 };
-    for (auto x = 0u; x < TILE_MAX_DIM; x++)
-        c.set_wall_north({x, 8u}, wall);
-    auto proto = hole_proto{};
-    proto.offset = {0, (i8)-half_tile<i32>};
-    (void)w.make_object<hole>(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
+    add_wall_with_doorway(w);
 
-    const auto img = draw_lightmap(L, c, Vector2(8, 12) * TILE_SIZE2);
+    const auto img = draw_lightmap(L, w[chunk_coords_{0, 0, 0}], Vector2(8, 12) * TILE_SIZE2);
     const auto doorway = texel_at(img, Vector2(8, 6) * TILE_SIZE2), wall_shadow = texel_at(img, Vector2(4, 6) * TILE_SIZE2);
+    fm_assert_equal(Color4ub{255}, doorway);
+    fm_assert(wall_shadow.r() < doorway.r()/2);
+
+    GL::Renderer::disable(GL::Renderer::Feature::Blending);
+    GL::defaultFramebuffer.bind();
+}
+
+void test_lightmap_window_sized_doorway()
+{
+    GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
+    GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
+    GL::Renderer::enable(GL::Renderer::Feature::Blending);
+
+    constexpr auto win = Vector2i{1024, 768}, camera = Vector2i{0, -512};
+    texture_unit_cache tuc;
+    lightmap_shader L{tuc};
+    tile_shader S{tuc};
+
+    auto w = world();
+    add_wall_with_doorway(w);
+    auto proto = light_proto{};
+    proto.max_distance = 1;
+    proto.falloff = light_falloff::constant;
+    (void)w.make_object<light>(w.make_id(), {{0, 0, 0}, {8, 12}}, move(proto));
+    const chunk_coords_ visible_chunks[] = {{0, 0, 0}};
+    L.render_window_sized_lightmap(w, visible_chunks, win, camera, 0);
+
+    GL::Texture2DArray atlas;
+    const Color4ub white[] = {Color4ub{255}};
+    atlas.setStorage(1, GL::TextureFormat::RGBA8, Vector3i{1})
+         .setSubImage(0, {}, ImageView3D{PixelFormat::RGBA8Unorm, Vector3i{1}, white});
+    const auto depth = Depth::value_atʹ(tile_shader::pixel_to_point(win/2, win, camera, 0));
+    const auto ground = Quads::make_vertexes(
+        Quads::floor_quad(Vector3{chunk_size<Vector2>/2 - half_tile<Vector2>, 0}, chunk_size<Vector2>), {}, depth);
+    GL::Mesh mesh{GL::MeshPrimitive::Triangles};
+    mesh.addVertexBuffer(GL::Buffer{ground}, 0, tile_shader::Position{}, tile_shader::TextureCoordinates{},
+                         tile_shader::Depth{},
+                         tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short})
+        .setIndexBuffer(GL::Buffer{Quads::quad_indexes(0)}, 0, Quads::index_gl_type)
+        .setCount((i32)Quads::indexes_per_quad);
+
+    GL::Renderbuffer color;
+    color.setStorage(GL::RenderbufferFormat::RGBA8, win);
+    GL::Framebuffer framebuffer{{{}, win}};
+    framebuffer.attachRenderbuffer(GL::Framebuffer::ColorAttachment{0}, color)
+               .clearColor(0, Color4{0, 0, 0, 1})
+               .bind();
+    S.set_scale(Vector2(win));
+    S.set_camera_offset(Vector2d(camera));
+    S.set_lightmap(&L.window_sized_accum_texture(), lightmap_shader::covered_window_rect(win), 0);
+    S.draw(atlas, mesh);
+
+    const auto pixel_at = [&](Vector2 world_xy) {
+        const auto px = Vector2i(tile_shader::point_to_pixel(Vector3{world_xy, 0}, win, camera));
+        const auto rect = Range2Di::fromSize({px.x(), win.y() - 1 - px.y()}, Vector2i{1});
+        return framebuffer.read(rect, Image2D{PixelFormat::RGBA8Unorm}).pixels<Color4ub>()[0][0];
+    };
+    const auto doorway = pixel_at(Vector2(8, 6) * TILE_SIZE2), wall_shadow = pixel_at(Vector2(4, 6) * TILE_SIZE2);
     fm_assert_equal(Color4ub{255}, doorway);
     fm_assert(wall_shadow.r() < doorway.r()/2);
 
@@ -328,6 +397,7 @@ void test_shader()
     test_tuc_eviction();
     test_lightmap_object_shadows();
     test_lightmap_wall_doorway();
+    test_lightmap_window_sized_doorway();
 }
 
 } // namespace floormat::Test

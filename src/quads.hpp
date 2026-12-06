@@ -14,8 +14,9 @@ struct vertex {
     Vector2s lightmap_sample_offset;
 };
 
-// World units per side of a lightmap texel. Texel edges fall on tile edges.
-constexpr inline float lightmap_texel_size = 4;
+// World units from a wall or scenery face's foot, outward, to the point where the face samples the lightmap.
+// At 4 or less, the lightmap blur mixes in the shadow behind the face.
+constexpr inline float lightmap_sample_point_distance_from_face = 6;
 
 using index_type = UnsignedInt; // widen (e.g. UnsignedInt) to raise the per-buffer cap
 

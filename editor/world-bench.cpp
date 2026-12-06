@@ -134,8 +134,7 @@ constexpr inline int lm_pillar_size = 12;
 // to be shadow casters, so they get a real footprint.
 constexpr inline int lm_stool_size = 48;
 
-// A light reaches max_distance*16 texels: add_light() multiplies tiles by tile_size and
-// then by image_size_ratio = 1024/4096. The image is 1024 texels across 4 chunks, so past half of
+// A light reaches max_distance*16 texels, since the image is 1024 texels across 4 chunks. Past half of
 // it -- 2 chunks -- a light clips at the image edge whatever chunk it stands in.
 constexpr inline u8 lm_range_max = 2*TILE_MAX_DIM;
 
