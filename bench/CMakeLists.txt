@@ -37,6 +37,12 @@ fm_install_executable(${self})
 
 add_executable(${self}-slab-large-heap EXCLUDE_FROM_ALL main.cpp slab-allocator.cpp)
 target_compile_definitions(${self}-slab-large-heap PRIVATE FM_SLAB_BENCH_LARGE_HEAP)
+if(NOT MSVC)
+    target_compile_options(${self}-slab-large-heap PRIVATE -falign-functions=64)
+endif()
+if(NOT MSVC AND CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD")
+    target_link_options(${self}-slab-large-heap PRIVATE "LINKER:-mllvm,-align-all-functions=6")
+endif()
 target_link_libraries(${self}-slab-large-heap PRIVATE
     ${libs} floormat-serialize floormat-draw floormat floormat-hash floormat-random)
 fm_win32_app_manifest(${self}-slab-large-heap)
