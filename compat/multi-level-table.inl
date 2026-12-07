@@ -290,8 +290,8 @@ u32 multi_level_table<T, P>::page_count() const noexcept
     return (u32)_pages.size();
 }
 
-template<typename T, mlt_params P>
-u64 multi_level_table<T, P>::size() const noexcept requires (P.free_empty)
+template<typename T, mlt_params Pʹ>
+u64 multi_level_table<T, Pʹ>::size() const noexcept requires (P.free_empty)
 {
     u64 n = 0;
     for (const page_record& rec : _pages)
@@ -329,8 +329,8 @@ const superpage_alloc_t& multi_level_table<T, P>::raw_top_alloc() const noexcept
     return _top_alloc;
 }
 
-template<typename T, mlt_params P>
-auto multi_level_table<T, P>::ref_at(u32 top_index, u32 zero_index) noexcept -> page_ref* requires (P.has_pages())
+template<typename T, mlt_params Pʹ>
+auto multi_level_table<T, Pʹ>::ref_at(u32 top_index, u32 zero_index) noexcept -> page_ref* requires (P.has_pages())
 {
     entry& e = _top[top_index];
     if constexpr (zero_bits > 0)
@@ -350,8 +350,8 @@ void multi_level_table<T, P>::detach(const page_record& rec) noexcept
         *ref_at(rec.top_index, rec.zero_index) = page_ref{};
 }
 
-template<typename T, mlt_params P>
-void multi_level_table<T, P>::release_page(u32 top_index, u32 zero_index, T* page) noexcept requires (P.free_empty)
+template<typename T, mlt_params Pʹ>
+void multi_level_table<T, Pʹ>::release_page(u32 top_index, u32 zero_index, T* page) noexcept requires (P.free_empty)
 {
     *ref_at(top_index, zero_index) = page_ref{};
     if constexpr (zero_bits > 0)
