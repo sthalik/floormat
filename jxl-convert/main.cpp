@@ -78,6 +78,7 @@ double seconds_since(std::chrono::steady_clock::time_point t0)
 
 int main(int argc, char** argv)
 {
+    loader_::maybe_init_system();
     argv[0] = fix_argv0(argv[0]);
     if (argc < 5)
     {

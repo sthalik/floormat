@@ -47,12 +47,7 @@ ArrayView<const void> loader_impl::font() noexcept
     return font_buf;
 }
 
-loader_impl::loader_impl()
-{
-    system_init();
-    set_application_working_directory();
-}
-
+loader_impl::loader_impl() = default;
 loader_impl::~loader_impl() = default;
 
 void loader_impl::ensure_plugins()

@@ -4,6 +4,7 @@
 #include "compat/exception.hpp"
 #include "compat/strerror.hpp"
 #include "compat/thread-id.hpp"
+#include "loader/loader.hpp"
 #include <concepts>
 #include <fstream>
 
@@ -43,6 +44,7 @@ void json_helper::assert_on_first_caller_thread() noexcept
 
 auto json_helper::from_json_(StringView filename) noexcept(false) -> nlohmann_json
 {
+    fm_assert(!loader_::maybe_init_system());
     assert_on_first_caller_thread();
     nlohmann_json j;
     auto s = open_stream<std::ifstream, std::ios_base::in>(filename);

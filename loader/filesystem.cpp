@@ -29,7 +29,7 @@ bool loader_impl::chdir(StringView pathname)
     if (ret)
     {
         auto err = error_string();
-        ERR << "chdir: can't change directory to" << quoted(pathname) << err;
+        Fatal{} << "chdir: can't change directory to" << quoted(pathname) << err;
     }
     return !ret;
 }
@@ -42,10 +42,7 @@ StringView loader_impl::startup_directory() noexcept
 
 void loader_impl::set_application_working_directory()
 {
-    static bool once = false; // todo thread safety
-    if (once)
-        return;
-    once = true;
+    fm_assert(!original_working_directory);
     if (auto loc = Path::currentDirectory())
         original_working_directory = move(*loc);
     else

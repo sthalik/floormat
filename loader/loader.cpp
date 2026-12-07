@@ -4,13 +4,11 @@ namespace floormat {
 
 using detail::loader::loader_impl;
 
-loader_& loader_::default_loader() noexcept
+loader_& loader = [] -> loader_&
 {
-    static loader_impl loader_singleton{}; // todo thread safety
+    static loader_impl loader_singleton{};
     return loader_singleton;
-}
-
-loader_& loader = loader_::default_loader(); // NOLINT(*-avoid-non-const-global-variables)
+}();
 
 loader_::loader_() = default;
 loader_::~loader_() noexcept = default;
@@ -28,6 +26,11 @@ StringView loader_::strip_prefix(StringView name)
     if (name.hasPrefix(WALL_TILESET_PATH))
         return name.exceptPrefix(WALL_TILESET_PATH.size());
     return name;
+}
+
+bool loader_::maybe_init_system()
+{
+    return detail::loader::system_init(static_cast<loader_impl&>(loader));
 }
 
 const StringView loader_::ANIM_PATH = "art/anim/"_s;

@@ -397,6 +397,7 @@ using namespace floormat::wall_tool;
 
 int main(int argc, char** argv)
 {
+    loader_::maybe_init_system();
     argv[0] = fix_argv0(argv[0]);
     auto [opts, args, opts_ok] = parse_cmdline(argc, argv);
     if (!opts_ok)

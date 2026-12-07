@@ -7,11 +7,11 @@
 
 //namespace Magnum { using Vector2ub = Math::Vector2<unsigned char>; }
 namespace Magnum::Trade { template<uint32_t> class ImageData; using ImageData2D = ImageData<2>; }
+namespace floormat::detail::loader { bool system_init(struct loader_impl& L); }
 
 namespace floormat {
 
 struct scenery_cell;
-namespace detail::loader {}
 namespace Serialize {}
 
 struct anim_def;
@@ -35,7 +35,6 @@ struct placeholder_anim_params
 struct loader_
 {
     virtual void destroy() = 0;
-    static loader_& default_loader() noexcept;
     virtual StringView shader(StringView filename) noexcept = 0;
     virtual ArrayView<const void> font() noexcept = 0;
     virtual Trade::ImageData2D make_error_texture(Vector2ui size, PixelFormat format) = 0;
@@ -81,6 +80,8 @@ struct loader_
     virtual ~loader_() noexcept;
     fm_DISABLE_COPY(loader_);
     fm_DISABLE_MOVE(loader_);
+
+    static bool maybe_init_system();
 
     static constexpr StringView INVALID = "<invalid>"_s;
     static const StringView ANIM_PATH;

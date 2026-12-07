@@ -82,6 +82,7 @@ using namespace floormat;
 
 int main(int argc, char** argv)
 {
+    loader_::maybe_init_system();
     int status;
     {   auto app = bench_app{argc, argv};
         status = app.exec();

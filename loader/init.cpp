@@ -22,50 +22,61 @@ extern "C" __declspec(dllimport) long WINAPI RtlGetVersion(PRTL_OSVERSIONINFOEXW
 #include <exception>
 #endif
 
-namespace floormat::detail::loader {
+namespace floormat {
+namespace {
 
 #ifdef _WIN32
-static bool check_windows_build_number(unsigned major, unsigned minor, unsigned build)
+bool check_windows_build_number(unsigned major, unsigned minor, unsigned build)
 {
     if (RTL_OSVERSIONINFOEXW rovi = {.dwOSVersionInfoSize = sizeof(rovi)}; !RtlGetVersion(&rovi))
         return rovi.dwMajorVersion > major ||
-               rovi.dwMajorVersion == major && rovi.dwMinorVersion > minor ||
-               rovi.dwMajorVersion == major && rovi.dwMinorVersion == minor && rovi.dwBuildNumber >= build;
+            rovi.dwMajorVersion == major && rovi.dwMinorVersion > minor ||
+            rovi.dwMajorVersion == major && rovi.dwMinorVersion == minor && rovi.dwBuildNumber >= build;
     else
         return false;
 }
 
-static void init_stdio()
+void init_stdio()
 {
     // Text mode writes \n as \r\n, which GNU Bash keeps in $(...) and read.
     // Without a std handle, _fileno() is -2 and _setmode() fails quietly.
     std::fflush(stdout);
     std::fflush(stderr);
-    for (FILE* s : { stdin, stdout, stderr })
+    for (FILE* s : {stdin, stdout, stderr})
         (void)::_setmode(::_fileno(s), _O_BINARY);
 }
-#endif
 
-static void system_init_()
+void init_console()
 {
-#ifdef _WIN32
-    init_stdio();
     (void)::SetConsoleOutputCP(CP_UTF8);
     if (check_windows_build_number(10, 0, 17035))
         (void)::SetConsoleCP(CP_UTF8);
-#endif
-#ifdef __GLIBCXX__
-    std::set_terminate(__gnu_cxx::__verbose_terminate_handler);
-#endif
 }
+#endif
 
-void loader_impl::system_init()
+#ifdef _WIN32
+[[maybe_unused]] bool _init_console = [] noexcept(false) {
+    init_stdio();
+    init_console();
+    return false;
+}();
+#endif
+
+} // namespace
+
+bool detail::loader::system_init(loader_impl& L)
 {
-    static bool once = false; // todo thread safety
-    if (once)
-        return;
-    once = true;
-    system_init_();
+
+    bool ret = false;
+    [[maybe_unused]] static const bool once = [](auto& loader, bool& done) {
+#ifdef __GLIBCXX__
+        std::set_terminate(__gnu_cxx::__verbose_terminate_handler);
+#endif
+
+        loader.set_application_working_directory();
+        return done = true;
+    }(L, ret);
+    return ret;
 }
 
-} // namespace floormat::detail::loader
+} // namespace floormat

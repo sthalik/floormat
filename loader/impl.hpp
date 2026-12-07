@@ -13,6 +13,8 @@
 
 namespace floormat::detail::loader {
 
+bool system_init(struct loader_impl& L);
+
 struct loader_impl final : loader_
 {
     explicit loader_impl();
@@ -22,7 +24,6 @@ struct loader_impl final : loader_
 
     void set_application_working_directory();
     StringView startup_directory() noexcept override;
-    static void system_init();
     void destroy() override;
     static bool chdir(StringView pathname);
 

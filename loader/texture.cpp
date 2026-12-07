@@ -13,6 +13,7 @@ namespace floormat::detail::loader {
 [[fm_noinline]]
 Trade::ImageData2D loader_impl::texture(StringView prefix, StringView filename_) noexcept(false)
 {
+    fm_assert(!maybe_init_system());
     ensure_plugins();
 
     constexpr usize max_extension_length = 16;

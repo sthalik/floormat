@@ -12,6 +12,7 @@
 #include "compat/sysexits.hpp"
 #include "compat/nanosecond.hpp"
 #include "compat/timer.hpp"
+#include "loader/loader.hpp"
 #include <stdlib.h> // NOLINT(*-deprecated-headers)
 #include <cstdio>
 #include <cr/Arguments.h>
@@ -437,6 +438,7 @@ options parse_cmdline(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
+    floormat::loader_::maybe_init_system();
     if (const auto* s = std::getenv("MAGNUM_LOG"); !s || !*s)
     {
 #ifdef _WIN32
