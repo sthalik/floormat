@@ -38,18 +38,19 @@ HWY_BEFORE_NAMESPACE();
 namespace floormat::HWY_NAMESPACE {
 namespace {
 
-void bm_rows(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
+template<bool IsDivisibleBy8>
+[[fm_always_inline]]
+void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
 {
     static_assert(amin >= 1 && amin <= 128);
-    // BitsFromMask exists only on fixed-width targets. Scalable ones (SVE, RVV) take the scalar loop.
-#if HWY_MAX_BYTES <= 64
     namespace hn = hwy::HWY_NAMESPACE;
     // A block's N bits, shifted left by up to 7, fit in acc.
     constexpr hn::CappedTag<u8, 32> d8;
     constexpr hn::Repartition<i8, decltype(d8)> di8;
     constexpr hn::Repartition<i16, decltype(d8)> di16;
     constexpr hn::Repartition<i32, decltype(d8)> di32;
-    constexpr auto N = (u32)hn::MaxLanes(d8);
+    const auto N = (u32)hn::Lanes(d8);
+
     // bias is added to the alpha byte only, whose bit 7 then holds alpha >= amin.
     const auto bias = hn::Dup128VecFromValues(d8, 0, 0, 0, 128 - amin,
                                                 0, 0, 0, 128 - amin,
@@ -57,15 +58,13 @@ void bm_rows(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
                                                 0, 0, 0, 128 - amin);
     // Alpha occupies the high byte on SVE and little-endian targets.
     constexpr auto alpha_high = [](auto v) {
-        if constexpr (std::endian::native == std::endian::big &&
-                      HWY_TARGET != HWY_SVE2_128 && HWY_TARGET != HWY_SVE_256)
+        if constexpr (std::endian::native == std::endian::big && !HWY_TARGET_IS_SVE)
             return hn::ShiftLeft<24>(v);
         else
             return v;
     };
-#endif
 
-    for (auto j = 0u; j < H; j++)
+    for (u32 j = 0; j < H; j++)
     {
         const auto* row = src + (usize)j * S;
         const auto bitʹ = (H - j - 1)*W;
@@ -73,8 +72,7 @@ void bm_rows(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
         u64 acc = 0;
         u32 have = bitʹ & 7, i = 0;
 
-#if HWY_MAX_BYTES <= 64
-        if constexpr (N % 8 == 0)
+        if constexpr(IsDivisibleBy8)
             for (; i + N <= W; i += N)
             {
                 const auto* q = row + (usize)i*4;
@@ -85,7 +83,16 @@ void bm_rows(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
                 // Signed saturation keeps each lane's sign through both demotions.
                 const auto v = hn::OrderedDemote2To(di8, hn::OrderedDemote2To(di16, v0, v1),
                                                          hn::OrderedDemote2To(di16, v2, v3));
-                acc |= hn::BitsFromMask(di8, hn::Lt(v, hn::Zero(di8))) << have;
+#if HWY_MAX_BYTES <= 64
+                const u64 mask_bits = hn::BitsFromMask(di8, hn::Lt(v, hn::Zero(di8)));
+#else
+                // Scalable targets have no BitsFromMask. StoreMaskBits writes lanes 8k..8k+7 into byte k.
+                u64 mask_bits = 0;
+                hn::StoreMaskBits(di8, hn::Lt(v, hn::Zero(di8)), (u8*)&mask_bits);
+                if constexpr (std::endian::native == std::endian::big)
+                    mask_bits = std::byteswap(mask_bits);
+#endif
+                acc |= mask_bits << have;
                 // have is in [0,7] before every block, so each block fills exactly N/8 bytes.
                 u64 w = 0;
                 std::memcpy(&w, p, N/8);
@@ -98,7 +105,6 @@ void bm_rows(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
                 p += N/8;
                 acc >>= N;
             }
-#endif
         for (; i < W; i++)
         {
             acc |= (u64)(row[(usize)i*4 + 3] >= amin) << have;
@@ -112,6 +118,18 @@ void bm_rows(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
         if (have)
             *p |= (u8)acc;
     }
+}
+
+void bm_rows(const u8* src, u8* dest, u32 W, u32 H, u32 S)
+{
+    namespace hn = hwy::HWY_NAMESPACE;
+    constexpr hn::CappedTag<u8, 32> d8;
+    const auto N = (u32)hn::Lanes(d8);
+
+    if (N % 8 == 0)
+        bm_rowsʹ<true>(src, dest, W, H, S);
+    else
+        bm_rowsʹ<false>(src, dest, W, H, S);
 }
 
 } // namespace
