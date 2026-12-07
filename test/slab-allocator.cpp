@@ -49,6 +49,8 @@ template<typename R, usize Size, usize Align>
 concept has_num_committed_slabs = requires (R& r) { r.template num_committed_slabs<Size, Align>(); };
 template<typename R, usize Size, usize Align>
 concept can_allocate = requires (R& r) { r.template allocate<Size, Align>(); };
+template<typename A, typename T>
+concept can_destroy = requires (const A& a, T* p) { a.destroy(p); };
 
 static_assert(LockC<slab::detail::null_mutex>);
 
@@ -508,6 +510,9 @@ void test_alignment_and_large_types()
 void test_construct_and_destroy()
 {
     using R = slab::memory_resource<tag_construct_and_destroy, without_guard_pages(single_threaded)>;
+    struct derived_object : product_or_sum {};
+    static_assert(can_destroy<slab::allocator<product_or_sum, R>, product_or_sum>);
+    static_assert(!can_destroy<slab::allocator<product_or_sum, R>, derived_object>);
     R r;
     const slab::allocator<product_or_sum, R> a{&r};
     static_assert(noexcept(a.construct(3u, 5u)) && noexcept(a.construct_with_braces(3u, 5u)));

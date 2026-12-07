@@ -503,6 +503,7 @@ public:
     [[nodiscard]] T* construct_with_braces(Xs&&... xs) const
         noexcept(noexcept(::new (std::declval<void*>()) T{std::declval<Xs>()...}));
     void destroy(T* p) const noexcept(std::is_nothrow_destructible_v<T>);
+    template<typename U> void destroy(U*) const = delete;
 
     // Same constraints as memory_resource's.
     u32 num_allocated_buffers() const noexcept;
