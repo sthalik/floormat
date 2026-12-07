@@ -189,6 +189,13 @@ void create_slab(const pool_constants& P, pool_state& s, Spinlock* mutex)
         s.num_given_back_slabs--;
     if (mutex)
         atomic_store(&s.is_slab_creation_in_progress, 0u, memory_order::release);
+    if (s.lowest_nonfull_slab != k && f->first_buffer_offset != (u32)-1 && is_slab_empty(P, *f, k))
+    {
+        if (P.is_empty_slab_given_back)
+            maybe_give_back_empty_slab<NumWords>(P, s, k);
+        else
+            add_to_emptied_slab_bitmap(P, s, k);
+    }
 }
 
 } // namespace

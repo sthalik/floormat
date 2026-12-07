@@ -31,6 +31,7 @@ struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
 struct tag_slab_emptied_after_give_back;
+struct tag_unused_new_slab_reclaimed;
 struct tag_two_threads_allocating_at_once;
 struct tag_concurrent_reclamation;
 struct tag_array_extent_sizes;
@@ -753,6 +754,49 @@ void test_slab_emptied_after_give_back()
 
 struct tag_threads_creating_and_reclaiming_slabs;
 
+template<typename R, u32 Size>
+void free_buffer_then_give_back_empty_slabs(void* resource) noexcept
+{
+    run_threads<1>([resource](u32) {
+        static_cast<R*>(resource)->template deallocate<Size, 1>(buffer_freed_after_give_back);
+    });
+    original_give_back_empty_slabs(resource);
+}
+
+template<slab::thread_model Model, bool IsEmptySlabGivenBack, u32 Size>
+void test_unused_new_slab_reclaimed()
+{
+    constexpr slab::tunables settings{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = IsEmptySlabGivenBack};
+    using R = slab::memory_resource<tag_unused_new_slab_reclaimed, settings>;
+    R r;
+    constexpr u32 num_buffers = R::template pool_constants<Size, 1>.num_buffers_in_first_slab;
+    char* p[num_buffers];
+    for (char*& x : p)
+        x = static_cast<char*>(r.template allocate<Size, 1>());
+    void* const other = r.template allocate<128, 16>();
+    r.template deallocate<128, 16>(other);
+    buffer_freed_after_give_back = p[0];
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs = arena.give_back_empty_slabs;
+    arena.give_back_empty_slabs = &free_buffer_then_give_back_empty_slabs<R, Size>;
+    p[0] = static_cast<char*>(r.template allocate<Size, 1>());
+    arena.give_back_empty_slabs = original_give_back_empty_slabs;
+    fm_assert(p[0] == buffer_freed_after_give_back);
+    for (u32 i = 0; i < num_buffers; i++)
+        write_pattern(p[i], Size, 193 + i);
+    for (u32 i = 0; i < num_buffers; i++)
+    {
+        fm_assert(has_pattern(p[i], Size, 193 + i));
+        r.template deallocate<Size, 1>(p[i]);
+    }
+    r.release_unused_memory();
+    fm_assert((r.template num_allocated_buffers<Size, 1>() == 0));
+    fm_assert((r.template num_committed_slabs<Size, 1>() == 0));
+}
+
 void test_threads_creating_and_reclaiming_slabs()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 128 << 20,
@@ -1261,6 +1305,14 @@ void Test::test_slab_allocator_threads()
     test_array_freed_during_give_back<multi_threaded>();
     test_slab_emptied_after_give_back<single_allocating_thread>();
     test_slab_emptied_after_give_back<multi_threaded>();
+    test_unused_new_slab_reclaimed<single_allocating_thread, false, 1024>();
+    test_unused_new_slab_reclaimed<single_allocating_thread, true, 1024>();
+    test_unused_new_slab_reclaimed<multi_threaded, false, 1024>();
+    test_unused_new_slab_reclaimed<multi_threaded, true, 1024>();
+    test_unused_new_slab_reclaimed<single_allocating_thread, false, 16>();
+    test_unused_new_slab_reclaimed<single_allocating_thread, true, 16>();
+    test_unused_new_slab_reclaimed<multi_threaded, false, 16>();
+    test_unused_new_slab_reclaimed<multi_threaded, true, 16>();
     test_committed_slab_count_during_creation();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_large_array_deallocated_during_first_slab_creation<single_allocating_thread>();
