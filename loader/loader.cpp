@@ -1,4 +1,5 @@
 #include "impl.hpp"
+#include "compat/debug.hpp"
 
 namespace floormat {
 
@@ -25,7 +26,9 @@ StringView loader_::strip_prefix(StringView name)
         return name.exceptPrefix(GROUND_TILESET_PATH.size());
     if (name.hasPrefix(WALL_TILESET_PATH))
         return name.exceptPrefix(WALL_TILESET_PATH.size());
-    return name;
+    if (name == INVALID)
+        return name;
+    Fatal{} << "loader_::strip_prefix: filename" << quoted(name) << "doesn't have a recognized directory prefix";
 }
 
 bool loader_::maybe_init_system()
