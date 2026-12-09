@@ -692,6 +692,12 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
     }
 #else
     a.memory.decommit(base_offset + begin, end - begin);
+#ifdef MADV_NOHUGEPAGE
+    const usize end_below_superpages =
+        a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages ? end : a.bytes_until_superpages;
+    if (begin < end_below_superpages)
+        (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
+#endif
 #endif
 }
 
