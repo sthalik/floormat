@@ -35,7 +35,7 @@ template<typename M, typename C, typename T, typename... Args>
 constexpr decltype(auto) invoke_fn::invoke_member(M C::* f, T&& t, Args&&... args)
 {
     using U = std::remove_cvref_t<T>;
-    if constexpr (std::is_base_of_v<C, U>)
+    if constexpr (std::is_same_v<C, U> /* needed for union types */ || std::is_base_of_v<C, U>)
         return invoke_member_of(f, static_cast<T&&>(t), std::forward<Args>(args)...);
     else if constexpr (is_reference_wrapper<U>)
         return invoke_member_of(f, t.get(), std::forward<Args>(args)...);
