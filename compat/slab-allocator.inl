@@ -20,46 +20,17 @@ namespace floormat::slab::detail {
 
 template<typename Tag> struct is_slab_allocator_inl_included<Tag, void> : std::true_type {};
 
-inline void null_mutex::lock() noexcept {}
-inline bool null_mutex::try_lock() noexcept { return true; }
-inline void null_mutex::unlock() noexcept {}
+void poison_memory_region(const void* p, usize bytes) noexcept;
+void unpoison_memory_region(const void* p, usize bytes) noexcept;
 
-inline void poison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usize bytes) noexcept
-{
-#if fm_ASAN
-    __asan_poison_memory_region(p, bytes);
-#endif
-}
-
-inline void unpoison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usize bytes) noexcept
-{
-#if fm_ASAN
-    __asan_unpoison_memory_region(p, bytes);
-#endif
-}
+void push_pool_needing_empty_slab_check(pool_state& s) noexcept;
+void set_needs_empty_slab_check(pool_state& s) noexcept;
 
 // Returns the slab's bit in nonfull_slab_bitmap, given its first_buffer_offset.
 constexpr u32 nonfull_slab_bitmap_index(u32 first_buffer_offset)
 {
     constexpr u64 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
     return (u32)(((u64)first_buffer_offset * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-}
-
-// The caller set s.needs_empty_slab_check while it was clear, or took s off the arena's list with it still set.
-inline void push_pool_needing_empty_slab_check(pool_state& s) noexcept
-{
-    u32* const first = &s.arena->first_pool_needing_empty_slab_check;
-    u32 top = atomic_load(first, memory_order::relaxed);
-    do
-        s.next_pool_needing_empty_slab_check = top;
-    while (!atomic_compare_exchange_weak(first, top, s.pool_pointer_index, memory_order::release));
-}
-
-inline void set_needs_empty_slab_check(pool_state& s) noexcept
-{
-    // Always an exchange, so that the check clearing it next sees what the caller wrote before.
-    if (!atomic_exchange(&s.needs_empty_slab_check, u8{1}, memory_order::acq_rel))
-        push_pool_needing_empty_slab_check(s);
 }
 
 template<u32 NumWords>
