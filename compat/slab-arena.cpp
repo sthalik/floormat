@@ -698,6 +698,9 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
     if (begin < end_below_superpages)
         (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
 #endif
+#if fm_ASAN
+    __asan_poison_memory_region(a.base + begin, end - begin);
+#endif
 #endif
 }
 
