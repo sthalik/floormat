@@ -1,161 +1,212 @@
-if(CMAKE_BUILD_TYPE MATCHES "^[Dd][Ee][Bb][Uu][Gg]$")
-    if(FLOORMAT_ASAN OR FLOORMAT_COVERAGE)
-        if(CMAKE_SIZEOF_VOID_P GREATER 4)
-            add_compile_options(-O3 -march=native)
-        else()
-            # 32-bit tests run the instructions 32-bit release builds use.
-            add_compile_options(-O3 -march=westmere)
-        endif()
-    endif()
-    if(FLOORMAT_COVERAGE)
-        add_definitions(
-            -fprofile-instr-generate
-            -fcoverage-mapping
-        )
-        add_link_options(
-            -fprofile-instr-generate
-            -fcoverage-mapping
-        )
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/genexp.cmake)
+
+if(FLOORMAT_ASAN OR FLOORMAT_COVERAGE)
+    if(CMAKE_SIZEOF_VOID_P GREATER 4)
+        fm_add_debug_options(COMPILE_OPTIONS -O3 -march=native)
     else()
-        add_link_options(-Wl,--gc-sections)
+        # 32-bit tests run the instructions 32-bit release builds use.
+        fm_add_debug_options(COMPILE_OPTIONS -O3 -march=westmere)
     endif()
-    add_compile_options(-ffunction-sections -fdata-sections)
-    add_link_options(-Wl,--as-needed)
-    add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE)
+endif()
+
+if(FLOORMAT_COVERAGE)
+    fm_add_debug_options(
+        COMPILE_OPTIONS -fprofile-instr-generate -fcoverage-mapping
+        LINK_OPTIONS    -fprofile-instr-generate -fcoverage-mapping
+    )
 else()
-    add_compile_options(-emit-llvm)
-    add_compile_options(-fmerge-all-constants -flto=full -fwhole-program-vtables -fforce-emit-vtables)
-    add_link_options(-fmerge-all-constants -flto=full -fwhole-program-vtables -fforce-emit-vtables)
-    add_link_options(-Wl,--lto-O3)
-    add_link_options(-Wl,--gc-sections -Wl,--as-needed -Wl,--icf=all)
-    add_compile_options(-Wno-nan-infinity-disabled)
-    add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
-    if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 24)
-        add_compile_options(-msmall-int-abi-compat=clang-23) # Avoid redundant argument extensions.
-    endif()
-    add_compile_options(-fpointer-tbaa)
-    add_compile_options(
-        #-ffast-math
-        #-fno-unsafe-math-optimizations
-        #-fdenormal-fp-math=preserve-sign
-        -ffp-model=aggressive -ffp-contract=fast
-        -fno-honor-infinities -fno-honor-nans
-        -fno-math-errno -fno-signed-zeros -fno-trapping-math -fno-rounding-math
-        -freciprocal-math -fassociative-math -fapprox-func
-        -fcomplex-arithmetic=basic -Wno-overriding-complex-range
-    )
-    add_link_options(-mdaz-ftz)
-    add_compile_options(
-        -mtune=generic
+    fm_add_debug_options(LINK_OPTIONS -Wl,--gc-sections)
+endif()
 
-        -fstrict-vtable-pointers
-        -fstrict-enums
-        -fnew-infallible
-        #-fno-threadsafe-statics
+fm_add_debug_options(
+    COMPILE_OPTIONS -ffunction-sections -fdata-sections
+    COMPILE_DEFINITIONS _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE
+)
 
-        #-DNDEBUG
-    )
+add_link_options(-Wl,--as-needed)
+
+fm_add_nondebug_options(
+    COMPILE_DEFINITIONS
+        _LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+    COMPILE_OPTIONS
+        -emit-llvm
+        -fmerge-all-constants -flto=full -fwhole-program-vtables -fforce-emit-vtables
+        -Wno-nan-infinity-disabled
+        LINK_OPTIONS
+        -fmerge-all-constants -flto=full -fwhole-program-vtables -fforce-emit-vtables
+        -Wl,--lto-O3
+        -Wl,--gc-sections -Wl,--icf=all
+)
+
+if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 24)
+    # Avoid redundant argument extensions.
+    fm_add_nondebug_options(COMPILE_OPTIONS -msmall-int-abi-compat=clang-23)
+endif()
+
+fm_add_nondebug_options(
+    COMPILE_OPTIONS
+    -fpointer-tbaa
+
+    #-ffast-math
+    #-fno-unsafe-math-optimizations
+    #-fdenormal-fp-math=preserve-sign
+    -ffp-model=aggressive -ffp-contract=fast
+    -fno-honor-infinities -fno-honor-nans
+    -fno-math-errno -fno-signed-zeros -fno-trapping-math -fno-rounding-math
+    -freciprocal-math -fassociative-math -fapprox-func
+    -fcomplex-arithmetic=basic -Wno-overriding-complex-range
+
+    -mtune=generic
+    -fstrict-vtable-pointers
+    -fstrict-enums
+    -fnew-infallible
+    #-fno-threadsafe-statics
+    #-DNDEBUG
+
+    LINK_OPTIONS
+    -mdaz-ftz
     # Post-link passes. lld only sees -mllvm when it comes through -Wl.
-    add_link_options(
-        -Wl,-mllvm,-enable-ext-tsp-block-placement
-        -Wl,-mllvm,-hot-cold-split
-    )
-    # Without these, memcpy, memmove and memset calls go through lld's import thunks. Stock LLVM lacks the option.
-    include(CheckLinkerFlag)
-    check_linker_flag(CXX -Wl,-mllvm,-x86-dllimport-libcalls=memcpy fm_lld_has_x86_dllimport_libcalls)
-    if(fm_lld_has_x86_dllimport_libcalls)
-        add_link_options(
+    -Wl,-mllvm,-enable-ext-tsp-block-placement
+    -Wl,-mllvm,-hot-cold-split
+)
+
+# Without these, memcpy, memmove and memset calls go through lld's import thunks.
+# Stock LLVM lacks the option.
+include(CheckLinkerFlag)
+check_linker_flag(CXX -Wl,-mllvm,-x86-dllimport-libcalls=memcpy fm_lld_has_x86_dllimport_libcalls)
+
+if(fm_lld_has_x86_dllimport_libcalls)
+    fm_add_nondebug_options(
+        LINK_OPTIONS
             -Wl,-mllvm,-x86-dllimport-libcalls=memcpy
             -Wl,-mllvm,-x86-dllimport-libcalls=memmove
             -Wl,-mllvm,-x86-dllimport-libcalls=memset
+    )
+endif()
+
+# Line discriminators for AutoFDO
+fm_add_nondebug_options(COMPILE_OPTIONS -fdebug-info-for-profiling)
+
+if(FLOORMAT_PGO STREQUAL "generate" OR FLOORMAT_PGO STREQUAL "cs" OR FLOORMAT_PGO STREQUAL "use") # instrumented PGO, not AutoFDO
+    if(NOT FLOORMAT_PGO_PROFDATA)
+        set(FLOORMAT_PGO_PROFDATA "${CMAKE_CURRENT_LIST_DIR}/build/pgo.profdata" CACHE FILEPATH "" FORCE)
+    endif()
+
+    fm_add_nondebug_options(
+        COMPILE_OPTIONS
+            -Wno-error=profile-instr-out-of-date
+            -Wno-error=profile-instr-unprofiled
+            -Wno-error=backend-plugin
+            "SHELL:-mllvm -no-pgo-warn-mismatch-comdat-weak=false"
+            LINK_OPTIONS
+            -Wl,-mllvm,-no-pgo-warn-mismatch-comdat-weak=false
+    )
+
+    # Only cs and use read the file. A generate tree writes counters and ignores it,
+    # so following it there rebuilds every object per re-merge for identical codegen.
+    if(NOT FLOORMAT_PGO STREQUAL "generate" AND EXISTS "${FLOORMAT_PGO_PROFDATA}")
+        # Unread by any source. The compile line is what makes ninja rebuild, and the
+        # profile path does not change when run-pgo.sh re-merges in place.
+        file(SHA256 "${FLOORMAT_PGO_PROFDATA}" FLOORMAT_PGO_PROFDATA_SHA)
+        string(SUBSTRING "${FLOORMAT_PGO_PROFDATA_SHA}" 0 16 FLOORMAT_PGO_PROFDATA_SHA)
+        fm_add_nondebug_options(COMPILE_OPTIONS -DFM_PGO_PROFILE_HASH=0x${FLOORMAT_PGO_PROFDATA_SHA})
+    endif()
+endif()
+
+# Builds profile-cold functions for size: optsize, minsize, optnone, or default for none.
+# The full-LTO post-link pipeline does not contain it, so these must stay on the compile line.
+# Empty builds cold functions with the normal -O3 pipeline. minsize measured 5.81% smaller
+# and 2.73% slower. The MinGW lld link strips the $unlikely suffix off COMDAT sections, so
+# clang's hot/cold split is lost. Ordering is still available: with a profile the objects
+# carry .llvm.call-graph-profile and lld sorts .text by it, and an explicit order file goes
+# through -Wl,--Xlink=-order:@file.
+if(NOT DEFINED FLOORMAT_PGO_COLD)
+    set(FLOORMAT_PGO_COLD "" CACHE STRING "")
+endif()
+
+if(NOT "${FLOORMAT_PGO_COLD}" STREQUAL "")
+    fm_add_nondebug_options(COMPILE_OPTIONS "SHELL:-mllvm -pgo-cold-func-opt=${FLOORMAT_PGO_COLD}")
+endif()
+
+# Integer, LLVM default 45. Applied as a minimum, so anything above 45 does nothing.
+if(NOT "${FLOORMAT_PGO_COLD_INLINE}" STREQUAL "")
+    fm_add_nondebug_options(COMPILE_OPTIONS "SHELL:-mllvm -inline-cold-callsite-threshold=${FLOORMAT_PGO_COLD_INLINE}")
+endif()
+
+# compiler-rt tracks at most 24 values per site (INSTR_PROF_DEFAULT_NUM_VAL_PER_SITE),
+# so a static pool this large cannot run out.
+set(fm_vp_per_site 24)
+
+if(FLOORMAT_PGO STREQUAL "generate") # IR instrumentation
+    fm_add_nondebug_options(
+        COMPILE_OPTIONS
+            -fprofile-generate
+            "SHELL:-mllvm -vp-counters-per-site=${fm_vp_per_site}"
+        LINK_OPTIONS
+            -fprofile-generate
+    )
+
+elseif(FLOORMAT_PGO STREQUAL "cs") # IR instrumentation again, after inlining
+    if(EXISTS "${FLOORMAT_PGO_PROFDATA}")
+        fm_add_nondebug_options(
+            COMPILE_OPTIONS
+                "-fprofile-use=${FLOORMAT_PGO_PROFDATA}"
+                -fcs-profile-generate
+            LINK_OPTIONS
+                "-fprofile-use=${FLOORMAT_PGO_PROFDATA}"
+                -fcs-profile-generate
+                # The cs pass is lowered post-link.
+                -Wl,-mllvm,-vp-counters-per-site=${fm_vp_per_site}
+                # The runtime reads it but is first loaded after LTO, which would internalize it.
+                -Wl,--require-defined=__llvm_profile_filename
         )
+    else()
+        message(FATAL_ERROR "FLOORMAT_PGO=cs needs a profile at '${FLOORMAT_PGO_PROFDATA}'; "
+                "run './run-pgo.sh generate' first")
     endif()
-    # Line discriminators for AutoFDO
-    add_compile_options(-fdebug-info-for-profiling)
-    if(FLOORMAT_PGO STREQUAL "generate" OR FLOORMAT_PGO STREQUAL "cs" OR FLOORMAT_PGO STREQUAL "use") # instrumented PGO, not AutoFDO
-        if(NOT FLOORMAT_PGO_PROFDATA)
-            set(FLOORMAT_PGO_PROFDATA "${CMAKE_CURRENT_LIST_DIR}/build/pgo.profdata" CACHE FILEPATH "" FORCE)
-        endif()
-        add_compile_options(-Wno-error=profile-instr-out-of-date -Wno-error=profile-instr-unprofiled
-                            -Wno-error=backend-plugin)
-        add_compile_options("SHELL:-mllvm -no-pgo-warn-mismatch-comdat-weak=false")
-        add_link_options(-Wl,-mllvm,-no-pgo-warn-mismatch-comdat-weak=false)
-        # Only cs and use read the file. A generate tree writes counters and ignores it,
-        # so following it there rebuilds every object per re-merge for identical codegen.
-        if(NOT FLOORMAT_PGO STREQUAL "generate" AND EXISTS "${FLOORMAT_PGO_PROFDATA}")
-            # Unread by any source. The compile line is what makes ninja rebuild, and the
-            # profile path does not change when run-pgo.sh re-merges in place.
-            file(SHA256 "${FLOORMAT_PGO_PROFDATA}" FLOORMAT_PGO_PROFDATA_SHA)
-            string(SUBSTRING "${FLOORMAT_PGO_PROFDATA_SHA}" 0 16 FLOORMAT_PGO_PROFDATA_SHA)
-            add_compile_options(-DFM_PGO_PROFILE_HASH=0x${FLOORMAT_PGO_PROFDATA_SHA})
-        endif()
+
+elseif(FLOORMAT_PGO STREQUAL "use") # consume an instrumented profile
+    if(EXISTS "${FLOORMAT_PGO_PROFDATA}")
+        fm_add_nondebug_options(
+            COMPILE_OPTIONS "-fprofile-use=${FLOORMAT_PGO_PROFDATA}"
+            LINK_OPTIONS    "-fprofile-use=${FLOORMAT_PGO_PROFDATA}"
+        )
+    else()
+        message(STATUS "FLOORMAT_PGO=use: no profile at '${FLOORMAT_PGO_PROFDATA}'; "
+                "train in build/clang-pgo-gen first, then re-run cmake")
     endif()
-    # Builds profile-cold functions for size: optsize, minsize, optnone, or default for none.
-    # The full-LTO post-link pipeline does not contain it, so these must stay on the compile line.
-    # Empty builds cold functions with the normal -O3 pipeline. minsize measured 5.81% smaller
-    # and 2.73% slower. The MinGW lld link strips the $unlikely suffix off COMDAT sections, so
-    # clang's hot/cold split is lost. Ordering is still available: with a profile the objects
-    # carry .llvm.call-graph-profile and lld sorts .text by it, and an explicit order file goes
-    # through -Wl,--Xlink=-order:@file.
-    if(NOT DEFINED FLOORMAT_PGO_COLD)
-        set(FLOORMAT_PGO_COLD "" CACHE STRING "")
+
+elseif(FLOORMAT_PGO STREQUAL "sample") # AutoFDO, sampled from an uninstrumented binary
+    if(NOT FLOORMAT_PGO_SAMPLE)
+        set(FLOORMAT_PGO_SAMPLE "${CMAKE_CURRENT_LIST_DIR}/build/sample.prof" CACHE FILEPATH "" FORCE)
     endif()
-    if(NOT "${FLOORMAT_PGO_COLD}" STREQUAL "")
-        add_compile_options("SHELL:-mllvm -pgo-cold-func-opt=${FLOORMAT_PGO_COLD}")
+
+    if(EXISTS "${FLOORMAT_PGO_SAMPLE}")
+        file(SHA256 "${FLOORMAT_PGO_SAMPLE}" FLOORMAT_PGO_SAMPLE_SHA)
+        string(SUBSTRING "${FLOORMAT_PGO_SAMPLE_SHA}" 0 16 FLOORMAT_PGO_SAMPLE_SHA)
+
+        fm_add_nondebug_options(
+            COMPILE_OPTIONS
+                -Wno-error=backend-plugin
+                -DFM_PGO_PROFILE_HASH=0x${FLOORMAT_PGO_SAMPLE_SHA}
+                "-fprofile-sample-use=${FLOORMAT_PGO_SAMPLE}"
+        )
+        message(STATUS "FLOORMAT_PGO=sample: using '${FLOORMAT_PGO_SAMPLE}'")
+    else()
+        message(STATUS "FLOORMAT_PGO=sample: no profile at '${FLOORMAT_PGO_SAMPLE}'; "
+                "trace RELEASE/bin with contrib/xperf-trace.sh, then re-run cmake")
     endif()
-    # Integer, LLVM default 45. Applied as a minimum, so anything above 45 does nothing.
-    if(NOT "${FLOORMAT_PGO_COLD_INLINE}" STREQUAL "")
-        add_compile_options("SHELL:-mllvm -inline-cold-callsite-threshold=${FLOORMAT_PGO_COLD_INLINE}")
-    endif()
-    # compiler-rt tracks at most 24 values per site (INSTR_PROF_DEFAULT_NUM_VAL_PER_SITE),
-    # so a static pool this large cannot run out.
-    set(fm_vp_per_site 24)
-    if(FLOORMAT_PGO STREQUAL "generate") # IR instrumentation
-        add_compile_options(-fprofile-generate "SHELL:-mllvm -vp-counters-per-site=${fm_vp_per_site}")
-        add_link_options(-fprofile-generate)
-    elseif(FLOORMAT_PGO STREQUAL "cs") # IR instrumentation again, after inlining
-        if(EXISTS "${FLOORMAT_PGO_PROFDATA}")
-            add_compile_options(-fprofile-use=${FLOORMAT_PGO_PROFDATA} -fcs-profile-generate)
-            add_link_options(-fprofile-use=${FLOORMAT_PGO_PROFDATA} -fcs-profile-generate)
-            # The cs pass is lowered post-link.
-            add_link_options(-Wl,-mllvm,-vp-counters-per-site=${fm_vp_per_site})
-            # The runtime reads it but is first loaded after LTO, which would internalize it.
-            add_link_options(-Wl,--require-defined=__llvm_profile_filename)
-        else()
-            message(FATAL_ERROR "FLOORMAT_PGO=cs needs a profile at '${FLOORMAT_PGO_PROFDATA}'; "
-                                "run './run-pgo.sh generate' first")
-        endif()
-    elseif(FLOORMAT_PGO STREQUAL "use") # consume an instrumented profile
-        if(EXISTS "${FLOORMAT_PGO_PROFDATA}")
-            add_compile_options(-fprofile-use=${FLOORMAT_PGO_PROFDATA})
-            add_link_options(-fprofile-use=${FLOORMAT_PGO_PROFDATA})
-        else()
-            message(STATUS "FLOORMAT_PGO=use: no profile at '${FLOORMAT_PGO_PROFDATA}'; "
-                           "train in build/clang-pgo-gen first, then re-run cmake")
-        endif()
-    elseif(FLOORMAT_PGO STREQUAL "sample") # AutoFDO, sampled from an uninstrumented binary
-        if(NOT FLOORMAT_PGO_SAMPLE)
-            set(FLOORMAT_PGO_SAMPLE "${CMAKE_CURRENT_LIST_DIR}/build/sample.prof" CACHE FILEPATH "" FORCE)
-        endif()
-        if(EXISTS "${FLOORMAT_PGO_SAMPLE}")
-            add_compile_options(-Wno-error=backend-plugin)
-            file(SHA256 "${FLOORMAT_PGO_SAMPLE}" FLOORMAT_PGO_SAMPLE_SHA)
-            string(SUBSTRING "${FLOORMAT_PGO_SAMPLE_SHA}" 0 16 FLOORMAT_PGO_SAMPLE_SHA)
-            add_compile_options(-DFM_PGO_PROFILE_HASH=0x${FLOORMAT_PGO_SAMPLE_SHA})
-            add_compile_options(-fprofile-sample-use=${FLOORMAT_PGO_SAMPLE})
-            message(STATUS "FLOORMAT_PGO=sample: using '${FLOORMAT_PGO_SAMPLE}'")
-        else()
-            message(STATUS "FLOORMAT_PGO=sample: no profile at '${FLOORMAT_PGO_SAMPLE}'; "
-                           "trace RELEASE/bin with contrib/xperf-trace.sh, then re-run cmake")
-        endif()
-    elseif(NOT "${FLOORMAT_PGO}" STREQUAL "")
-        message(FATAL_ERROR "FLOORMAT_PGO must be 'generate', 'cs', 'use', 'sample' or empty, "
-                            "got '${FLOORMAT_PGO}'")
-    endif()
-    if(NOT "${FLOORMAT_PGO}" STREQUAL "")
-        add_compile_options("SHELL:-mllvm -pgso=false")
-        add_link_options(-Wl,-mllvm,-pgso=false)
-    endif()
+
+elseif(NOT "${FLOORMAT_PGO}" STREQUAL "")
+    message(FATAL_ERROR "FLOORMAT_PGO must be 'generate', 'cs', 'use', 'sample' or empty, "
+            "got '${FLOORMAT_PGO}'")
+endif()
+
+if(NOT "${FLOORMAT_PGO}" STREQUAL "")
+    fm_add_nondebug_options(
+        COMPILE_OPTIONS "SHELL:-mllvm -pgso=false"
+        LINK_OPTIONS    -Wl,-mllvm,-pgso=false
+    )
 endif()
 
 # TODO use clang-query to find all global and static function-local variables -sh 20250814
@@ -273,10 +324,11 @@ if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 18)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fassume-nothrow-exception-dtor>)
 endif()
 
-add_compile_options(
-    $<$<CONFIG:Debug>:-fno-omit-frame-pointer>
-    $<$<CONFIG:Debug>:-fno-optimize-sibling-calls>
-    $<$<CONFIG:Debug>:-fasynchronous-unwind-tables>
+fm_add_debug_options(
+    COMPILE_OPTIONS
+        -fno-omit-frame-pointer
+        -fno-optimize-sibling-calls
+        -fasynchronous-unwind-tables
 )
 
 # for building submodule dependencies
@@ -392,9 +444,7 @@ function(fm-userconfig-src)
         #-Wexit-time-destructors
         -Wno-exit-time-destructors
     )
-    if(CMAKE_BUILD_TYPE MATCHES "^[Dd][Ee][Bb][Uu][Gg]$")
-        add_compile_options(-ftime-trace)
-    endif()
+    fm_add_debug_options(COMPILE_OPTIONS -ftime-trace)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -flifetime-safety-inference>")
     #add_link_options(-Wl,-mllvm,-pass-remarks=wholeprogramdevirt)
     if(FLOORMAT_ASAN)
