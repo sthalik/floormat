@@ -23,10 +23,12 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#elifdef __linux__
+#else
+#include <sys/mman.h>
+#ifdef __linux__
 #include <cstdio>
 #include <cstring>
-#include <sys/mman.h>
+#endif
 #endif
 
 namespace floormat {
@@ -83,28 +85,23 @@ void check_large_page_backing(const void* p)
 }
 #endif
 
-#if defined _WIN32 || defined __linux__
+// Returns true when the page holding p, which the caller has written, is committed.
+// Linux may keep decommitted pages accessible, so this tests whether the page is resident.
 bool is_page_committed(const void* p)
 {
 #ifdef _WIN32
     return memory_state(p) == MEM_COMMIT;
 #else
-    // virtual_memory::commit() makes pages of a PROT_NONE reservation readable and writable.
-    const auto address = (unsigned long)p;
-    std::FILE* const f = std::fopen("/proc/self/maps", "r");
-    fm_assert(f);
-    char line[4096], perms[5] = {};
-    unsigned long start = 0, end = 0;
-    bool is_address_mapped = false;
-    while (!is_address_mapped && std::fgets(line, sizeof line, f))
-        is_address_mapped = std::sscanf(line, "%lx-%lx %4s", &start, &end, perms) == 3 &&
-                            start <= address && address < end;
-    std::fclose(f);
-    fm_assert(is_address_mapped);
-    return perms[0] == 'r' && perms[1] == 'w';
+    const usize page = virtual_memory::page_size();
+#ifdef __linux__
+    unsigned char residency;
+#else
+    char residency;
+#endif
+    fm_assert(mincore((void*)((uptr)p / page * page), page, &residency) == 0);
+    return residency & 1;
 #endif
 }
-#endif
 
 void check_buffers(ArrayView<char* const> buffers, u32 bytes)
 {
@@ -2761,7 +2758,6 @@ void test_array_size_classes_with_slab_limit()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
-#if defined _WIN32 || defined __linux__
 template<slab::thread_model Model, bool HasSuperpages>
 void test_decommitted_free_extents()
 {
@@ -2869,8 +2865,6 @@ void test_release_unused_memory()
     r.release_unused_memory();
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
-
-#endif
 
 struct tag_small_reservation_with_superpages;
 
@@ -3078,7 +3072,6 @@ void Test::test_slab_allocator()
     test_array_size_classes_with_slab_limit<8192, single_threaded, 16>();
     test_array_size_classes_with_slab_limit<9000, single_allocating_thread, 16>();
     test_array_size_classes_with_slab_limit<65536, multi_threaded, 8192>();
-#if defined _WIN32 || defined __linux__
     test_release_unused_memory<single_threaded>();
     test_release_unused_memory<single_allocating_thread>();
     test_release_unused_memory<multi_threaded>();
@@ -3088,7 +3081,6 @@ void Test::test_slab_allocator()
     test_decommitted_free_extents<single_allocating_thread, true>();
     test_decommitted_free_extents<multi_threaded, false>();
     test_decommitted_free_extents<multi_threaded, true>();
-#endif
     test_arrays_at_size_class_boundaries();
     test_arrays_of_each_size_class_through_std_allocator<single_threaded>();
     test_arrays_of_each_size_class_through_std_allocator<single_allocating_thread>();

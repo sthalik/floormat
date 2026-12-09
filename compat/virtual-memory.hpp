@@ -24,8 +24,10 @@ public:
     // Rounds out to whole pages. Pages already committed keep their contents.
     void commit(usize offset, usize bytes);
     // offset and bytes must be multiples of page_size().
-    // The pages stay inaccessible until the next commit(), which returns them zeroed.
+    // The pages must not be accessed before the next commit(), which returns them zeroed.
     void decommit(usize offset, usize bytes);
+    // The new mapping has none of the old one's madvise() advice.
+    static bool is_mapping_replaced_by_decommit();
 
     char* data() const { return _data; }
     usize size() const { return _size; }

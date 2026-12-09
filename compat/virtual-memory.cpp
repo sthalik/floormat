@@ -13,6 +13,9 @@
 #include <cerrno>
 #include <unistd.h>
 #include <sys/mman.h>
+#ifdef __linux__
+#include <fcntl.h>
+#endif
 #if !defined MAP_ANONYMOUS && defined MAP_ANON
 #define MAP_ANONYMOUS MAP_ANON
 #endif
@@ -42,6 +45,25 @@ usize round_up(usize bytes, usize page)
     fm_abort("virtual_memory: %s of %zu bytes failed: %s", what, bytes, get_error_string(buf, errno).data());
 #endif
 }
+
+#ifdef __linux__
+bool is_overcommit_never()
+{
+    static const bool ret = [] {
+        const int fd = open("/proc/sys/vm/overcommit_memory", O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            return false;
+        else
+        {
+            char mode = 0;
+            const bool is_never = read(fd, &mode, 1) == 1 && mode == '2';
+            close(fd);
+            return is_never;
+        }
+    }();
+    return ret;
+}
+#endif
 
 } // namespace
 
@@ -139,10 +161,33 @@ void virtual_memory::decommit(usize offset, usize bytes)
 #ifdef _WIN32
     if (!VirtualFree(_data + offset, bytes, MEM_DECOMMIT))
         abort_with_os_error("decommit", bytes);
+#elifdef __linux__
+    // Only a new mapping returns the commit charge that overcommit mode 2 takes. It splits the mapping,
+    // and vm.max_map_count limits the number of mappings.
+    if (is_overcommit_never())
+    {
+        constexpr int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED;
+        if (mmap(_data + offset, bytes, PROT_NONE, flags, -1, 0) == MAP_FAILED)
+            abort_with_os_error("decommit", bytes);
+    }
+    else if (madvise(_data + offset, bytes, MADV_DONTNEED) != 0)
+        abort_with_os_error("decommit", bytes);
 #else
+    // Outside Linux, MADV_DONTNEED needn't discard the pages.
     constexpr int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED;
     if (mmap(_data + offset, bytes, PROT_NONE, flags, -1, 0) == MAP_FAILED)
         abort_with_os_error("decommit", bytes);
+#endif
+}
+
+bool virtual_memory::is_mapping_replaced_by_decommit()
+{
+#ifdef _WIN32
+    return false;
+#elifdef __linux__
+    return is_overcommit_never();
+#else
+    return true;
 #endif
 }
 

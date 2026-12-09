@@ -692,10 +692,10 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
     }
 #else
     a.memory.decommit(base_offset + begin, end - begin);
-#ifdef MADV_NOHUGEPAGE
+#if defined __linux__ && defined MADV_NOHUGEPAGE
     const usize end_below_superpages =
         a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages ? end : a.bytes_until_superpages;
-    if (begin < end_below_superpages)
+    if (begin < end_below_superpages && virtual_memory::is_mapping_replaced_by_decommit())
         (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
 #endif
 #if fm_ASAN
