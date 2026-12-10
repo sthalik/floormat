@@ -1,6 +1,7 @@
 #include "ground-editor.hpp"
 #include "keys.hpp"
 #include "compat/assert.hpp"
+#include "compat/checked-cast.hpp"
 #include "compat/exception.hpp"
 #include "compat/sorted-string-map.inl"
 #include "src/ground-atlas.hpp"
@@ -125,7 +126,7 @@ void fisher_yates(T begin, T end)
     const auto N = std::distance(begin, end);
     for (auto i = N-1; i >= 1; i--)
     {
-        const auto j = (decltype(i))(Random::next(g) % (u64)(i+1));
+        const auto j = checked_cast<decltype(i)>(Random::next(g) % (u64)(i+1));
         swap(begin[i], begin[j]);
     }
 }
