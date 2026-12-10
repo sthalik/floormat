@@ -19,10 +19,10 @@ export FLOORMAT_EXECUTABLE_WRAPPER=qemu-aarch64_be QEMU_LD_PREFIX="$sysroot" \
     QEMU_CPU="max,sve$vector_bits=on,sve-default-vector-length=$vector_bytes" \
     QEMU_SET_ENV="LD_LIBRARY_PATH=$sysroot/usr/lib:$sysroot/usr/lib64:$sysroot/lib64"
 export MAGNUM_LOG=verbose
-timeout -k 30 -s QUIT 3540 qemu-aarch64_be \
+(ulimit -S -s 1024 && exec timeout -k 30 -s QUIT 3540 qemu-aarch64_be -s 1048576 \
     -cpu "max,sve$vector_bits=on,sve-default-vector-length=$vector_bytes" -L "$sysroot" \
     -E LD_LIBRARY_PATH="$sysroot/usr/lib:$sysroot/usr/lib64:$sysroot/lib64" \
-    -g "$gdb_port" "$PWD/install/bin/floormat-test" --no-gl "$@" &
+    -g "$gdb_port" "$PWD/install/bin/floormat-test" --no-gl "$@") &
 qemu_pid=$!
 trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" 2>/dev/null || true' EXIT
 trap 'exit 130' INT

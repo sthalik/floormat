@@ -15,6 +15,8 @@ gdb.execute("set confirm off")
 gdb.execute("set pagination off")
 if not attached:
     gdb.execute("set disable-randomization on")
+    # Windows gives floormat a 1 MiB stack. The wrapper limits floormat's stack without lowering gdb's.
+    gdb.execute("set exec-wrapper sh -c 'ulimit -S -s 1024 && exec \"$@\"' sh")
 gdb.execute("set print thread-events off")
 gdb.execute("c" if attached else "r")
 gdb.execute("q 1")
