@@ -71,27 +71,27 @@ auto bresenham_line::interval_bounds_to_steps(u32 axis, i32 lo, i32 hi) const ->
     else if (is_major)
         return { (u32)a, (u32)b };
     else
-        return { first_step_at_minor((u64)a), b == len ? _major_len : first_step_at_minor((u64)b + 1) - 1 };
+        return { first_step_at_minor((u32)a), b == len ? _major_len : first_step_at_minor((u32)b + 1) - 1 };
 }
 
-u64 bresenham_line::minor_at(u32 step) const
+u32 bresenham_line::minor_at(u32 step) const
 {
     if (_major_len == 0)
         return 0;
     const u64 major = _major_len;
-    return (2*(u64)step*_minor_len + major) / (2*major);
+    return (u32)((2*(u64)step*_minor_len + major) / (2*major));
 }
 
 // minor_at(k) >= m exactly when k >= (2m - 1)*major / (2*minor), for 1 <= m <= minor.
-u32 bresenham_line::first_step_at_minor(u64 m) const
+u32 bresenham_line::first_step_at_minor(u32 m) const
 {
     if (m == 0)
         return 0;
-    const u64 a = (2*m - 1) * _major_len, b = 2 * (u64)_minor_len;
+    const u64 a = (2*(u64)m - 1) * _major_len, b = 2 * (u64)_minor_len;
     return (u32)((a + b - 1) / b);
 }
 
-Vector2i bresenham_line::octant_to_point(u32 step, u64 minor) const
+Vector2i bresenham_line::octant_to_point(u32 step, u32 minor) const
 {
     const auto a = _major_sign * (i32)step, b = _minor_sign * (i32)minor;
     if (!_y_major)

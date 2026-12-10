@@ -10,13 +10,13 @@ class bresenham_line
 {
     /// @brief step*minor/major rounded with ties up, as an unsigned offset from `start_pos`'s
     /// minor coordinate.
-    u64 minor_at(u32 step) const;
+    u32 minor_at(u32 step) const;
     /// @brief The first step k with minor_at(k) >= @p m.
     /// @param m 0 through minor_len.
-    u32 first_step_at_minor(u64 m) const;
+    u32 first_step_at_minor(u32 m) const;
     /// @brief Returns the point @p step units from `start_pos` along the major axis and @p minor along the minor
     /// axis, each in the direction the line moves. _y_major, _major_sign and _minor_sign give the octant.
-    Vector2i octant_to_point(u32 step, u64 minor) const;
+    Vector2i octant_to_point(u32 step, u32 minor) const;
 
     Vector2i _start_pos;
     u32 _major_len = 0, _minor_len = 0;
