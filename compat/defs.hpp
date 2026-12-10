@@ -142,6 +142,11 @@
 #define fm_TSAN 0
 #endif
 
+// Valgrind can't be detected at compile time, so a build for Memcheck defines this to 1.
+#ifndef fm_VALGRIND
+#define fm_VALGRIND 0
+#endif
+
 #ifndef fm_FILENAME_MAX
 #define fm_FILENAME_MAX (260)
 #endif

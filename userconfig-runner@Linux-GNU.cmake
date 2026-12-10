@@ -6,6 +6,7 @@ if(FLOORMAT_VALGRIND)
          CMAKE_BUILD_TYPE Debug
          CMAKE_C_FLAGS_DEBUG "-O -ggdb"
          CMAKE_CXX_FLAGS_DEBUG "-O -ggdb")
+    add_compile_definitions(fm_VALGRIND=1)
 else()
     sets(STRING
          CMAKE_BUILD_TYPE Debug
