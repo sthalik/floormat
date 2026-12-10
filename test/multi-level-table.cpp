@@ -56,11 +56,10 @@ T value_at(const Table& t, u64 key)
 #if fm_ASAN
 void check_heap_array_bounds()
 {
-    auto* p = new u16[5]{};
-    check_heap_array(p, 5);
-    fm_assert(__asan_region_is_poisoned(p, 6 * sizeof(u16)));
-    fm_assert(!__asan_address_is_poisoned(p + 4));
-    delete[] p;
+    HeapArray<u16[5]> p{ValueInit};
+    check_heap_array(p.get(), 5);
+    fm_assert(__asan_region_is_poisoned(p.get(), 6 * sizeof(u16)));
+    fm_assert(!__asan_address_is_poisoned(p.get() + 4));
 }
 
 #endif

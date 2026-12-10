@@ -448,7 +448,7 @@ const auto& ref_at(const Top& top, u64 ti, u64 zi)
         if (!zi)
             return top[ti].zero;
         fm_assert(top[ti].side);
-        return top[ti].side[zi];
+        return top[ti].side[(usize)zi];
     }
     else
     {
@@ -559,7 +559,7 @@ void check_heap_layers(const multi_level_table<T, P>& t)
         if constexpr (Table::zero_bits > 0)
             for (const auto& e : top)
                 if (e.side)
-                    check_heap_array(e.side, 1u << Table::zero_bits);
+                    check_heap_array(e.side.get(), 1u << Table::zero_bits);
         if constexpr (P.page_source == mlt_source::heap)
         {
             for (const auto& rec : t.raw_pages())
@@ -801,7 +801,7 @@ class random_run
                 }
             const auto* ref = [&] {
                 if constexpr (zero_bits > 0)
-                    return !zi ? &e.zero : e.side ? &e.side[zi] : nullptr;
+                    return !zi ? &e.zero : e.side ? &e.side[(usize)zi] : nullptr;
                 else
                     return &e;
             }();

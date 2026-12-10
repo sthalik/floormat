@@ -2,6 +2,7 @@
 #include "multi-level-table-fwd.hpp"
 #include "superpage.hpp"
 #include "assert.hpp"
+#include "heap-array.hpp"
 #include <type_traits>
 #include <cr/Array.h>
 
@@ -104,7 +105,7 @@ class multi_level_table final
 
     struct counted_page { T* page; u32 live; };
     using page_ref = std::conditional_t<P.free_empty, counted_page, T*>;
-    struct split_entry { page_ref zero; page_ref* side; };
+    struct split_entry { page_ref zero; HeapArray<page_ref[1u << P.zero_bits()]> side; };
     using entry = std::conditional_t<!P.has_pages(), T,
                   std::conditional_t<(P.zero_bits() > 0), split_entry, page_ref>>;
 
@@ -125,7 +126,7 @@ class multi_level_table final
     void free_all_pages() noexcept;
     void destroy() noexcept;
 
-    entry* _top = nullptr;
+    std::conditional_t<P.top_source == mlt_source::heap, HeapArray<entry[top_size]>, entry*> _top = {};
     superpage_alloc_t _top_alloc;
     Array<page_record> _pages;
     page_record _spare;

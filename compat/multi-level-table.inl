@@ -1,5 +1,6 @@
 #pragma once
 #include "multi-level-table.hpp"
+#include "heap-array.inl"
 #include "assert.hpp"
 #include "entity/name-of.hpp"
 #include "construct-at.hpp"
@@ -57,7 +58,7 @@ multi_level_table<T, P>::multi_level_table() noexcept
                 construct_at(_top + i);
     }
     else
-        _top = new entry[top_size]{};
+        _top = HeapArray<entry[top_size]>{ValueInit};
     if constexpr (has_pages)
         arrayReserve(_pages, 16);
 }
@@ -70,10 +71,10 @@ multi_level_table<T, P>::~multi_level_table() noexcept
 
 template<typename T, mlt_params P>
 multi_level_table<T, P>::multi_level_table(multi_level_table&& other) noexcept :
-    _top{other._top}, _top_alloc{other._top_alloc}, _pages{move(other._pages)}, _spare{other._spare}
+    _top{move(other._top)}, _top_alloc{other._top_alloc}, _pages{move(other._pages)}, _spare{other._spare}
 {
     fm_assert(!other._clearing);
-    other._top = nullptr;
+    other._top = {};
     other._top_alloc = {};
     other._spare = {};
 }
@@ -84,11 +85,11 @@ auto multi_level_table<T, P>::operator=(multi_level_table&& other) noexcept -> m
     fm_debug_assert(&other != this);
     fm_assert(!other._clearing);
     destroy();
-    _top = other._top;
+    _top = move(other._top);
     _top_alloc = other._top_alloc;
     _pages = move(other._pages);
     _spare = other._spare;
-    other._top = nullptr;
+    other._top = {};
     other._top_alloc = {};
     other._spare = {};
     return *this;
@@ -99,10 +100,10 @@ const T* multi_level_table<T, P>::find(u64 key) const noexcept
 {
     detail::mlt::check_key<multi_level_table>(key);
     if constexpr (!has_pages)
-        return &_top[key];
+        return &_top[(usize)key];
     else
     {
-        const entry& e = _top[key >> (page_bits + zero_bits)];
+        const entry& e = _top[(usize)(key >> (page_bits + zero_bits))];
         const T* page;
         if constexpr (zero_bits > 0)
         {
@@ -130,7 +131,7 @@ bool multi_level_table<T, P>::insert(u64 key, T value) noexcept
     T* slot;
     [[maybe_unused]] page_ref* ref = nullptr;
     if constexpr (!has_pages)
-        slot = &_top[key];
+        slot = &_top[(usize)key];
     else
     {
         const auto ti = u32(key >> (page_bits + zero_bits));
@@ -144,7 +145,7 @@ bool multi_level_table<T, P>::insert(u64 key, T value) noexcept
             else
             {
                 if (!e.side)
-                    e.side = new page_ref[1u << zero_bits]{};
+                    e.side = HeapArray<page_ref[1u << zero_bits]>{ValueInit};
                 ref = &e.side[zi];
             }
         }
@@ -180,7 +181,7 @@ T multi_level_table<T, P>::erase(u64 key) noexcept
 {
     detail::mlt::check_key<multi_level_table>(key);
     if constexpr (!has_pages)
-        return std::exchange(_top[key], T{});
+        return std::exchange(_top[(usize)key], T{});
     else
     {
         const auto ti = u32(key >> (page_bits + zero_bits));
@@ -308,7 +309,9 @@ u64 multi_level_table<T, Pʹ>::size() const noexcept requires (P.free_empty)
 template<typename T, mlt_params P>
 auto multi_level_table<T, P>::raw_top() const noexcept -> ArrayView<const entry>
 {
-    return {_top, _top ? top_size : 0};
+    if (!_top)
+        return {};
+    return {&_top[0], top_size};
 }
 
 template<typename T, mlt_params P>
@@ -361,10 +364,7 @@ void multi_level_table<T, Pʹ>::release_page(u32 top_index, u32 zero_index, T* p
             const u32 live = --e.side[0].live;
             fm_debug2_assert(live != (u32)-1);
             if (!live)
-            {
-                delete[] e.side;
-                e.side = nullptr;
-            }
+                e.side = {};
         }
     remove_page(page);
 }
@@ -439,8 +439,7 @@ void multi_level_table<T, P>::free_all_pages() noexcept
         for (const page_record& rec : _pages)
         {
             split_entry& e = _top[rec.top_index];
-            delete[] e.side;
-            e.side = nullptr;
+            e.side = {};
         }
     // the pages may hold trivially destructible values, so none may become the spare
     for (const page_record& rec : _pages)
@@ -459,9 +458,7 @@ void multi_level_table<T, P>::destroy() noexcept
     _spare = {};
     if constexpr (P.top_source == mlt_source::superpage)
         superpage_free(_top_alloc);
-    else
-        delete[] _top;
-    _top = nullptr;
+    _top = {};
     _top_alloc = {};
 }
 

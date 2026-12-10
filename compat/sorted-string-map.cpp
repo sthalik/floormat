@@ -1,4 +1,5 @@
 #include "sorted-string-map.hpp"
+#include "heap-array.inl"
 #include "assert.hpp"
 #include "defs.hpp"
 #include "lower-bound.hpp"
@@ -22,7 +23,7 @@ u32 new_capacity(u32 capacity, u32 needed, u32 minimum)
 
 Strings::Strings() noexcept:
     string_buffer{}, offsets_array{}, lengths_array{},
-    string_buffer_length{}, string_buffer_capacity{}, array_size{}, array_capacity{}
+    string_buffer_length{}, array_size{}
 {
 }
 
@@ -30,14 +31,14 @@ Strings::Strings(const Strings& other): Strings{}
 {
     if (other.array_size > 0)
     {
-        string_buffer = new char[other.string_buffer_length];
-        offsets_array = new u32[other.array_size];
-        lengths_array = new u32[other.array_size];
-        std::memcpy(string_buffer, other.string_buffer, other.string_buffer_length);
-        std::memcpy(offsets_array, other.offsets_array, other.array_size * sizeof(u32));
-        std::memcpy(lengths_array, other.lengths_array, other.array_size * sizeof(u32));
-        string_buffer_length = string_buffer_capacity = other.string_buffer_length;
-        array_size = array_capacity = other.array_size;
+        string_buffer = HeapArray<char[]>{DefaultInit, other.string_buffer_length};
+        offsets_array = HeapArray<u32[]>{DefaultInit, other.array_size};
+        lengths_array = HeapArray<u32[]>{DefaultInit, other.array_size};
+        std::memcpy(string_buffer.get(), other.string_buffer.get(), other.string_buffer_length);
+        std::memcpy(offsets_array.get(), other.offsets_array.get(), other.array_size * sizeof(u32));
+        std::memcpy(lengths_array.get(), other.lengths_array.get(), other.array_size * sizeof(u32));
+        string_buffer_length = other.string_buffer_length;
+        array_size = other.array_size;
     }
 }
 
@@ -60,12 +61,7 @@ Strings& Strings::operator=(Strings&& other) noexcept
     return *this;
 }
 
-Strings::~Strings() noexcept
-{
-    delete[] string_buffer;
-    delete[] offsets_array;
-    delete[] lengths_array;
-}
+Strings::~Strings() noexcept = default;
 
 void Strings::swap(Strings& other) noexcept
 {
@@ -73,41 +69,42 @@ void Strings::swap(Strings& other) noexcept
     floormat::swap(offsets_array, other.offsets_array);
     floormat::swap(lengths_array, other.lengths_array);
     floormat::swap(string_buffer_length, other.string_buffer_length);
-    floormat::swap(string_buffer_capacity, other.string_buffer_capacity);
     floormat::swap(array_size, other.array_size);
-    floormat::swap(array_capacity, other.array_capacity);
+}
+
+[[fm_always_inline]] u32 Strings::array_capacity() const noexcept
+{
+    return (u32)offsets_array.size();
 }
 
 [[fm_always_inline]] StringView Strings::at(u32 index) const
 {
     fm_debug3_assert(index < array_size);
-    return StringView{string_buffer + offsets_array[index], lengths_array[index], StringViewFlag::NullTerminated};
+    return StringView{string_buffer.get() + offsets_array[index], lengths_array[index],
+                      StringViewFlag::NullTerminated};
 }
 
 void Strings::reserve(u32 reserve_size)
 {
-    if (reserve_size > array_capacity)
+    if (reserve_size > array_capacity())
     {
-        auto* offsets = new u32[reserve_size];
-        auto* lengths = new u32[reserve_size];
+        HeapArray<u32[]> offsets{DefaultInit, reserve_size}, lengths{DefaultInit, reserve_size};
         if (array_size > 0)
         {
-            std::memcpy(offsets, offsets_array, array_size * sizeof(u32));
-            std::memcpy(lengths, lengths_array, array_size * sizeof(u32));
+            std::memcpy(offsets.get(), offsets_array.get(), array_size * sizeof(u32));
+            std::memcpy(lengths.get(), lengths_array.get(), array_size * sizeof(u32));
         }
-        delete[] offsets_array;
-        delete[] lengths_array;
-        offsets_array = offsets;
-        lengths_array = lengths;
-        array_capacity = reserve_size;
+        offsets_array = move(offsets);
+        lengths_array = move(lengths);
     }
 }
 
 u32 Strings::find_lower_bound(StringView s) const
 {
     // lower_bound() passes references into offsets_array, so an element's address gives its index.
-    auto is_less = [this](const u32& offset, StringView value) { return at((u32)(&offset - offsets_array)) < value; };
-    return (u32)(lower_bound(offsets_array, offsets_array + array_size, s, is_less) - offsets_array);
+    const u32* offsets = offsets_array.get();
+    auto is_less = [this, offsets](const u32& offset, StringView value) { return at((u32)(&offset - offsets)) < value; };
+    return (u32)(lower_bound(offsets, offsets + array_size, s, is_less) - offsets);
 }
 
 u32 Strings::find_lower_bound(StringView s, u32 hint) const
@@ -135,35 +132,35 @@ void Strings::insert(u32 index, StringView s)
     const u32 offset = index < array_size ? offsets_array[index] : string_buffer_length;
     const u32 added = size + 1, length = string_buffer_length + added;
 
-    if (length > string_buffer_capacity)
+    if (length > string_buffer.size())
     {
-        char* old_buffer = string_buffer;
-        string_buffer_capacity = new_capacity(string_buffer_capacity, length, min_string_buffer_capacity);
-        string_buffer = new char[string_buffer_capacity];
+        const u32 capacity = new_capacity((u32)string_buffer.size(), length, min_string_buffer_capacity);
+        HeapArray<char[]> buffer{DefaultInit, capacity};
         if (string_buffer_length > 0)
         {
-            std::memcpy(string_buffer, old_buffer, offset);
-            std::memcpy(string_buffer + offset + added, old_buffer + offset, string_buffer_length - offset);
+            std::memcpy(buffer.get(), string_buffer.get(), offset);
+            std::memcpy(buffer.get() + offset + added, string_buffer.get() + offset, string_buffer_length - offset);
         }
         if (size > 0)
-            std::memcpy(string_buffer + offset, s.data(), size);
-        delete[] old_buffer;
+            std::memcpy(buffer.get() + offset, s.data(), size);
+        string_buffer = move(buffer);
     }
     else
     {
         // The shift leaves the added bytes at offset unchanged, so a key starting before offset is still at s.
-        const uptr s_offset = (uptr)s.data() - (uptr)string_buffer;
+        const uptr s_offset = (uptr)s.data() - (uptr)string_buffer.get();
         if (s_offset >= offset && s_offset < string_buffer_length)
             s = {s.data() + added, size};
-        std::memmove(string_buffer + offset + added, string_buffer + offset, string_buffer_length - offset);
+        std::memmove(string_buffer.get() + offset + added, string_buffer.get() + offset,
+                     string_buffer_length - offset);
         if (size > 0)
-            std::memmove(string_buffer + offset, s.data(), size);
+            std::memmove(string_buffer.get() + offset, s.data(), size);
     }
     string_buffer[offset + size] = '\0';
     string_buffer_length = length;
 
-    if (array_size == array_capacity)
-        reserve(new_capacity(array_capacity, array_size + 1, min_array_capacity));
+    if (array_size == array_capacity())
+        reserve(new_capacity(array_capacity(), array_size + 1, min_array_capacity));
     for (u32 i = array_size; i > index; i--)
     {
         offsets_array[i] = offsets_array[i - 1] + added;
@@ -179,7 +176,8 @@ void Strings::remove(u32 first, u32 last)
     fm_assert(first < last && last <= array_size);
     const u32 offset = offsets_array[first];
     const u32 removed = offsets_array[last - 1] + lengths_array[last - 1] + 1 - offset;
-    std::memmove(string_buffer + offset, string_buffer + offset + removed, string_buffer_length - offset - removed);
+    std::memmove(string_buffer.get() + offset, string_buffer.get() + offset + removed,
+                 string_buffer_length - offset - removed);
     string_buffer_length -= removed;
     for (u32 i = first, j = last; j < array_size; i++, j++)
     {

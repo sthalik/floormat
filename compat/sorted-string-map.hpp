@@ -145,7 +145,7 @@ u32 erase_if(sorted_string_map<T>& m, Pred&& pred)
         {
             if (num_string_bytes_removed > 0)
             {
-                char* key = strings.string_buffer + offset;
+                char* key = strings.string_buffer.get() + offset;
                 sorted_string_map<T>::relocate(m._values + num_elements_kept, m._values + i, 1);
                 std::memmove(key - num_string_bytes_removed, key, key_size + 1);
                 strings.offsets_array[num_elements_kept] = offset - num_string_bytes_removed;

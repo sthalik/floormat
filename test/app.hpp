@@ -67,6 +67,7 @@ void test_grid();
 void test_guard_page_memory_resource();
 void test_guard_page_writing_past_buffer_end();
 void test_hash();
+void test_heap_array();
 void test_hole();
 void test_inplace_array();
 void test_inplace_function();

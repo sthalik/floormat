@@ -1,4 +1,5 @@
 #pragma once
+#include "heap-array.hpp"
 #include "stl/iterator.hpp"
 #include <cr/StringView.h>
 #include <compare>
@@ -11,11 +12,9 @@ namespace floormat { template<typename I> class reverse_iterator; }
 namespace floormat::detail::sorted_string_map {
 
 struct Strings {
-    char* string_buffer;
-    u32* offsets_array;
-    u32* lengths_array;
-    u32 string_buffer_length, string_buffer_capacity;
-    u32 array_size, array_capacity;
+    HeapArray<char[]> string_buffer;
+    HeapArray<u32[]> offsets_array, lengths_array;
+    u32 string_buffer_length, array_size;
 
     Strings() noexcept;
     Strings(const Strings& other);
@@ -25,6 +24,7 @@ struct Strings {
     ~Strings() noexcept;
 
     void swap(Strings& other) noexcept;
+    u32 array_capacity() const noexcept;
     void reserve(u32 reserve_size);
     u32 find_lower_bound(StringView s) const;
     u32 find_lower_bound(StringView s, u32 hint) const;

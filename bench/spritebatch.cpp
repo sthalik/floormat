@@ -1,11 +1,11 @@
 #include "src/spritebatch.hpp"
 #include "src/sprite-list.hpp"
 #include "src/quads.hpp"
+#include "compat/heap-array.inl"
 #include "compat/stl/algorithm/ranges_sort.hpp"
 #include <vector>
 #include <random>
 #include <map>
-#include <memory>
 #include <tuple>
 #include <cr/ArrayView.h>
 #include <benchmark/benchmark.h>
@@ -337,10 +337,9 @@ void run_mixed(benchmark::State& state, bool merge)
 void run_mixed_merge(benchmark::State& state)
 {
     const auto& fs = get_mixed_fixtures(state);
-    const auto nf = (u32)state.range(3);
-    auto sbs = std::make_unique<SpriteBatch[]>(nf);
+    HeapArray<SpriteBatch[]> sbs{ValueInit, (usize)state.range(3)};
 
-    for (auto i = 0u; i < nf; i++)
+    for (auto i = 0u; i < sbs.size(); i++)
     {
         fill_mixed(sbs[i], fs[i].runs, true);
         if (!check_order(state, sbs[i], fs[i].flat))
@@ -354,7 +353,7 @@ void run_mixed_merge(benchmark::State& state)
         sbs[i].sort_vertex_buffer(true);
         benchmark::DoNotOptimize(sbs[i].merged_order().data());
         sbs[i].unsort_vertex_buffer();
-        i = i + 1 == nf ? 0 : i + 1;
+        i = i + 1 == sbs.size() ? 0 : i + 1;
     }
     state.counters["quads"] = (double)fs[0].flat.size();
     state.counters["streak"] = fs[0].streak;

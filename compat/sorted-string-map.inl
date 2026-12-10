@@ -1,5 +1,6 @@
 #pragma once
 #include "sorted-string-map.hpp"
+#include "heap-array.inl"
 #include "assert.hpp"
 #include "construct-at.hpp"
 #include "reverse-iterator.hpp"
@@ -317,11 +318,11 @@ void sorted_string_map<T>::relocate(T* dst, T* src, u32 count)
 template<typename T>
 void sorted_string_map<T>::insert_at(u32 index, StringView key, T&& value)
 {
-    const u32 size = _strings.array_size, capacity = _strings.array_capacity;
+    const u32 size = _strings.array_size, capacity = _strings.array_capacity();
     _strings.insert(index, key);
-    if (_strings.array_capacity != capacity)
+    if (_strings.array_capacity() != capacity)
     {
-        T* values = allocate(_strings.array_capacity);
+        T* values = allocate(_strings.array_capacity());
         relocate(values, _values, index);
         relocate(values + index + 1, _values + index, size - index);
         deallocate(_values);
@@ -337,7 +338,7 @@ sorted_string_map<T>::sorted_string_map() noexcept = default;
 
 template<typename T>
 sorted_string_map<T>::sorted_string_map(const sorted_string_map& other) requires std::is_copy_constructible_v<T>:
-    _strings{other._strings}, _values{allocate(_strings.array_capacity)}
+    _strings{other._strings}, _values{allocate(_strings.array_capacity())}
 {
     if constexpr (std::is_trivially_copyable_v<T>)
     {
@@ -427,7 +428,7 @@ T& sorted_string_map<T>::operator[](StringView key) requires std::is_default_con
 template<typename T>
 void sorted_string_map<T>::reserve(u32 count)
 {
-    if (count > _strings.array_capacity)
+    if (count > _strings.array_capacity())
     {
         T* values = allocate(count);
         relocate(values, _values, _strings.array_size);

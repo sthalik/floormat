@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "compat/heap-array.inl"
 #include "compat/slab-allocator.inl"
 #include "compat/slab-allocator-std.hpp"
 #include "slab-allocator-common.hpp"
@@ -2150,7 +2151,7 @@ void test_pool_pointer_pages_committed_as_size_classes_get_used()
     using R = slab::memory_resource<tag_pool_pointer_pages_committed_as_size_classes_get_used, tunables>;
     static_assert(R::num_size_classes * sizeof(uptr) > (2 << 20) * sizeof nullptr / 8 - 4096);
     constexpr u32 n = 16;
-    const auto r = std::make_unique<R[]>(n);
+    HeapArray<R[n]> r{ValueInit};
     void* p[n];
     const usize charge = process_memory_usage().private_bytes;
     for (u32 i = 0; i < n; i++)
