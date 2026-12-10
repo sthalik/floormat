@@ -102,7 +102,12 @@ struct arena
     usize arena_reservation_bytes;
     slab::thread_model thread_model;
     u32 num_allocated_array_extents = 0;
-    u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0, bytes_freed_since_decommit = 0;
+    u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
+    // Bytes freed since free extents were last decommitted, minus the bytes allocations took from free extents
+    // without decommitted pages, at least 0. Allocations reusing freed memory thus postpone decommitting.
+    u64 net_bytes_freed_since_decommitting = 0;
+    // Times a free extent's pages got decommitted.
+    u64 num_extents_decommitted = 0;
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;

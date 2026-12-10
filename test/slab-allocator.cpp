@@ -2761,12 +2761,13 @@ void test_array_size_classes_with_slab_limit()
 template<slab::thread_model Model, bool HasSuperpages>
 void test_decommitted_free_extents()
 {
-    constexpr slab::tunables tunables{.arena_reservation_bytes = 128 << 20,
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
                                       .bytes_until_superpages = HasSuperpages ? 1 << 20 : slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<tag_decommitted_free_extents, tunables>;
-    constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
+    // freed_later's extent is larger than freed's, so the allocations below take freed's decommitted pages.
+    constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20, later_free_bytes = 25 << 20;
     R r;
     char* const before = static_cast<char*>(r.template allocate_array<16>(live_bytes));
     char* const freed[] = {
@@ -2775,10 +2776,17 @@ void test_decommitted_free_extents()
         static_cast<char*>(r.template allocate_array<16>(free_bytes)),
     };
     char* const after = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* const freed_later[] = {
+        static_cast<char*>(r.template allocate_array<16>(later_free_bytes)),
+        static_cast<char*>(r.template allocate_array<16>(later_free_bytes)),
+        static_cast<char*>(r.template allocate_array<16>(later_free_bytes)),
+    };
+    char* const last = static_cast<char*>(r.template allocate_array<16>(live_bytes));
     write_pattern(before, live_bytes, 193);
     for (u32 i = 0; i < std::size(freed); i++)
         write_pattern(freed[i], free_bytes, 197 + i * 11);
     write_pattern(after, live_bytes, 199);
+    write_pattern(freed_later[1], later_free_bytes, 233);
     r.template deallocate_array<16>(freed[0], free_bytes);
     char* small = static_cast<char*>(r.template allocate_array<16>(65536));
     fm_assert(is_page_committed(freed[0] + (1 << 20)));
@@ -2786,6 +2794,14 @@ void test_decommitted_free_extents()
     r.template deallocate_array<16>(freed[1], free_bytes);
     r.template deallocate_array<16>(freed[2], free_bytes);
     small = static_cast<char*>(r.template allocate_array<16>(65536));
+    fm_assert(r.arena().num_extents_decommitted == 0);
+    fm_assert(is_page_committed(freed[1] + (12 << 20)));
+    for (char* p : freed_later)
+        r.template deallocate_array<16>(p, later_free_bytes);
+    r.template deallocate_array<16>(small, 65536);
+    small = static_cast<char*>(r.template allocate_array<16>(65536));
+    fm_assert(r.arena().num_extents_decommitted == 1);
+    fm_assert(is_page_committed(freed_later[1] + (12 << 20)));
     u32 num_decommitted_pages = 0;
     for (u32 offset = 1 << 20; offset < free_bytes - (1 << 20); offset += 1 << 20)
         num_decommitted_pages += !is_page_committed(freed[1] + offset);
@@ -2816,6 +2832,7 @@ void test_decommitted_free_extents()
     r.template deallocate_array<16>(rest, 4 << 20);
     r.template deallocate_array<16>(before, live_bytes);
     r.template deallocate_array<16>(after, live_bytes);
+    r.template deallocate_array<16>(last, live_bytes);
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
@@ -2852,17 +2869,56 @@ void test_release_unused_memory()
         });
     r.release_unused_memory();
     fm_assert(!is_page_committed(freed + (1 << 20)));
+    const u64 num_extents_decommitted = r.arena().num_extents_decommitted;
+    fm_assert(num_extents_decommitted > 0);
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 0);
     fm_assert(has_pattern(before, 65536, 193) && has_pattern(after, 65536, 199));
     char* const reused = static_cast<char*>(r.template allocate_array<8192>(3 << 20));
     write_pattern(reused, 3 << 20, 211);
     r.release_unused_memory();
+    fm_assert(r.arena().num_extents_decommitted == num_extents_decommitted);
     fm_assert(has_pattern(reused, 3 << 20, 211));
     fm_assert(has_pattern(before, 65536, 193) && has_pattern(after, 65536, 199));
     r.template deallocate_array<8192>(reused, 3 << 20);
     r.template deallocate_array<16>(before, 65536);
     r.template deallocate_array<16>(after, 65536);
     r.release_unused_memory();
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
+struct tag_reused_free_memory_postpones_decommitting;
+
+template<slab::thread_model Model>
+void test_reused_free_memory_postpones_decommitting()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_reused_free_memory_postpones_decommitting, tunables>;
+    constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
+    R r;
+    char* const freed[] = {
+        static_cast<char*>(r.template allocate_array<16>(free_bytes)),
+        static_cast<char*>(r.template allocate_array<16>(free_bytes)),
+        static_cast<char*>(r.template allocate_array<16>(free_bytes)),
+    };
+    char* const between = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* reused = static_cast<char*>(r.template allocate_array<16>(free_bytes));
+    char* const last = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    for (char* p : freed)
+        r.template deallocate_array<16>(p, free_bytes);
+    for (u32 i = 0; i < 4; i++)
+    {
+        r.template deallocate_array<16>(reused, free_bytes);
+        reused = static_cast<char*>(r.template allocate_array<16>(free_bytes));
+    }
+    fm_assert(r.arena().num_extents_decommitted == 0);
+    r.release_unused_memory();
+    fm_assert(r.arena().num_extents_decommitted > 0);
+    r.template deallocate_array<16>(reused, free_bytes);
+    r.template deallocate_array<16>(between, live_bytes);
+    r.template deallocate_array<16>(last, live_bytes);
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
@@ -3081,6 +3137,9 @@ void Test::test_slab_allocator()
     test_decommitted_free_extents<single_allocating_thread, true>();
     test_decommitted_free_extents<multi_threaded, false>();
     test_decommitted_free_extents<multi_threaded, true>();
+    test_reused_free_memory_postpones_decommitting<single_threaded>();
+    test_reused_free_memory_postpones_decommitting<single_allocating_thread>();
+    test_reused_free_memory_postpones_decommitting<multi_threaded>();
     test_arrays_at_size_class_boundaries();
     test_arrays_of_each_size_class_through_std_allocator<single_threaded>();
     test_arrays_of_each_size_class_through_std_allocator<single_allocating_thread>();
