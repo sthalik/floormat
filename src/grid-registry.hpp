@@ -36,14 +36,16 @@ private:
     template<typename Pool>
     struct pools_by_params
     {
-        std::array<std::array<std::array<Pointer<Pool>, direct_bbox_count>, direct_div_count>, direct_mode_count> direct;
+        // Heap-allocated because ASan gives every registry local of an inlined test its own stack space.
+        Pointer<std::array<std::array<std::array<Pointer<Pool>, direct_bbox_count>, direct_div_count>, direct_mode_count>>
+            direct{InPlaceInit};
         Array<Pointer<Pool>> fallback;
     };
 
     // Both return the slot for p's pool, empty until the pool is made, or null when p's pool belongs in the
     // fallback list and isn't in it.
     template<typename Pools>
-    static auto find_pool_slot(Pools& pools, const Pass::Params& p) -> decltype(&pools.direct[0][0][0]);
+    static auto find_pool_slot(Pools& pools, const Pass::Params& p) -> decltype(&(*pools.direct)[0][0][0]);
     template<typename Pools>
     static auto find_pool_slot(Pools& pools, const Cover::Params& p) -> decltype(&pools.direct[0]);
 

@@ -7,7 +7,7 @@ GridRegistry::GridRegistry() = default;
 GridRegistry::~GridRegistry() noexcept = default;
 
 template<typename Pools>
-auto GridRegistry::find_pool_slot(Pools& pools, const Pass::Params& p) -> decltype(&pools.direct[0][0][0])
+auto GridRegistry::find_pool_slot(Pools& pools, const Pass::Params& p) -> decltype(&(*pools.direct)[0][0][0])
 {
     const auto div_size = p.div_size();
     // The table is indexed by countr_zero(div_size), which gives two different sizes the same
@@ -16,7 +16,7 @@ auto GridRegistry::find_pool_slot(Pools& pools, const Pass::Params& p) -> declty
     {
         const auto mode = (u32)p.min_pass - 1;
         const auto div_shift = (u32)std::countr_zero(div_size);
-        return &pools.direct[mode][div_shift][p.bbox_size - Pass::Grid::min_bbox_size];
+        return &(*pools.direct)[mode][div_shift][p.bbox_size - Pass::Grid::min_bbox_size];
     }
     else
     {
