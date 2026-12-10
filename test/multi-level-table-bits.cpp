@@ -35,19 +35,19 @@ void mlt_test::test_bit_tables()
     check_fill<bit_split_free_table>(62);
     fm_assert(tracked::live == 0);
 
-    check_random<bit_page_table>(with(20, 16));
+    check_random<bit_page_table>(with(20, 2 * sizeof(void*)));
     check_random<bit_flat_table>(with(21, 16));
     check_random<bit_flat_int_table>(with(22, 8));
-    check_random<bit_pair_table>(with(23, 16));
-    check_random<bit_split_table>(with(24, 16));
-    check_random<bit_triple_table>(with(25, 32));
-    check_random<bit_deep_table>(with(26, 128));
-    check_random<wide_top_table>(with(27, 256));
-    check_random<narrow_top_table>(with(28, 16));
-    check_random<bit_zero_table>(with(29, 128));
-    check_random<wide_zero_table>(with(30, 32));
-    check_random<zero_top_table>(with(31, 16));
-    check_random<bit_split_free_table>(with(32, 48));
+    check_random<bit_pair_table>(with(23, sizeof(void*) << 1));
+    check_random<bit_split_table>(with(24, 2 * sizeof(void*)));
+    check_random<bit_triple_table>(with(25, 2 * sizeof(void*) << 1));
+    check_random<bit_deep_table>(with(26, 2 * sizeof(void*) << 3));
+    check_random<wide_top_table>(with(27, 2 * sizeof(void*) << 4));
+    check_random<narrow_top_table>(with(28, sizeof(void*) << 1));
+    check_random<bit_zero_table>(with(29, 2 * sizeof(void*) << 3));
+    check_random<wide_zero_table>(with(30, 2 * sizeof(void*) << 1));
+    check_random<zero_top_table>(with(31, 2 * sizeof(void*)));
+    check_random<bit_split_free_table>(with(32, 3 * sizeof(void*) << 1));
     fm_assert(tracked::live == 0);
 }
 

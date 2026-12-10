@@ -366,12 +366,12 @@ void mlt_test::test_space_tables()
     check_fill<space_large_table>(92);
     fm_assert(tracked::live == 0);
 
-    check_random<space_free_table>(with(83, usize{16} << 3));
-    check_random<space_deep_table>({.seed = 84, .ops = 12000, .top_size_bytes = usize{8} << 6, .hooks = true});
-    check_random<space_deep_int_table>({.seed = 85, .ops = 12000, .top_size_bytes = usize{8} << 6});
-    check_random<space_zero_free_table>(with(86, usize{24} << 2));
+    check_random<space_free_table>(with(83, 2 * sizeof(void*) << 3));
+    check_random<space_deep_table>({.seed = 84, .ops = 12000, .top_size_bytes = sizeof(void*) << 6, .hooks = true});
+    check_random<space_deep_int_table>({.seed = 85, .ops = 12000, .top_size_bytes = sizeof(void*) << 6});
+    check_random<space_zero_free_table>(with(86, 3 * sizeof(void*) << 2));
     check_random<space_no_pages_table>(with(87, usize{8} << 4));
-    check_random<space_one_entry_table>(with(88, 8));
+    check_random<space_one_entry_table>(with(88, sizeof(void*)));
     fm_assert(tracked::live == 0);
 
     {

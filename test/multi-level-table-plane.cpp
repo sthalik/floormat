@@ -32,7 +32,7 @@ void check_plane_wide()
             keys[n++] = Table::pack(coord3{x, y, 0});
         }
     fm_assert(t.page_count() == 3);
-    check_layout(t, usize{8} << 16, keys);
+    check_layout(t, sizeof(void*) << 16, keys);
     n = 0;
     for (u32 y = 0; y < 2; y++)
         for (u32 x : xs)
@@ -48,7 +48,7 @@ void check_plane_wide()
         for (u32 x : xs)
             fm_assert(t.erase(coord3{x, y, 0}) == ++n);
     fm_assert(t.page_count() == 3);
-    check_layout(t, usize{8} << 16, {});
+    check_layout(t, sizeof(void*) << 16, {});
 }
 
 } // namespace
@@ -85,13 +85,13 @@ void mlt_test::test_plane_tables()
     check_fill<plane_large_table>(91);
     fm_assert(tracked::live == 0);
 
-    check_random<plane_table>(with(76, usize{8} << 3));
-    check_random<plane_deep_free_table>(with(77, usize{16} << 5));
-    check_random<plane_no_y_table>(with(78, usize{8} << 3));
-    check_random<plane_zero_table>(with(79, usize{16} << 2));
-    check_random<plane_zero_free_table>(with(80, usize{24} << 2));
+    check_random<plane_table>(with(76, sizeof(void*) << 3));
+    check_random<plane_deep_free_table>(with(77, 2 * sizeof(void*) << 5));
+    check_random<plane_no_y_table>(with(78, sizeof(void*) << 3));
+    check_random<plane_zero_table>(with(79, 2 * sizeof(void*) << 2));
+    check_random<plane_zero_free_table>(with(80, 3 * sizeof(void*) << 2));
     check_random<plane_no_pages_table>(with(81, usize{8} << 5));
-    check_random<plane_wide_table>({.seed = 82, .ops = 200, .top_size_bytes = usize{8} << 16, .check_every = 100, .page_cap = 8});
+    check_random<plane_wide_table>({.seed = 82, .ops = 200, .top_size_bytes = sizeof(void*) << 16, .check_every = 100, .page_cap = 8});
     fm_assert(tracked::live == 0);
 
     {

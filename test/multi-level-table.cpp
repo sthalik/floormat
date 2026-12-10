@@ -122,7 +122,7 @@ void check_chunk_like()
     fm_assert(!present(t, k2 + 1));
     fm_assert(!t.find(2 * page));
     const u64 keys[] = { k0, k1, k2, k3 };
-    check_layout(t, 2 << 20, keys);
+    check_layout(t, sizeof(void*) << 18, keys);
 
     fm_assert(t.erase(k1) == 13);
     fm_assert(t.erase(k1) == 0);
@@ -226,7 +226,7 @@ void check_inline_zero()
     fm_assert(t.insert(key(7, 3, 0), 89));
     fm_assert(t.page_count() == 3);
     const u64 keys[] = { key(5, 0, 3), key(5, 2, 15), key(7, 3, 0) };
-    check_layout(t, usize{16} << 3, keys);
+    check_layout(t, 2 * sizeof(void*) << 3, keys);
     fm_assert(t.erase(key(5, 2, 15)) == 83);
     fm_assert(t.erase(key(6, 2, 1)) == 0);
     t.clear();
@@ -264,7 +264,7 @@ void check_deep()
     fm_assert(t.page_count() == 3);
     fm_assert(t.size() == 4);
     const u64 keys[] = { 0, 31, 32, 4095 };
-    check_layout(t, usize{16} << 7, keys);
+    check_layout(t, 2 * sizeof(void*) << 7, keys);
     fm_assert(t.erase(31) == 113);
     fm_assert(t.page_count() == 3);
     fm_assert(t.size() == 3);
@@ -324,7 +324,7 @@ void check_one_split()
         fm_assert(t.insert(key(2, 0), tracked{167}));
         fm_assert(t.page_count() == 3);
         const u64 keys[] = { key(0, 3), key(1, 15), key(2, 0) };
-        check_layout(t, 16, keys);
+        check_layout(t, 2 * sizeof(void*), keys);
         fm_assert(t.erase(key(0, 3)).v == 157);
         fm_assert(!t.erase(key(3, 1)));
         fm_assert(!t.erase(key(1, 14)));
@@ -339,7 +339,7 @@ void check_one_split()
         fm_assert(tracked::live == 0);
         fm_assert(t.page_count() == 0);
         fm_assert(!t.raw_top()[0].side);
-        check_layout(t, 16, {});
+        check_layout(t, 2 * sizeof(void*), {});
         t.clear();
         fm_assert(t.insert(key(5, 2), tracked{173}));
     }
@@ -360,7 +360,7 @@ void check_side_free()
         fm_assert(t.insert(key(5, 2, 5), tracked{263}));
         fm_assert(t.page_count() == 2 && e.side && e.side[0].live == 2);
         const u64 keys[] = { key(5, 1, 3), key(5, 2, 4), key(5, 2, 5) };
-        check_layout(t, usize{24} << 3, keys);
+        check_layout(t, 3 * sizeof(void*) << 3, keys);
 
         fm_assert(t.erase(key(5, 1, 3)).v == 251);
         fm_assert(t.page_count() == 1 && e.side && e.side[0].live == 1 && !e.side[1].page);
@@ -369,7 +369,7 @@ void check_side_free()
         fm_assert(t.erase(key(5, 2, 5)).v == 263);
         fm_assert(t.page_count() == 0 && !e.side && t.raw_spare().page);
         fm_assert(!t.find(key(5, 2, 5)) && !t.find(key(5, 1, 3)));
-        check_layout(t, usize{24} << 3, {});
+        check_layout(t, 3 * sizeof(void*) << 3, {});
 
         fm_assert(t.insert(key(5, 0, 1), tracked{269}));
         fm_assert(t.page_count() == 1 && !e.side);
@@ -381,14 +381,14 @@ void check_side_free()
         fm_assert(e.side && e.side[0].live == 1 && !e.side[3].page && e.side[1].page);
         fm_assert(t.find(key(5, 1, 0))->v == key(5, 1, 0) + 1);
         const u64 keys2[] = { key(5, 0, 1), key(5, 1, 0) };
-        check_layout(t, usize{24} << 3, keys2);
+        check_layout(t, 3 * sizeof(void*) << 3, keys2);
 
         // the destructor erases the other side page's last value during clear()
         fm_assert(t.insert(key(5, 2, 9), tracked{act(act_erase, key(5, 1, 0))}));
         fm_assert(e.side[0].live == 2);
         t.clear();
         fm_assert(tracked::live == 0 && t.page_count() == 0 && t.size() == 0 && !e.side);
-        check_layout(t, usize{24} << 3, {});
+        check_layout(t, 3 * sizeof(void*) << 3, {});
     }
     fm_assert(tracked::live == 0);
     tracked::hook = nullptr;
@@ -400,12 +400,12 @@ void check_one_entry()
     fm_assert(t.insert(0, 179));
     fm_assert(t.insert(31, 181));
     const u64 keys[] = { 0, 31 };
-    check_layout(t, 16, keys);
+    check_layout(t, 2 * sizeof(void*), keys);
     const u64* page = t.raw_pages()[0].page;
     fm_assert(t.erase(0) == 179);
     fm_assert(t.erase(31) == 181);
     fm_assert(t.page_count() == 0 && t.raw_spare().page == page);
-    check_layout(t, 16, {});
+    check_layout(t, 2 * sizeof(void*), {});
     fm_assert(t.insert(7, 191));
     fm_assert(t.raw_pages()[0].page == page && !t.raw_spare().page);
 }
@@ -414,7 +414,7 @@ void check_wide()
 {
     static_assert(wide_table::key_bits == 64);
     constexpr u64 keys[] = { 0, (u64{1} << 43) - 1, u64{1} << 43, u64{1} << 63, ~u64{0}, };
-    check_ints<u8, wide_params>(usize{16} << 21, keys);
+    check_ints<u8, wide_params>(2 * sizeof(void*) << 21, keys);
 }
 
 void check_perverse()
@@ -652,13 +652,13 @@ void Test::test_multi_level_table()
     fm_assert(tracked::live == 0);
 
     constexpr auto walk = key_mode::walk;
-    check_random<deep_table>({.seed = 1, .ops = 30000, .top_size_bytes = usize{16} << 7});
-    check_random<deep_tracked_table>({.seed = 2, .ops = 20000, .top_size_bytes = usize{16} << 7, .hooks = true});
-    check_random<deep_tracked_table>({.seed = 3, .ops = 20000, .top_size_bytes = usize{16} << 7,
+    check_random<deep_table>({.seed = 1, .ops = 30000, .top_size_bytes = 2 * sizeof(void*) << 7});
+    check_random<deep_tracked_table>({.seed = 2, .ops = 20000, .top_size_bytes = 2 * sizeof(void*) << 7, .hooks = true});
+    check_random<deep_tracked_table>({.seed = 3, .ops = 20000, .top_size_bytes = 2 * sizeof(void*) << 7,
                                       .mode = walk, .windows = 6, .window_size = 16, .hooks = true});
-    check_random<one_split_table>({.seed = 4, .ops = 20000, .top_size_bytes = 16, .hooks = true});
-    check_random<split_table>({.seed = 5, .ops = 20000, .top_size_bytes = usize{16} << 3});
-    check_random<one_entry_table>({.seed = 6, .ops = 10000, .top_size_bytes = 16});
+    check_random<one_split_table>({.seed = 4, .ops = 20000, .top_size_bytes = 2 * sizeof(void*), .hooks = true});
+    check_random<split_table>({.seed = 5, .ops = 20000, .top_size_bytes = 2 * sizeof(void*) << 3});
+    check_random<one_entry_table>({.seed = 6, .ops = 10000, .top_size_bytes = 2 * sizeof(void*)});
     check_random<flat_table>({.seed = 7, .ops = 10000, .top_size_bytes = usize{2} << 6});
     check_random<no_pages_table>({.seed = 8, .ops = 8000, .top_size_bytes = 2 << 20, .hooks = true, .check_every = 4000});
     check_random<no_pages_table>({.seed = 9, .ops = 8000, .top_size_bytes = 2 << 20,
@@ -667,14 +667,14 @@ void Test::test_multi_level_table()
                                  .check_every = 400, .live_cap = 4});
     check_random<id_like_table>({.seed = 11, .ops = 12000, .top_size_bytes = 2 << 20,
                                  .mode = walk, .windows = 4, .window_size = 512, .hooks = true, .check_every = 6000});
-    check_random<chunk_like_table>({.seed = 12, .ops = 2000, .top_size_bytes = 2 << 20, .check_every = 1000, .page_cap = 8});
-    check_random<chunk_like_table>({.seed = 13, .ops = 12000, .top_size_bytes = 2 << 20,
+    check_random<chunk_like_table>({.seed = 12, .ops = 2000, .top_size_bytes = sizeof(void*) << 18, .check_every = 1000, .page_cap = 8});
+    check_random<chunk_like_table>({.seed = 13, .ops = 12000, .top_size_bytes = sizeof(void*) << 18,
                                     .mode = walk, .windows = 4, .window_size = 512, .check_every = 6000});
-    check_random<wide_table>({.seed = 14, .ops = 12, .top_size_bytes = usize{16} << 21, .check_every = 12, .page_cap = 2});
-    check_random<wide_table>({.seed = 15, .ops = 200, .top_size_bytes = usize{16} << 21,
+    check_random<wide_table>({.seed = 14, .ops = 12, .top_size_bytes = 2 * sizeof(void*) << 21, .check_every = 12, .page_cap = 2});
+    check_random<wide_table>({.seed = 15, .ops = 200, .top_size_bytes = 2 * sizeof(void*) << 21,
                               .mode = walk, .windows = 4, .window_size = 64, .check_every = 100});
-    check_random<split_free_table>({.seed = 33, .ops = 20000, .top_size_bytes = usize{24} << 3, .hooks = true});
-    check_random<split_free_table>({.seed = 34, .ops = 20000, .top_size_bytes = usize{24} << 3,
+    check_random<split_free_table>({.seed = 33, .ops = 20000, .top_size_bytes = 3 * sizeof(void*) << 3, .hooks = true});
+    check_random<split_free_table>({.seed = 34, .ops = 20000, .top_size_bytes = 3 * sizeof(void*) << 3,
                                     .mode = walk, .windows = 6, .window_size = 8, .hooks = true});
     fm_assert(tracked::live == 0);
 
