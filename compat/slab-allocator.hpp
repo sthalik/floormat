@@ -401,6 +401,9 @@ public:
     static constexpr slab::tunables tunables = Tunables;
     // MSVC 19.53 rejects alignments above 8192 in alignas and __builtin_assume_aligned() (C2345).
     static constexpr usize max_alignment = 8192;
+    // allocate_extent() adds alignment and bytes to an offset below the reservation, in usize.
+    static_assert((u64)Tunables.arena_reservation_bytes + max_alignment + Tunables.max_array_extent_bytes
+                  <= (usize)-1);
     static constexpr u32 num_size_classes = first_size_class_index(14);
     static constexpr u32 num_pool_pointers =
         num_size_classes + (Tunables.has_pool_per_type ? detail::max_pool_per_type_indexes : 0);
