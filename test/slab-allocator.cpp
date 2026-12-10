@@ -2600,6 +2600,48 @@ void test_emptied_slabs_reused_by_arrays()
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
 
+struct tag_emptied_slabs_given_back_at_threshold;
+
+template<slab::thread_model Model>
+void test_emptied_slabs_given_back_at_threshold()
+{
+    using R = slab::memory_resource<tag_emptied_slabs_given_back_at_threshold,
+                                    without_guard_pages_or_superpages(Model)>;
+    constexpr bool is_lock_free = Model != single_threaded;
+    constexpr u32 per_slab = 64, slab_bytes = per_slab * 1024;
+    constexpr u32 num_given_back = slab::detail::pool_constants::min_emptied_slab_bytes_to_give_back / slab_bytes;
+    constexpr u32 num_slabs = num_given_back + 4, n = num_slabs * per_slab;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    Array<char*> p{NoInit, n};
+    for (u32 i = 0; i < n; i++)
+    {
+        p[i] = allocate_bytes(a);
+        write_pattern(p[i], 1024, i);
+    }
+    const u64 num_extents_decommitted = r.arena().num_extents_decommitted;
+    for (u32 i = 0; i < (num_given_back - 1) * per_slab; i++)
+        a.deallocate(p[i]);
+    if constexpr (!is_lock_free)
+        fm_assert(a.num_committed_slabs() == num_slabs);
+    for (u32 i = (num_given_back - 1) * per_slab; i < num_given_back * per_slab; i++)
+        a.deallocate(p[i]);
+    // Lock-free deallocation gives back nothing until an allocation merges the deallocated bits.
+    // The allocation takes a buffer from the kept slab.
+    char* const q = allocate_bytes(a);
+    fm_assert(a.num_committed_slabs() == num_slabs - num_given_back + 1);
+    fm_assert(r.arena().num_extents_decommitted > num_extents_decommitted);
+    fm_assert(!is_page_committed(p[num_given_back / 2 * per_slab + per_slab / 2]));
+    for (u32 i = num_given_back * per_slab; i < n; i++)
+    {
+        fm_assert(has_pattern(p[i], 1024, i));
+        a.deallocate(p[i]);
+    }
+    fm_assert(a.num_committed_slabs() == num_slabs - num_given_back + 1);
+    a.deallocate(q);
+    fm_assert(a.num_allocated_buffers() == 0);
+}
+
 template<slab::tunables Tunables>
 void test_vector_growth_keeping_elements()
 {
@@ -2887,6 +2929,42 @@ void test_release_unused_memory()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_release_unused_memory_decommitting_extent_under_64_kib;
+
+template<slab::thread_model Model>
+void test_release_unused_memory_decommitting_extent_under_64_kib()
+{
+    using R = slab::memory_resource<tag_release_unused_memory_decommitting_extent_under_64_kib,
+                                    without_guard_pages_or_superpages(Model)>;
+    constexpr auto P = R::template pool_constants<48, 1>;
+    static_assert(P.slab_bytes < 64 << 10 && P.num_buffers_in_first_slab == P.num_buffers_per_slab);
+    constexpr u32 num_buffers_per_slab = P.num_buffers_per_slab, num_buffers = 3 * num_buffers_per_slab;
+    R r;
+    const slab::allocator<test_object<48>, R> a{&r};
+    Array<char*> p{NoInit, num_buffers};
+    for (u32 i = 0; i < num_buffers; i++)
+    {
+        p[i] = allocate_bytes(a);
+        write_pattern(p[i], 48, i);
+    }
+    char* const middle_of_freed_slab = p[num_buffers_per_slab + num_buffers_per_slab / 2];
+    for (u32 i = num_buffers_per_slab; i < 2 * num_buffers_per_slab; i++)
+        a.deallocate(p[i]);
+    fm_assert(is_page_committed(middle_of_freed_slab));
+    const u64 num_extents_decommitted = r.arena().num_extents_decommitted;
+    r.release_unused_memory();
+    fm_assert(r.arena().num_extents_decommitted > num_extents_decommitted);
+    fm_assert(!is_page_committed(middle_of_freed_slab));
+    fm_assert(a.num_committed_slabs() == 2);
+    for (u32 i = 0; i < num_buffers; i++)
+        if (i / num_buffers_per_slab != 1)
+        {
+            fm_assert(has_pattern(p[i], 48, i));
+            a.deallocate(p[i]);
+        }
+    fm_assert(a.num_allocated_buffers() == 0);
+}
+
 struct tag_reused_free_memory_postpones_decommitting;
 
 template<slab::thread_model Model>
@@ -3132,6 +3210,9 @@ void Test::test_slab_allocator()
     test_release_unused_memory<single_threaded>();
     test_release_unused_memory<single_allocating_thread>();
     test_release_unused_memory<multi_threaded>();
+    test_release_unused_memory_decommitting_extent_under_64_kib<single_threaded>();
+    test_release_unused_memory_decommitting_extent_under_64_kib<single_allocating_thread>();
+    test_release_unused_memory_decommitting_extent_under_64_kib<multi_threaded>();
     test_decommitted_free_extents<single_threaded, false>();
     test_decommitted_free_extents<single_threaded, true>();
     test_decommitted_free_extents<single_allocating_thread, false>();
@@ -3178,6 +3259,9 @@ void Test::test_slab_allocator()
     test_emptied_slabs_reused_by_arrays<single_threaded>();
     test_emptied_slabs_reused_by_arrays<single_allocating_thread>();
     test_emptied_slabs_reused_by_arrays<multi_threaded>();
+    test_emptied_slabs_given_back_at_threshold<single_threaded>();
+    test_emptied_slabs_given_back_at_threshold<single_allocating_thread>();
+    test_emptied_slabs_given_back_at_threshold<multi_threaded>();
     test_vector_growth_keeping_elements<slab::tunables{}>();
     test_vector_growth_keeping_elements<without_guard_pages(single_threaded)>();
     test_vector_growth_keeping_elements<with_arrays_mapped_above_largest_slab>();

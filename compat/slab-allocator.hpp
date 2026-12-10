@@ -39,6 +39,9 @@ struct pool_constants
     // The emptied slab bitmap follows the given-back one and has as many levels.
     static constexpr u32 max_emptied_slab_bitmap_end =
         max_given_back_slab_bitmap_end + ((1 << 18) + (1 << 12) + (1 << 6) + 1) * 8;
+    // Without is_empty_slab_given_back, a pool gives back all its empty slabs but one and decommits their pages
+    // once pool_state::emptied_slab_bytes reaches this.
+    static constexpr u32 min_emptied_slab_bytes_to_give_back = 1 << 20;
 
     u32 buffer_bytes = 0, buffer_align = 0, num_buffers_per_slab = 0, num_bitmap_words_per_slab = 0;
     u32 buffer_index_multiplier = 0;
@@ -244,9 +247,11 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u64* nonfull_slab_bitmap[pool_constants::max_nonfull_slab_bitmap_levels] = {};
     // Bit k of level 0 is set when slab k went back to the arena and index k names no slab.
     u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
-    // Bit k of level 0 is set when slab k became empty after the pool's last empty slab check.
+    // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs, or was kept then.
     // The slab may have lost a buffer or gone back to the arena since.
     u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
+    // Bytes of the slabs in emptied_slab_bitmap, counted only without is_empty_slab_given_back.
+    u64 emptied_slab_bytes = 0;
     // (u32)-1 when no slab has a free buffer.
     u32 lowest_nonfull_slab = (u32)-1;
     // lowest_nonfull_slab's bit in nonfull_slab_bitmap.
@@ -283,7 +288,11 @@ template<u32 NumWords> void merge_deallocated_bits(const pool_constants& P, pool
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);
 // Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's mutex.
-void give_back_empty_slabs(const pool_constants& P, pool_state& s);
+// With needs_decommitting, the pool keeps the one with the lowest index.
+void give_back_empty_slabs(const pool_constants& P, pool_state& s, bool needs_decommitting);
+// Gives back the pool's empty slabs, then calls decommit_free_extents(). The caller holds mutex when nonnull,
+// and the call temporarily releases it.
+void give_back_and_decommit_empty_slabs(const pool_constants& P, pool_state& s, Spinlock* mutex);
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab, u32 unit);
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 unit);
 void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab);

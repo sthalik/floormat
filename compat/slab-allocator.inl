@@ -75,7 +75,11 @@ template<u32 NumWords>
             remove_from_nonfull_slab_bitmap(P, s, s.lowest_nonfull_slab_unit);
         if (is_deallocation_lock_free &&
             atomic_load(&s.first_slab_to_merge, memory_order::relaxed) != (u32)-1)
+        {
             merge_deallocated_bits<NumWords>(P, s);
+            if (s.emptied_slab_bytes >= pool_constants::min_emptied_slab_bytes_to_give_back)
+                give_back_and_decommit_empty_slabs(P, s, mutex);
+        }
     }
     return p;
 }
@@ -157,7 +161,11 @@ template<u32 NumWords>
             if (is_empty_slab_given_back)
                 maybe_give_back_empty_slab<NumWords>(P, s, k);
             else if (!(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64)))
+            {
                 add_to_emptied_slab_bitmap(P, s, k);
+                if (s.emptied_slab_bytes >= pool_constants::min_emptied_slab_bytes_to_give_back)
+                    give_back_and_decommit_empty_slabs(P, s, nullptr);
+            }
         }
     }
     else
@@ -316,7 +324,7 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
                 detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
                     detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
                 });
-            detail::give_back_empty_slabs(pool->P, s);
+            detail::give_back_empty_slabs(pool->P, s, false);
             pool->mutex.unlock();
         }
     }

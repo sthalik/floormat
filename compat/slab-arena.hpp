@@ -148,11 +148,16 @@ void reserve_arena_addr_range(arena& a);
 // pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Puts the extent that allocate_extent() returned first for back on the free extent lists.
-void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
+// With needs_decommitting, the next decommitting of free extents includes it, even when small or recently freed.
+void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0,
+                       bool needs_decommitting = false);
 // Puts the array extent that allocate_extent() returned first for on the list that the next allocate_extent()
 // frees. Any thread may call it, under the thread models with lock-free deallocation.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 void release_unused_memory(arena& a);
+// Decommits the pages of free extents of 64 KiB or more, except those freed since free extents were last
+// decommitted. Under single_allocating_thread, only the allocating thread may call it.
+void decommit_free_extents(arena& a);
 #ifdef _WIN32
 // Makes arenas reserved after the call try large pages again, which a failed MEM_LARGE_PAGES commit stops.
 void reenable_large_pages();

@@ -97,11 +97,12 @@ bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f,
 }
 
 template<u32 NumWords>
-void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
+void give_back_slab(const pool_constants& P, pool_state& s, u32 slab, bool needs_decommitting = false)
 {
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
     remove_from_nonfull_slab_bitmap(P, s, nonfull_slab_bitmap_index(f.first_buffer_offset));
-    deallocate_extent(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes, slab);
+    deallocate_extent(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes, slab, 0,
+                      needs_decommitting);
     f.first_buffer_offset = (u32)-1;
     if (s.slab_of_last_deallocation == slab)
         s.first_buffer_offset_of_last_deallocation = (u32)-1;
@@ -243,7 +244,11 @@ u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s, Spinlock
     while (s.lowest_nonfull_slab == (u32)-1)
     {
         if (P.is_deallocation_lock_free())
+        {
             merge_deallocated_bits<NumWords>(P, s);
+            if (s.emptied_slab_bytes >= pool_constants::min_emptied_slab_bytes_to_give_back)
+                give_back_and_decommit_empty_slabs(P, s, mutex);
+        }
         if (s.lowest_nonfull_slab != (u32)-1)
             break;
         else if (mutex && atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
@@ -311,7 +316,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
             {
                 if (P.is_empty_slab_given_back)
                     maybe_give_back_empty_slab<NumWords>(P, s, k);
-                else
+                else if (!(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64)))
                     add_to_emptied_slab_bitmap(P, s, k);
             }
             k = next;
@@ -353,6 +358,8 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
 {
     set_bit_with_summaries(s, s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
     set_needs_empty_slab_check(s);
+    if (!P.is_empty_slab_given_back)
+        s.emptied_slab_bytes += slab ? P.slab_bytes : P.first_slab_bytes;
 }
 
 template<u32 NumWords>
@@ -369,22 +376,41 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
         give_back_slab<NumWords>(P, s, slab);
 }
 
-void give_back_empty_slabs(const pool_constants& P, pool_state& s)
+void give_back_empty_slabs(const pool_constants& P, pool_state& s, bool needs_decommitting)
 {
     u64* const* const levels = s.emptied_slab_bitmap;
     const u32 num_levels = P.num_given_back_slab_bitmap_levels;
+    s.emptied_slab_bytes = 0;
     // The top level's page is committed once a slab has emptied.
     if (is_slab_bitmap_page_committed(s, levels[num_levels - 1]))
         call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
             constexpr u32 NumWords = decltype(num_words)::value;
             const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
+            u32 kept = (u32)-1;
             for (u32 k; (k = find_lowest_set_bit(levels, num_levels)) != (u32)-1; )
             {
                 clear_bit_with_summaries(levels, num_levels, k);
                 if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k], k))
-                    give_back_slab<NumWords>(P, s, k);
+                {
+                    if (needs_decommitting && kept == (u32)-1)
+                        kept = k;
+                    else
+                        give_back_slab<NumWords>(P, s, k, needs_decommitting);
+                }
             }
+            if (kept != (u32)-1)
+                add_to_emptied_slab_bitmap(P, s, kept);
         });
+}
+
+void give_back_and_decommit_empty_slabs(const pool_constants& P, pool_state& s, Spinlock* mutex)
+{
+    give_back_empty_slabs(P, s, true);
+    if (mutex)
+        mutex->unlock();
+    decommit_free_extents(*s.arena);
+    if (mutex)
+        mutex->lock();
 }
 
 template<LockC Mutex>
