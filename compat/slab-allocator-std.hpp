@@ -41,6 +41,8 @@ template<typename T, auto Resource> consteval auto* global_resource() noexcept
 
 } // namespace detail
 
+// MSVC 19.53 doesn't treat &x.value and a constexpr variable holding &x.value as template-argument-equivalent.
+// Write Resource the same way at every use.
 template<typename T, auto Resource>
 class global_std_allocator
 {
