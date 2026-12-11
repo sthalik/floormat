@@ -6,7 +6,7 @@
 #include "compat/superpage.hpp"
 #include "compat/virtual-memory.hpp"
 #include <algorithm>
-#include <functional>
+#include <deque>
 #include <initializer_list>
 #include <list>
 #include <memory>
@@ -14,7 +14,6 @@
 #include <type_traits>
 #include <new>
 #include <tuple>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <cr/Array.h>
@@ -1510,18 +1509,19 @@ void test_std_containers()
     }
     fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
     {
-        using map_allocator = slab::std_allocator<std::pair<const u64, u64>, R>;
-        std::unordered_map<u64, u64, std::hash<u64>, std::equal_to<u64>, map_allocator> map{map_allocator{&r}};
+        std::deque<key_value, allocator> deque{allocator{&r}};
         for (u32 i = 0; i < n; i++)
-            map.emplace((u64)i * 7919 % 100003, i);
-        fm_assert(map.size() == n && (Tunables.has_pool_per_type || num_allocated_16_byte_aligned_buffers(r) >= n));
-        std::erase_if(map, [](const auto& x) { return x.second % 2 == 0; });
-        fm_assert(map.size() == n / 2);
+            deque.push_back({i * 7919, i});
+        fm_assert(Tunables.has_pool_per_type || num_allocated_16_byte_aligned_buffers(r) > 0);
+        for (u32 i = 0; i < n / 2; i++)
+            deque.pop_front();
         for (u32 i = 0; i < n; i++)
-        {
-            const auto it = map.find((u64)i * 7919 % 100003);
-            fm_assert(i % 2 == 0 ? it == map.end() : it != map.end() && it->second == i);
-        }
+            deque.push_front({i * 7907, i});
+        fm_assert(deque.size() == n + n / 2);
+        for (u32 i = 0; i < n; i++)
+            fm_assert(deque[n - 1 - i].key == i * 7907 && deque[n - 1 - i].value == i);
+        for (u32 i = n / 2; i < n; i++)
+            fm_assert(deque[n / 2 + i].key == i * 7919 && deque[n / 2 + i].value == i);
     }
     fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
     {
