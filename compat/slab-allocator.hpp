@@ -8,7 +8,6 @@
 #include <array>
 #include <bit>
 #include <new>
-#include <type_traits>
 #include <version>
 #include "guard-page-memory-resource.hpp"
 #include <mg/Functions.h>

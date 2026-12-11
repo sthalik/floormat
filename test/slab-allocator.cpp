@@ -11,7 +11,6 @@
 #include <list>
 #include <memory>
 #include <memory_resource>
-#include <type_traits>
 #include <new>
 #include <tuple>
 #include <utility>

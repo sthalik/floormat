@@ -1,7 +1,6 @@
 #pragma once
 #include "slab-allocator.inl"
 #include "assert.hpp"
-#include <type_traits>
 
 namespace floormat::slab {
 

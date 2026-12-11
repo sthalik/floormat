@@ -1,6 +1,5 @@
 #pragma once
 #include "integer-types.hpp"
-#include <type_traits>
 #include <version>
 #ifdef __cpp_lib_start_lifetime_as
 #include <memory>

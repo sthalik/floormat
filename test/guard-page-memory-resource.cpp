@@ -6,7 +6,6 @@
 #include <array>
 #include <latch>
 #include <memory_resource>
-#include <type_traits>
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
 #endif
