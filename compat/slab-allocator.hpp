@@ -345,8 +345,8 @@ class memory_resource final
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
-    // Guard pages get the requested alignment, so a buffer ends where its mapping ends. operator new keeps the
-    // 16-byte minimum that slabs give.
+    // Guard pages get the requested alignment, so a buffer whose size is a multiple of it ends at the guard page.
+    // operator new keeps the 16-byte minimum that slabs give.
     template<usize Align> static constexpr usize alignment_without_slabs =
         Tunables.buffer_source == buffer_source::guard_pages || Align >= 16 ? Align : 16;
     using mutex_type = std::conditional_t<is_multi_threaded, Spinlock, detail::null_mutex>;
@@ -414,6 +414,10 @@ public:
     static constexpr slab::tunables tunables = Tunables;
     // MSVC 19.53 rejects alignments above 8192 in alignas and __builtin_assume_aligned() (C2345).
     static constexpr usize max_alignment = 8192;
+    // Arrays of at most two pagemap entries then go to slabs. Each entry records only one extent start, so extents
+    // must be at least an entry long. In Debug, store_array_extent_size() needs arrays over two entries.
+    static_assert(Tunables.max_slab_bytes >= 2 * detail::arena::bytes_per_pagemap_entry &&
+                  max_alignment <= Tunables.max_slab_bytes);
     // allocate_extent() adds alignment and bytes to an offset below the reservation, in usize.
     static_assert((u64)Tunables.arena_reservation_bytes + max_alignment + Tunables.max_array_extent_bytes
                   <= (usize)-1);
@@ -444,8 +448,8 @@ public:
     template<usize Align> void deallocate_array(void* p, usize bytes) noexcept
         requires (std::has_single_bit(Align) && Align <= max_alignment);
 
-    // Returns unused arena pages to the OS.
-    // Under single_allocating_thread, this must not run concurrently with allocation.
+    // Gives back empty slabs and decommits free extents except their end pages and, on Windows, large pages they
+    // hold in part. Under single_allocating_thread, it must not run during allocation.
     void release_unused_memory() noexcept;
 
     // Under single_allocating_thread, these must not run concurrently with allocate() or allocate_array().

@@ -500,7 +500,8 @@ void put_extent_on_free_list(arena& a, usize start, usize end, bool needs_decomm
     insert_into_free_list(a, (u32)(merged_start / 16), (u32)(merged_end / 16), state);
 }
 
-// Returns a free extent holding bytes at a multiple of alignment, taken off its list, or {0, 0} when none does.
+// Returns a free extent holding bytes at a multiple of alignment, taken off its list, or {0, 0} if none is found.
+// Like take_free_extent(), it may miss an extent that fits.
 extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
 {
     const u32 padding = alignment > 16 ? alignment - 16 : 0;

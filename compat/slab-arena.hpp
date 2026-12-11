@@ -117,15 +117,15 @@ struct arena
         // In 16-byte units from base. Valid while the list's bit is set.
         u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
     } free_extent_lists;
-    // Freed array extents whose coalescing is deferred, on one list per free list of their bytes, starting here
-    // in 16-byte units from base or empty at (u32)-1. allocate_extent() coalesces them before growing the arena.
+    // Lists of freed array extents, starting here in 16-byte units from base. A list is empty at (u32)-1, which
+    // reserve_arena_addr_range() sets. allocate_extent() coalesces the extents before growing the arena.
     u32 first_uncoalesced_array_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
     u32 num_uncoalesced_array_extents = 0;
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
-    // The list of extents waiting for the next allocate_extent() to free them starts here, in 16-byte units
-    // from base, or is empty when this is (u32)-1.
+    // The list of extents that the next allocate_extent() or release_unused_memory() frees starts here, in
+    // 16-byte units from base, or is empty when this is (u32)-1.
     alignas(hardware_destructive_interference_size) u32 first_pending_extent = (u32)-1;
     // The list of pools whose needs_empty_slab_check is set starts here, as a pool_pointer_index of resource,
     // or is empty when this is (u32)-1. Pools join it atomically.
@@ -147,19 +147,20 @@ void reserve_arena_addr_range(arena& a);
 // Returns the offset from a.base in 16-byte units of bytes at a multiple of alignment, in an extent whose
 // pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
-// Puts the extent that allocate_extent() returned first for back on the free extent lists.
+// Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
 // With needs_decommitting, the next decommitting of free extents includes it, even when small or recently freed.
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0,
                        bool needs_decommitting = false);
 // Puts the array extent that allocate_extent() returned first for on the list that the next allocate_extent()
-// frees. Any thread may call it, under the thread models with lock-free deallocation.
+// or release_unused_memory() frees. Any thread may call it, under the thread models with lock-free deallocation.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 void release_unused_memory(arena& a);
 // Decommits the pages of free extents of 64 KiB or more, except those freed since free extents were last
 // decommitted. Under single_allocating_thread, only the allocating thread may call it.
 void decommit_free_extents(arena& a);
 #ifdef _WIN32
-// Makes arenas reserved after the call try large pages again, which a failed MEM_LARGE_PAGES commit stops.
+// Lets arenas commit large pages again after a failed MEM_LARGE_PAGES commit stopped them. Arenas reserved
+// between the failure and this call keep small pages.
 void reenable_large_pages();
 // Returns false after a MEM_LARGE_PAGES commit failed, until the next reenable_large_pages().
 bool is_large_page_commit_enabled();

@@ -585,9 +585,7 @@ template<usize Align>
     }
     else
     {
-        constexpr u32 bytes_per_pagemap_entry = detail::arena::bytes_per_pagemap_entry;
-        const u32 rounded_bytes = (u32)(bytes + 15) / 16 * 16;
-        const u32 extent_bytes = rounded_bytes < bytes_per_pagemap_entry ? bytes_per_pagemap_entry : rounded_bytes;
+        const u32 extent_bytes = (u32)(bytes + 15) / 16 * 16;
         const u32 first = detail::allocate_extent(_arena, extent_bytes, (u32)align,
                                                   detail::arena::array_extent_marker, (u32)bytes);
         char* const p = _arena.base + (usize)first * 16;
@@ -651,9 +649,7 @@ template<usize Align>
     }
     else
     {
-        constexpr u32 bytes_per_pagemap_entry = detail::arena::bytes_per_pagemap_entry;
-        const u32 rounded_bytes = (u32)(bytes + 15) / 16 * 16;
-        const u32 extent_bytes = rounded_bytes < bytes_per_pagemap_entry ? bytes_per_pagemap_entry : rounded_bytes;
+        const u32 extent_bytes = (u32)(bytes + 15) / 16 * 16;
         const usize offset = (usize)((uptr)p - (uptr)_arena.base);
         fm_assert(offset % 16 == 0 && offset / 16 < _arena.max_bump_offset);
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
