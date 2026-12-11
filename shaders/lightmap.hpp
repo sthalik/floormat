@@ -63,8 +63,8 @@ struct lightmap_shader final : GL::AbstractShaderProgram
 
     GL::Texture2D& accum_texture();
 
-    /// Computes window_sized_accum_texture(), one texel per window pixel, from z_level's chunks in visible_chunks
-    /// and their neighbors. Needs face culling off and blending on.
+    /// Computes window_sized_accum_texture() from z_level's chunks in visible_chunks and their neighbors, with one
+    /// texel per window pixel up to GL::Texture2D::maxSize(). Needs face culling off and blending on.
     void render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks,
                                       Vector2i window_size, Vector2i camera_offset, i8 z_level);
     /// GL window coordinates (y up) of window_sized_accum_texture(), min at texture coordinate (0, 0).

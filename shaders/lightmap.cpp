@@ -410,9 +410,13 @@ Range2D lightmap_shader::covered_window_rect(Vector2i window_size)
 void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks,
                                                    Vector2i window_size, Vector2i camera_offset, i8 z_level)
 {
-    const auto size = window_size + window_margin_min + window_margin_max;
-    if (!window_sized_framebuffer.accum.id() || window_sized_framebuffer.fb.viewport().size() != size)
-        window_sized_framebuffer = make_framebuffer(size, GL::SamplerWrapping::ClampToEdge, GL::SamplerFilter::Linear);
+    const auto covered_window_size = window_size + window_margin_min + window_margin_max;
+    // TODO: split into several textures instead of clamping, which leaves fewer texels than window pixels.
+    // Not done because the window's viewport has the same limit on NVIDIA and the AMD iGPU.
+    const auto texture_size = Math::min(covered_window_size, GL::Texture2D::maxSize());
+    if (!window_sized_framebuffer.accum.id() || window_sized_framebuffer.fb.viewport().size() != texture_size)
+        window_sized_framebuffer = make_framebuffer(texture_size, GL::SamplerWrapping::ClampToEdge,
+                                                    GL::SamplerFilter::Linear);
 
     bool has_visible_chunk = false;
     Vector2i min, max;
@@ -452,7 +456,7 @@ void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chu
     const auto origin_pixel = tile_shader::point_to_pixel(origin, window_size, camera_offset);
     const auto origin_fragcoord = Vector2{origin_pixel.x(), (float)window_size.y() - origin_pixel.y()}
                                 + Vector2(window_margin_min);
-    const auto scale = 2 / Vector2(size);
+    const auto scale = 2 / Vector2(covered_window_size);
     const auto target_world_to_clip = Matrix3{
         Vector3{scale.x(), -scale.y()/2, 0},
         Vector3{-scale.x(), -scale.y()/2, 0},

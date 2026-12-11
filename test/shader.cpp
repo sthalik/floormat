@@ -346,13 +346,13 @@ void test_lightmap_light_at_occluder_corner()
     GL::defaultFramebuffer.bind();
 }
 
-void test_lightmap_window_sized_doorway()
+void test_lightmap_window_sized_doorway(Vector2i win)
 {
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
     GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
     GL::Renderer::enable(GL::Renderer::Feature::Blending);
 
-    constexpr auto win = Vector2i{1024, 768}, camera = Vector2i{0, -512};
+    constexpr auto camera = Vector2i{0, -512};
     texture_unit_cache tuc;
     lightmap_shader L{tuc};
     tile_shader S{tuc};
@@ -436,7 +436,9 @@ void test_shader()
     test_lightmap_object_shadows();
     test_lightmap_wall_doorway();
     test_lightmap_light_at_occluder_corner();
-    test_lightmap_window_sized_doorway();
+    test_lightmap_window_sized_doorway({1024, 768});
+    // With its margins, this window's lightmap would be wider than GL::Texture2D::maxSize().
+    test_lightmap_window_sized_doorway({GL::Texture2D::maxSize().x(), 768});
 }
 
 } // namespace floormat::Test
