@@ -410,7 +410,6 @@ void test_pool_keeps_empty_slabs_until_arena_grows()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-#if defined _WIN32 || defined __linux__
 void test_given_back_slabs_reused()
 {
     using R = slab::memory_resource<tag_given_back_slabs_reused,
@@ -437,7 +436,6 @@ void test_given_back_slabs_reused()
     }
     fm_assert(a.num_allocated_buffers() == 0);
 }
-#endif
 
 void test_pool_shared_by_rounded_size()
 {
@@ -3031,9 +3029,7 @@ void Test::test_slab_allocator()
     test_freed_subset();
     test_pool_keeps_one_empty_slab();
     test_pool_keeps_empty_slabs_until_arena_grows();
-#if defined _WIN32 || defined __linux__
     test_given_back_slabs_reused();
-#endif
     test_pool_shared_by_rounded_size();
     test_alignment_and_large_types();
     test_construct_and_destroy();
