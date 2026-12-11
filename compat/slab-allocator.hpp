@@ -267,7 +267,7 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 slab_of_last_deallocation = (u32)-1;
     u32 first_buffer_offset_of_last_deallocation = (u32)-1;
     // Bit i is set when page i of header_memory is committed. Covers the pages of the slab bitmaps.
-    u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
+    alignas(8) u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
     // With an arena, holds the pool object, the nonfull, given-back and emptied slab bitmaps, and the free and
     // deallocation bitmaps.
     virtual_memory header_memory;
