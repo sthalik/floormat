@@ -630,7 +630,9 @@ void register_random_read_cases(const std::string& name)
 {
     register_random_read_cases_with_n<Resource, 4096>(name);
     register_random_read_cases_with_n<Resource, 262144>(name);
-    register_random_read_cases_with_n<Resource, 4194304>(name);
+    // 4194304 64-byte objects fill a 32-bit arena.
+    if constexpr (sizeof(void*) > 4)
+        register_random_read_cases_with_n<Resource, 4194304>(name);
 }
 
 template<typename Resource, u32 N>
@@ -690,7 +692,8 @@ void register_replacement_cases(const std::string& name)
     register_replacement_cases_with_n<Resource, 4096>(name);
     register_replacement_cases_with_n<Resource, 65536>(name);
     register_replacement_cases_with_n<Resource, 262144>(name);
-    register_replacement_cases_with_n<Resource, 4194304>(name);
+    if constexpr (sizeof(void*) > 4)
+        register_replacement_cases_with_n<Resource, 4194304>(name);
 }
 
 template<typename Resource, u32 N>
@@ -707,7 +710,8 @@ void register_merge_cases(const std::string& name)
 {
     register_merge_cases_with_n<Resource, 4096>(name);
     register_merge_cases_with_n<Resource, 262144>(name);
-    register_merge_cases_with_n<Resource, 4194304>(name);
+    if constexpr (sizeof(void*) > 4)
+        register_merge_cases_with_n<Resource, 4194304>(name);
 }
 
 #ifdef FM_SLAB_BENCH_LARGE_HEAP
@@ -782,8 +786,9 @@ void register_large_heap_cases(const std::string& name)
         "single_threaded/pool_per_type:off");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 262144>(
         "single_threaded/pool_per_type:off");
-    register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 4194304>(
-        "single_threaded/pool_per_type:off");
+    if constexpr (sizeof(void*) > 4)
+        register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 4194304>(
+            "single_threaded/pool_per_type:off");
 #ifdef FM_SLAB_BENCH_LARGE_HEAP
     register_large_heap_cases<new_delete_resource>("new_delete");
     register_large_heap_cases<slab_resource<single_threaded>>("single_threaded");

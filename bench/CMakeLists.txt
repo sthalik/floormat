@@ -35,18 +35,21 @@ target_link_libraries(${self} PUBLIC ${self}_o floormat-serialize floormat-draw 
 fm_win32_app_manifest(${self})
 fm_install_executable(${self})
 
-add_executable(${self}-slab-large-heap main.cpp slab-allocator.cpp)
-target_compile_definitions(${self}-slab-large-heap PRIVATE FM_SLAB_BENCH_LARGE_HEAP)
-if(NOT MSVC)
-    target_compile_options(${self}-slab-large-heap PRIVATE -falign-functions=64)
+# Its n:16777216 cases need 1 GiB of 64-byte buffers, more than a 32-bit arena holds.
+if(CMAKE_SIZEOF_VOID_P GREATER 4)
+    add_executable(${self}-slab-large-heap main.cpp slab-allocator.cpp)
+    target_compile_definitions(${self}-slab-large-heap PRIVATE FM_SLAB_BENCH_LARGE_HEAP)
+    if(NOT MSVC)
+        target_compile_options(${self}-slab-large-heap PRIVATE -falign-functions=64)
+    endif()
+    if(NOT MSVC AND CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD")
+        target_link_options(${self}-slab-large-heap PRIVATE "LINKER:-mllvm,-align-all-functions=6")
+    endif()
+    target_link_libraries(${self}-slab-large-heap PRIVATE
+        ${libs} floormat-serialize floormat-draw floormat floormat-hash floormat-random)
+    fm_win32_app_manifest(${self}-slab-large-heap)
+    fm_install_executable(${self}-slab-large-heap)
 endif()
-if(NOT MSVC AND CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD")
-    target_link_options(${self}-slab-large-heap PRIVATE "LINKER:-mllvm,-align-all-functions=6")
-endif()
-target_link_libraries(${self}-slab-large-heap PRIVATE
-    ${libs} floormat-serialize floormat-draw floormat floormat-hash floormat-random)
-fm_win32_app_manifest(${self}-slab-large-heap)
-fm_install_executable(${self}-slab-large-heap)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(${self}-alloc-trace-shim SHARED EXCLUDE_FROM_ALL alloc-trace-shim/alloc-trace-shim.cpp)
