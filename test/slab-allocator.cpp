@@ -537,6 +537,7 @@ void test_construct_and_destroy()
     fm_assert(a.num_allocated_buffers() == 2);
     a.destroy(x);
     a.destroy(y);
+    a.destroy(nullptr);
     fm_assert(a.num_allocated_buffers() == 0);
 
     const slab::allocator<throwing_constructor, R> b{&r};

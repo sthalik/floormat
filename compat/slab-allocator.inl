@@ -807,6 +807,8 @@ template<typename T, typename Resource>
 void allocator<T, Resource>::destroy(T* p) const noexcept(std::is_nothrow_destructible_v<T>)
     requires (alignof(T) <= Resource::max_alignment)
 {
+    if (!p)
+        return;
     if constexpr (std::is_nothrow_destructible_v<T>)
         destroy_at(p);
     else
