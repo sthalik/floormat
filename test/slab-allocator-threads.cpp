@@ -625,12 +625,37 @@ void test_array_extents_freed_by_other_thread()
                 write_pattern(q[i], 64, i);
             }
     });
+    check_buffers(q, bytes);
+    for (u32 i = 0; i < n; i++)
+        fm_assert(has_pattern(q[i], 64, i));
+
+    Array<uptr> extent_starts{NoInit, 2 * n};
     for (u32 i = 0; i < n; i++)
     {
-        fm_assert(has_pattern(q[i], 64, i));
-        a.deallocate(q[i], bytes);
+        extent_starts[i] = (uptr)p[i];
+        extent_starts[n + i] = (uptr)q[i];
     }
+    std::sort(extent_starts.begin(), extent_starts.end());
+    const u32 num_extents = (u32)(std::unique(extent_starts.begin(), extent_starts.end()) - extent_starts.begin());
+    const uptr first_extent_start = extent_starts[0], last_extent_end = extent_starts[num_extents - 1] + bytes;
+    run_threads<1>([&](u32) {
+        for (char* x : q)
+            a.deallocate(x, bytes);
+    });
+    // Every extent is free now, so each of these arrays must reuse one.
+    Array<char*> reused{NoInit, num_extents};
+    for (char*& x : reused)
+    {
+        x = a.allocate(bytes);
+        fm_assert((uptr)x >= first_extent_start && (uptr)x + bytes <= last_extent_end);
+    }
+    check_buffers(reused, bytes);
+    run_threads<1>([&](u32) {
+        for (char* x : reused)
+            a.deallocate(x, bytes);
+    });
     p[0] = a.allocate(2 * bytes);
+    fm_assert((uptr)p[0] >= first_extent_start && (uptr)p[0] + 2 * bytes <= last_extent_end);
     write_pattern(p[0], 2 * bytes, 197);
     fm_assert(has_pattern(p[0], 2 * bytes, 197));
     a.deallocate(p[0], 2 * bytes);

@@ -1,7 +1,8 @@
 #include "slab-allocator-common.hpp"
 #include "compat/assert.hpp"
 #include "random/random.hpp"
-#include <cr/ArrayView.h>
+#include <algorithm>
+#include <cr/Array.h>
 #if fm_ASAN
 #include "compat/asan-allocator-interface.hpp"
 #include <sanitizer/asan_interface.h>
@@ -62,6 +63,24 @@ bool has_pattern(const char* p, u32 bytes, u32 serial)
         if (p[i] != (char)((serial_hash >> i % 8 * 8) + i * 7))
             return false;
     return true;
+}
+
+void check_buffers(ArrayView<char* const> buffers, u32 bytes, std::source_location location)
+{
+    Array<uptr> addresses{NoInit, buffers.size()};
+    for (u32 i = 0; i < buffers.size(); i++)
+    {
+        if (!buffers[i] || (uptr)buffers[i] % 16 != 0)
+            fm_abort("called from %s:%u: buffer %u at %p is null or not 16-byte aligned",
+                     location.file_name(), (unsigned)location.line(), i, (void*)buffers[i]);
+        addresses[i] = (uptr)buffers[i];
+    }
+    std::sort(addresses.begin(), addresses.end());
+    for (u32 i = 1; i < addresses.size(); i++)
+        if (addresses[i - 1] + bytes > addresses[i])
+            fm_abort("called from %s:%u: %u-byte buffers at %p and %p overlap",
+                     location.file_name(), (unsigned)location.line(), bytes,
+                     (void*)addresses[i - 1], (void*)addresses[i]);
 }
 
 void shuffle(ArrayView<u32> values, u64 seed)

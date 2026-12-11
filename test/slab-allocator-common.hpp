@@ -4,6 +4,7 @@
 #include "compat/stl/thread.hpp"
 #include <array>
 #include <latch>
+#include <source_location>
 
 namespace floormat::slab_test {
 
@@ -22,6 +23,8 @@ void write_stamp(stamped_12_byte_buffer& b, u32 serial);
 u32 read_stamp(const stamped_12_byte_buffer& b);
 void write_pattern(char* p, u32 bytes, u32 serial);
 bool has_pattern(const char* p, u32 bytes, u32 serial);
+void check_buffers(ArrayView<char* const> buffers, u32 bytes,
+                   std::source_location location = std::source_location::current());
 void shuffle(ArrayView<u32> values, u64 seed);
 void test_slab_global_std_allocator();
 

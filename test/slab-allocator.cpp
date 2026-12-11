@@ -108,19 +108,6 @@ bool is_page_committed(const void* p)
 #endif
 }
 
-void check_buffers(ArrayView<char* const> buffers, u32 bytes)
-{
-    Array<uptr> addresses{NoInit, buffers.size()};
-    for (u32 i = 0; i < buffers.size(); i++)
-    {
-        fm_assert(buffers[i] && (uptr)buffers[i] % 16 == 0);
-        addresses[i] = (uptr)buffers[i];
-    }
-    std::sort(addresses.begin(), addresses.end());
-    for (u32 i = 1; i < addresses.size(); i++)
-        fm_assert(addresses[i - 1] + bytes <= addresses[i]);
-}
-
 struct tag_size_classes;
 struct tag_ascending_order;
 struct tag_slab_boundary;
@@ -879,13 +866,21 @@ void test_deallocation_far_below_lowest_nonfull_slab()
     Array<char*> p{NoInit, n};
     for (char*& x : p)
         x = allocate_bytes(a);
-    a.deallocate(p[far_below]);
+    char* const freed_far_below = p[far_below], * const last_slab_free_buffer = p[n - 1] + 1024;
+    a.deallocate(freed_far_below);
     p[far_below] = allocate_bytes(a);
     char* const extra = allocate_bytes(a);
+    // Lock-free deallocations are merged when an allocation uses up a bitmap word.
+    if constexpr (Model == single_threaded)
+        fm_assert(p[far_below] == freed_far_below && extra == last_slab_free_buffer);
+    else
+        fm_assert(p[far_below] == last_slab_free_buffer && extra == freed_far_below);
     check_buffers(p, 1024);
     write_pattern(extra, 1024, 193);
-    a.deallocate(p[per_slab + 9]);
+    char* const freed_in_slab_1 = p[per_slab + 9];
+    a.deallocate(freed_in_slab_1);
     p[per_slab + 9] = allocate_bytes(a);
+    fm_assert(p[per_slab + 9] == freed_in_slab_1);
     check_buffers(p, 1024);
     fm_assert(has_pattern(extra, 1024, 193) && a.num_allocated_buffers() == n + 1);
     a.deallocate(extra);
@@ -1889,6 +1884,7 @@ void test_64_byte_pool_slab_after_48_byte_pool_slab()
     for (u32 i = 0; i < per_b_slab; i++)
     {
         q[i] = allocate_bytes(b);
+        fm_assert((uptr)q[i] % 64 == 0);
         write_pattern(q[i], 64, i);
     }
     check_buffers(q, 64);
@@ -2409,19 +2405,17 @@ void test_uncoalesced_array_extents_fitting_behind_list_head()
     // All on one uncoalesced list, and over 4096 bytes apart, so each extent fits only its own size.
     constexpr u32 sizes[] = {1005000, 1000000, 1010000};
     R r;
-    const slab::detail::arena& arena = r.arena();
     slab::std_allocator<char, R> a{&r};
     char* p[std::size(sizes)];
     for (u32 i = 0; i < std::size(sizes); i++)
         p[i] = a.allocate(sizes[i]);
     for (u32 i = 0; i < std::size(sizes); i++)
         a.deallocate(p[i], sizes[i]);
-    const u32 bump_offset = arena.bump_offset;
     char* q[std::size(sizes)];
     q[1] = a.allocate(sizes[1]);
     q[0] = a.allocate(sizes[0]);
     q[2] = a.allocate(sizes[2]);
-    fm_assert(arena.bump_offset == bump_offset);
+    fm_assert(q[0] == p[0] && q[1] == p[1] && q[2] == p[2]);
     for (u32 i = 0; i < std::size(sizes); i++)
         write_pattern(q[i], sizes[i], i + 1);
     for (u32 i = 0; i < std::size(sizes); i++)
