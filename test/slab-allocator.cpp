@@ -2502,9 +2502,11 @@ void test_emptied_slabs_reused_by_arrays()
     arrays[0] = r.template allocate_array<16>(slab_bytes);
     arrays[1] = r.template allocate_array<16>(slab_bytes);
     fm_assert(a.num_committed_slabs() == num_slabs - 2 && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().first_pool_needing_empty_slab_check == (u32)-1);
     empty_slab(9);
     arrays[2] = r.template allocate_array<16>(slab_bytes);
     fm_assert(a.num_committed_slabs() == num_slabs - 3 && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().first_pool_needing_empty_slab_check == (u32)-1);
     for (void* x : arrays)
         r.template deallocate_array<16>(x, slab_bytes);
     for (u32 i = 0; i < n; i++)

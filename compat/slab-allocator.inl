@@ -353,12 +353,15 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
             detail::push_pool_needing_empty_slab_check(s);
         else
         {
-            // Cleared before the merge and bitmap reads, so a flag set after them puts the pool back on the list.
-            (void)atomic_exchange(&s.needs_empty_slab_check, u8{0}, memory_order::acq_rel);
             if constexpr (Tunables.thread_model != thread_model::single_threaded)
                 detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
                     detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
                 });
+            // Cleared after the merge, so the slabs it empties, which this visit gives back, don't push the pool.
+            // A deallocate() that found the flag set after the merge didn't push the pool.
+            (void)atomic_exchange(&s.needs_empty_slab_check, u8{0}, memory_order::acq_rel);
+            if (atomic_load(&s.first_slab_to_merge, memory_order::relaxed) != (u32)-1)
+                detail::set_needs_empty_slab_check(s);
             detail::give_back_empty_slabs(pool->P, s, false);
             pool->mutex.unlock();
         }
