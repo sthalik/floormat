@@ -769,10 +769,6 @@ void register_large_heap_cases(const std::string& name)
     benchmark::RegisterBenchmark("Slab_VectorPushBack/single_threaded/n:8000",
                                  &Slab_VectorPushBack<slab_resource<slab::thread_model::single_threaded>, 8000>)
         ->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark(
-        "Slab_VectorPushBack/single_threaded/arrays_above_largest_slab:mapped/n:8000",
-        &Slab_VectorPushBack<slab_resource_with_arrays_mapped_above_largest_slab<single_threaded>, 8000>)
-        ->Unit(benchmark::kMicrosecond);
     register_vector_push_back_cases<slab_resource_with_arrays_mapped_above_largest_slab<single_threaded>>(
         "single_threaded/arrays_above_largest_slab:mapped");
     register_vector_push_back_cases<slab_resource_with_arrays_mapped_above_largest_slab<single_allocating_thread>>(
@@ -782,8 +778,6 @@ void register_large_heap_cases(const std::string& name)
     register_random_read_cases<slab_resource_with_superpages_from_arena_base<single_threaded>>(
         "single_threaded/superpages:from_arena_base");
     register_random_read_cases<slab_resource_without_superpages<single_threaded>>("single_threaded/superpages:off");
-    register_short_lived_vector_cases<slab_resource_without_pool_per_type<single_threaded>>(
-        "single_threaded/pool_per_type:off");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 4096>(
         "single_threaded/pool_per_type:off");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 262144>(
