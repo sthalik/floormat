@@ -704,6 +704,30 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 }
 
 template<typename Tag, tunables Tunables>
+u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
+{
+    [[maybe_unused]] const auto maintenance_lock = lock_maintenance();
+    [[maybe_unused]] const auto collision_check = check_thread_collision<true>();
+    u32 ret = atomic_load(&_num_allocated_large_buffers, memory_order::relaxed) +
+              atomic_load(&_arena.num_allocated_array_extents, memory_order::relaxed);
+    for_each_pool([&ret](pool_type* pool) {
+        if constexpr (!has_slabs)
+            ret += atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
+        else
+        {
+            pool->mutex.lock();
+            if (pool->P.is_deallocation_lock_free())
+                detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
+                    detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
+                });
+            ret += pool->s.num_allocated_buffers;
+            pool->mutex.unlock();
+        }
+    });
+    return ret;
+}
+
+template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has_slabs)
 {

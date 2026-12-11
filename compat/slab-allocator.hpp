@@ -455,6 +455,8 @@ public:
     // Under single_allocating_thread, these must not run concurrently with allocate() or allocate_array().
     // Each is exact only while no deallocate() is running.
     template<usize Size, usize Align, typename T = void> u32 num_allocated_buffers() noexcept;
+    // Returns the number of allocated buffers in all pools, array extents and large buffers included.
+    u32 num_allocated_buffers() noexcept;
     template<usize Size, usize Align, typename T = void> u32 num_committed_slabs() noexcept requires (has_slabs);
     u32 num_allocated_large_buffers() const noexcept;
     const detail::arena& arena() const noexcept;

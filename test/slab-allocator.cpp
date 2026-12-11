@@ -686,6 +686,7 @@ void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
         r.template deallocate<1, 1>(p[order[k]]);
         is_freed[order[k]] = true;
     }
+    fm_assert(r.num_allocated_buffers() == n - num_freed);
     fm_assert((r.template num_allocated_buffers<1, 1>() == n - num_freed));
     for (u32 i = 0; i < n; i++)
         if (is_freed[i])
@@ -1424,15 +1425,6 @@ void test_allocator_and_resource_share_pools()
     fm_assert(b.num_allocated_buffers() == 0);
 }
 
-// Sums 64 pools because a container's node size differs between standard libraries.
-template<typename R>
-u32 num_allocated_16_byte_aligned_buffers(R& r)
-{
-    return [&]<usize... I>(std::index_sequence<I...>) {
-        return (0u + ... + r.template num_allocated_buffers<(I + 1) * 16, 16>());
-    }(std::make_index_sequence<64>{});
-}
-
 struct alignas(16) key_value
 {
     u64 key, value;
@@ -1496,7 +1488,7 @@ void test_std_containers()
         std::list<key_value, allocator> list{allocator{&r}};
         for (u32 i = 0; i < n; i++)
             list.push_back({i * 7919, i});
-        fm_assert(Tunables.has_pool_per_type || num_allocated_16_byte_aligned_buffers(r) >= n);
+        fm_assert(r.num_allocated_buffers() >= n);
         list.remove_if([](const key_value& x) { return x.value % 3 == 0; });
         u32 num_left = 0;
         u64 previous = 0;
@@ -1508,12 +1500,12 @@ void test_std_containers()
         }
         fm_assert(num_left == n - (n + 2) / 3);
     }
-    fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
+    fm_assert(r.num_allocated_buffers() == 0);
     {
         std::deque<key_value, allocator> deque{allocator{&r}};
         for (u32 i = 0; i < n; i++)
             deque.push_back({i * 7919, i});
-        fm_assert(Tunables.has_pool_per_type || num_allocated_16_byte_aligned_buffers(r) > 0);
+        fm_assert(r.num_allocated_buffers() > 0);
         for (u32 i = 0; i < n / 2; i++)
             deque.pop_front();
         for (u32 i = 0; i < n; i++)
@@ -1524,7 +1516,7 @@ void test_std_containers()
         for (u32 i = n / 2; i < n; i++)
             fm_assert(deque[n / 2 + i].key == i * 7919 && deque[n / 2 + i].value == i);
     }
-    fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
+    fm_assert(r.num_allocated_buffers() == 0);
     {
         const slab::allocator<aligned_element, R> v{&r};
         std::vector<aligned_element, slab::std_allocator<aligned_element, R>> vector{
@@ -1537,7 +1529,7 @@ void test_std_containers()
         for (usize i = 0; i < 100; i++)
             fm_assert(vector[i].values[0] == i * 31 && vector[i].values[1] == i * 37);
     }
-    fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
+    fm_assert(r.num_allocated_buffers() == 0);
 }
 
 void test_destroying_after_lock_free_deallocation()
@@ -2688,7 +2680,7 @@ void test_vector_growth_keeping_elements()
         }
         fm_assert(num_reallocations >= 15);
     }
-    fm_assert(num_allocated_16_byte_aligned_buffers(r) == 0);
+    fm_assert(r.num_allocated_buffers() == 0);
 }
 
 template<slab::tunables Tunables>
