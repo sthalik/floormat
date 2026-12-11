@@ -753,13 +753,13 @@ const detail::pool_state* memory_resource<Tag, Tunables>::pool_state() const noe
 }
 
 template<typename T, typename Resource>
-void* allocator<T, Resource>::allocate() const noexcept
+void* allocator<T, Resource>::allocate() const noexcept requires (alignof(T) <= Resource::max_alignment)
 {
     return _resource->template allocate<sizeof(T), alignof(T), T>();
 }
 
 template<typename T, typename Resource>
-void allocator<T, Resource>::deallocate(void* p) const noexcept
+void allocator<T, Resource>::deallocate(void* p) const noexcept requires (alignof(T) <= Resource::max_alignment)
 {
     _resource->template deallocate<sizeof(T), alignof(T), T>(p);
 }
@@ -767,6 +767,7 @@ void allocator<T, Resource>::deallocate(void* p) const noexcept
 template<typename T, typename Resource>
 template<typename... Xs>
 T* allocator<T, Resource>::construct(Xs&&... xs) const noexcept(std::is_nothrow_constructible_v<T, Xs...>)
+    requires (alignof(T) <= Resource::max_alignment)
 {
     void* const p = allocate();
     T* ret;
@@ -786,6 +787,7 @@ template<typename T, typename Resource>
 template<typename... Xs>
 T* allocator<T, Resource>::construct_with_braces(Xs&&... xs) const
     noexcept(noexcept(::new (std::declval<void*>()) T{std::declval<Xs>()...}))
+    requires (alignof(T) <= Resource::max_alignment)
 {
     void* const p = allocate();
     T* ret;
@@ -803,6 +805,7 @@ T* allocator<T, Resource>::construct_with_braces(Xs&&... xs) const
 
 template<typename T, typename Resource>
 void allocator<T, Resource>::destroy(T* p) const noexcept(std::is_nothrow_destructible_v<T>)
+    requires (alignof(T) <= Resource::max_alignment)
 {
     if constexpr (std::is_nothrow_destructible_v<T>)
         destroy_at(p);
@@ -824,6 +827,7 @@ u32 allocator<T, Resource>::num_allocated_buffers() const noexcept
 
 template<typename T, typename Resource>
 u32 allocator<T, Resource>::num_committed_slabs() const noexcept
+    requires (Resource::tunables.buffer_source == buffer_source::slabs)
 {
     return _resource->template num_committed_slabs<sizeof(T), alignof(T), T>();
 }

@@ -55,6 +55,10 @@ template<typename R, usize Align>
 concept can_allocate_array = requires (R& r, usize bytes) { r.template allocate_array<Align>(bytes); };
 template<typename A, typename T>
 concept can_destroy = requires (const A& a, T* p) { a.destroy(p); };
+template<typename A>
+concept can_allocate_object = requires (const A& a) { a.allocate(); };
+template<typename A>
+concept can_count_committed_slabs = requires (const A& a) { a.num_committed_slabs(); };
 
 static_assert(LockC<slab::detail::null_mutex>);
 
@@ -238,6 +242,14 @@ struct alignas(4096) object_aligned_4096 { char bytes[4096]; };
 struct alignas(8192) object_aligned_8192 { char bytes[3 * 8192]; };
 struct alignas(8192) aligned_8_kib_object { char bytes[8192]; };
 struct alignas(8192) large_aligned_object { char bytes[65536 + 8192]; };
+static_assert(can_allocate_object<slab::allocator<object_aligned_8192, default_resource>>);
+
+#ifndef _WIN32
+// Clang and MSVC reject alignas above 8192 on Windows.
+struct alignas(16384) object_aligned_16384 { char bytes[16384]; };
+static_assert(!can_allocate_object<slab::allocator<object_aligned_16384, default_resource>>);
+static_assert(!can_destroy<slab::allocator<object_aligned_16384, default_resource>, object_aligned_16384>);
+#endif
 
 struct product_or_sum
 {
@@ -1543,6 +1555,7 @@ void test_alignment_above_4096()
 {
     using R = slab::memory_resource<tag_aligned_8_kib, without_guard_pages(single_threaded)>;
     static_assert(has_num_committed_slabs<R, 8192, 8192>);
+    static_assert(can_count_committed_slabs<slab::allocator<aligned_8_kib_object, R>>);
     R r;
     const slab::allocator<aligned_8_kib_object, R> a{&r};
     char* p[3];
@@ -1610,6 +1623,7 @@ void test_guard_pages_in_slab_allocator()
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::guard_pages, .has_pool_per_type = false};
     using R = slab::memory_resource<tag_guard_pages, tunables>;
     static_assert(!has_num_committed_slabs<R, 48, 16>);
+    static_assert(!can_count_committed_slabs<slab::allocator<test_object<40>, R>>);
     R r;
     const slab::allocator<test_object<40>, R> a{&r};
     const usize page = virtual_memory::page_size();
@@ -1682,6 +1696,7 @@ void test_operator_new_in_slab_allocator()
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::operator_new, .has_pool_per_type = false};
     using R = slab::memory_resource<tag_operator_new, tunables>;
     static_assert(!has_num_committed_slabs<R, 48, 16>);
+    static_assert(!can_count_committed_slabs<slab::allocator<test_object<40>, R>>);
     R r;
     const slab::allocator<test_object<40>, R> a{&r};
     char* const p = allocate_bytes(a);

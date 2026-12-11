@@ -506,20 +506,23 @@ class allocator
 public:
     explicit constexpr allocator(Resource* resource) noexcept;
 
-    [[nodiscard]] void* allocate() const noexcept;
-    void deallocate(void* p) const noexcept;
+    [[nodiscard]] void* allocate() const noexcept requires (alignof(T) <= Resource::max_alignment);
+    void deallocate(void* p) const noexcept requires (alignof(T) <= Resource::max_alignment);
 
     template<typename... Xs>
-    [[nodiscard]] T* construct(Xs&&... xs) const noexcept(std::is_nothrow_constructible_v<T, Xs...>);
+    [[nodiscard]] T* construct(Xs&&... xs) const noexcept(std::is_nothrow_constructible_v<T, Xs...>)
+        requires (alignof(T) <= Resource::max_alignment);
     template<typename... Xs>
     [[nodiscard]] T* construct_with_braces(Xs&&... xs) const
-        noexcept(noexcept(::new (std::declval<void*>()) T{std::declval<Xs>()...}));
-    void destroy(T* p) const noexcept(std::is_nothrow_destructible_v<T>);
+        noexcept(noexcept(::new (std::declval<void*>()) T{std::declval<Xs>()...}))
+        requires (alignof(T) <= Resource::max_alignment);
+    void destroy(T* p) const noexcept(std::is_nothrow_destructible_v<T>)
+        requires (alignof(T) <= Resource::max_alignment);
     template<typename U> void destroy(U*) const = delete;
 
     // Same constraints as memory_resource's.
     u32 num_allocated_buffers() const noexcept;
-    u32 num_committed_slabs() const noexcept;
+    u32 num_committed_slabs() const noexcept requires (Resource::tunables.buffer_source == buffer_source::slabs);
     Resource* resource() const noexcept;
 };
 
