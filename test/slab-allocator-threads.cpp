@@ -206,7 +206,7 @@ void test_merge_over_summary_words()
     using R = slab::memory_resource<tag_merge_over_summary_words, without_guard_pages(single_allocating_thread)>;
     R r;
     const slab::allocator<test_object<16>, R> a{&r};
-    constexpr u32 per_slab = 4096, n = 9 * per_slab;
+    constexpr u32 num_buffers_per_slab = 4096, n = 9 * num_buffers_per_slab;
     Array<char*> p{NoInit, n};
     for (u32 i = 0; i < n; i++)
     {
@@ -214,10 +214,10 @@ void test_merge_over_summary_words()
         write_pattern(p[i], 16, i);
     }
 
-    constexpr u32 num_slabs = n / per_slab, num_freed = n - num_slabs;
+    constexpr u32 num_slabs = n / num_buffers_per_slab, num_freed = n - num_slabs;
     Array<u32> order{NoInit, num_freed};
     for (u32 i = 0, k = 0; i < n; i++)
-        if (i % per_slab != 0)
+        if (i % num_buffers_per_slab != 0)
             order[k++] = i;
     shuffle(order, 0x5851f42d4c957f2d);
     for (u32 k = 0; k < num_freed / 2; k++)
@@ -228,26 +228,26 @@ void test_merge_over_summary_words()
     fm_assert(a.num_allocated_buffers() == num_slabs && a.num_committed_slabs() == num_slabs);
 
     for (u32 i = 0; i < n; i++)
-        if (i % per_slab != 0)
+        if (i % num_buffers_per_slab != 0)
         {
             p[i] = allocate_bytes(a);
             write_pattern(p[i], 16, n + i);
         }
     for (u32 i = 0; i < n; i++)
     {
-        fm_assert(has_pattern(p[i], 16, i % per_slab != 0 ? n + i : i));
+        fm_assert(has_pattern(p[i], 16, i % num_buffers_per_slab != 0 ? n + i : i));
         a.deallocate(p[i]);
     }
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
 }
 
-bool is_freed_by_merge_test(u32 i, u32 per_slab)
+bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
 {
-    const u32 slab = i / per_slab;
+    const u32 slab = i / num_buffers_per_slab;
     if (slab == 3 || slab == 7 || slab == 8 || slab == 12)
-        return i % per_slab != 0;
+        return i % num_buffers_per_slab != 0;
     else
-        return (slab == 0 || slab == 5 || slab == 10 || slab == 16) && i % per_slab == 4;
+        return (slab == 0 || slab == 5 || slab == 10 || slab == 16) && i % num_buffers_per_slab == 4;
 }
 
 void test_merge_over_shared_words()
@@ -256,7 +256,8 @@ void test_merge_over_shared_words()
     using R = slab::memory_resource<tag_merge_over_shared_words, without_guard_pages(single_allocating_thread)>;
     R r;
     const slab::allocator<T, R> a{&r};
-    constexpr u32 buffer_bytes = 7184, per_slab = 9, slab_bytes = 64656, num_slabs = 17, n = num_slabs * per_slab;
+    constexpr u32 buffer_bytes = 7184, num_buffers_per_slab = 9, slab_bytes = 64656, num_slabs = 17;
+    constexpr u32 n = num_slabs * num_buffers_per_slab;
     static_assert(sizeof(T) == 7172 && n == 153);
     static_assert(R::pool_constants<sizeof(T), alignof(T)>.buffer_bytes == buffer_bytes);
     static_assert(R::pool_constants<sizeof(T), alignof(T)>.slab_bytes == slab_bytes);
@@ -271,7 +272,7 @@ void test_merge_over_shared_words()
     u32 freed[n], order[n];
     u32 num_freed = 0;
     for (u32 i = 0; i < n; i++)
-        if (is_freed_by_merge_test(i, per_slab))
+        if (is_freed_by_merge_test(i, num_buffers_per_slab))
             freed[num_freed++] = i;
     fm_assert(num_freed == 36);
     for (u32 k = 0; k < num_freed; k++)
@@ -281,9 +282,9 @@ void test_merge_over_shared_words()
         a.deallocate(p[order[k]]);
 #if fm_ASAN
     for (u32 slab : {0u, 3u, 5u, 10u, 16u})
-        for (u32 i = slab * per_slab; i < (slab + 1) * per_slab; i++)
+        for (u32 i = slab * num_buffers_per_slab; i < (slab + 1) * num_buffers_per_slab; i++)
         {
-            fm_assert(is_poisoned(p[i] + 16) == is_freed_by_merge_test(i, per_slab));
+            fm_assert(is_poisoned(p[i] + 16) == is_freed_by_merge_test(i, num_buffers_per_slab));
             fm_assert(is_poisoned(p[i] + sizeof(T)) && is_poisoned(p[i] + buffer_bytes - 1));
         }
 #endif
@@ -301,7 +302,7 @@ void test_merge_over_shared_words()
     fm_assert(a.num_committed_slabs() == num_slabs);
     for (u32 i = 0; i < n; i++)
     {
-        fm_assert(has_pattern(p[i], sizeof(T), is_freed_by_merge_test(i, per_slab) ? n + i : i));
+        fm_assert(has_pattern(p[i], sizeof(T), is_freed_by_merge_test(i, num_buffers_per_slab) ? n + i : i));
         a.deallocate(p[i]);
     }
     fm_assert(a.num_allocated_buffers() == 0);
@@ -327,18 +328,18 @@ void test_live_bytes_with_deallocating_threads()
     using R = slab::memory_resource<tag_live_bytes_with_deallocating_threads, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_12_byte_buffer, R> a{&r};
-    constexpr u32 num_threads = 4, num_rounds = 800, buffers_per_round = 24;
+    constexpr u32 num_threads = 4, num_rounds = 800, num_buffers_per_round = 24;
     run_threads<num_threads>([&a](u32 t) {
-        stamped_12_byte_buffer* buffers[buffers_per_round];
+        stamped_12_byte_buffer* buffers[num_buffers_per_round];
         for (u32 k = 0; k < num_rounds; k++)
         {
-            const u32 serial = (t * num_rounds + k) * buffers_per_round;
-            for (u32 i = 0; i < buffers_per_round; i++)
+            const u32 serial = (t * num_rounds + k) * num_buffers_per_round;
+            for (u32 i = 0; i < num_buffers_per_round; i++)
             {
                 buffers[i] = a.construct();
                 write_stamp(*buffers[i], serial + i);
             }
-            for (u32 i = 0; i < buffers_per_round; i++)
+            for (u32 i = 0; i < num_buffers_per_round; i++)
             {
                 fm_assert(read_stamp(*buffers[i]) == serial + i);
                 a.destroy(buffers[i]);
@@ -353,9 +354,9 @@ void test_one_allocating_thread()
     using R = slab::memory_resource<tag_one_allocating_thread, without_guard_pages(single_allocating_thread)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
-    constexpr u32 count = 40000, num_deallocating_threads = 3, max_buffers_out = 256;
+    constexpr u32 num_buffers = 40000, num_deallocating_threads = 3, max_buffers_out = 256;
 
-    Array<u8> seen{ValueInit, count};
+    Array<u8> seen{ValueInit, num_buffers};
     volatile u32 num_buffers_out = 0;
     volatile u8 is_allocating_done = 0;
     ChaseLevBufferPool pool;
@@ -363,7 +364,7 @@ void test_one_allocating_thread()
 
     auto release = [&](stamped_buffer* b) {
         const u32 serial = read_stamp(*b);
-        fm_assert(serial < count);
+        fm_assert(serial < num_buffers);
         fm_assert(atomic_fetch_add(&seen[serial], u8{1}) == 0);
         a.destroy(b);
         atomic_fetch_sub(&num_buffers_out, 1u);
@@ -372,7 +373,7 @@ void test_one_allocating_thread()
     run_threads<num_deallocating_threads + 1>([&](u32 i) {
         if (i == 0)
         {
-            for (u32 serial = 0; serial < count; serial++)
+            for (u32 serial = 0; serial < num_buffers; serial++)
             {
                 while (atomic_load(&num_buffers_out) > max_buffers_out)
                     std::this_thread::yield();
@@ -399,7 +400,7 @@ void test_one_allocating_thread()
         }
     });
 
-    for (u32 i = 0; i < count; i++)
+    for (u32 i = 0; i < num_buffers; i++)
         fm_assert(seen[i] == 1);
     fm_assert(a.num_allocated_buffers() == 0);
 }
@@ -409,10 +410,11 @@ void test_multi_threaded()
     using R = slab::memory_resource<tag_multi_threaded, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
-    constexpr u32 num_threads = 4, rounds = 2000, per_round = 16, max_buffers_out = 64;
-    constexpr u32 per_thread = rounds * per_round, count = num_threads * per_thread;
+    constexpr u32 num_threads = 4, num_rounds = 2000, num_buffers_per_round = 16, max_buffers_out = 64;
+    constexpr u32 num_buffers_per_thread = num_rounds * num_buffers_per_round;
+    constexpr u32 num_buffers = num_threads * num_buffers_per_thread;
 
-    Array<u8> seen{ValueInit, count};
+    Array<u8> seen{ValueInit, num_buffers};
     volatile u32 num_buffers_out[num_threads] = {};
     volatile u8 is_done[num_threads] = {};
     ChaseLevBufferPool pool;
@@ -421,7 +423,7 @@ void test_multi_threaded()
 
     auto release = [&](stamped_buffer* b, u32 owner) {
         const u32 serial = read_stamp(*b);
-        fm_assert(serial / per_thread == owner);
+        fm_assert(serial / num_buffers_per_thread == owner);
         fm_assert(atomic_fetch_add(&seen[serial], u8{1}) == 0);
         a.destroy(b);
     };
@@ -440,17 +442,17 @@ void test_multi_threaded()
                 return false;
         };
 
-        for (u32 k = 0; k < rounds; k++)
+        for (u32 k = 0; k < num_rounds; k++)
         {
-            stamped_buffer* buffers[per_round];
-            for (u32 i = 0; i < per_round; i++)
+            stamped_buffer* buffers[num_buffers_per_round];
+            for (u32 i = 0; i < num_buffers_per_round; i++)
             {
                 buffers[i] = a.construct();
-                write_stamp(*buffers[i], t * per_thread + k * per_round + i);
+                write_stamp(*buffers[i], t * num_buffers_per_thread + k * num_buffers_per_round + i);
             }
-            for (u32 i = 0; i < per_round / 2; i++)
+            for (u32 i = 0; i < num_buffers_per_round / 2; i++)
                 release(buffers[i], t);
-            for (u32 i = per_round / 2; i < per_round; i++)
+            for (u32 i = num_buffers_per_round / 2; i < num_buffers_per_round; i++)
             {
                 atomic_fetch_add(&num_buffers_out[t], 1u);
                 own_queue.push(buffers[i]);
@@ -470,7 +472,7 @@ void test_multi_threaded()
         }
     });
 
-    for (u32 i = 0; i < count; i++)
+    for (u32 i = 0; i < num_buffers; i++)
         fm_assert(seen[i] == 1);
     fm_assert(a.num_allocated_buffers() == 0);
 }
@@ -490,10 +492,11 @@ void test_deallocating_while_allocating()
                                     with_8_kib_slabs(Model, IsEmptySlabGivenBack)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
-    constexpr u32 num_deallocating_threads = 3, per_thread = 4096, count = num_deallocating_threads * per_thread;
+    constexpr u32 num_deallocating_threads = 3, num_buffers_per_thread = 4096;
+    constexpr u32 num_buffers = num_deallocating_threads * num_buffers_per_thread;
 
-    Array<stamped_buffer*> old_buffers{NoInit, count}, new_buffers{NoInit, count};
-    for (u32 i = 0; i < count; i++)
+    Array<stamped_buffer*> old_buffers{NoInit, num_buffers}, new_buffers{NoInit, num_buffers};
+    for (u32 i = 0; i < num_buffers; i++)
     {
         old_buffers[i] = a.construct();
         write_stamp(*old_buffers[i], i);
@@ -501,24 +504,24 @@ void test_deallocating_while_allocating()
     run_threads<num_deallocating_threads + 1>([&](u32 t) {
         if (t == 0)
         {
-            for (u32 i = 0; i < count; i++)
+            for (u32 i = 0; i < num_buffers; i++)
             {
                 new_buffers[i] = a.construct();
-                write_stamp(*new_buffers[i], count + i);
+                write_stamp(*new_buffers[i], num_buffers + i);
             }
         }
         else
         {
-            for (u32 i = (t - 1) * per_thread; i < t * per_thread; i++)
+            for (u32 i = (t - 1) * num_buffers_per_thread; i < t * num_buffers_per_thread; i++)
             {
                 fm_assert(read_stamp(*old_buffers[i]) == i);
                 a.destroy(old_buffers[i]);
             }
         }
     });
-    for (u32 i = 0; i < count; i++)
+    for (u32 i = 0; i < num_buffers; i++)
     {
-        fm_assert(read_stamp(*new_buffers[i]) == count + i);
+        fm_assert(read_stamp(*new_buffers[i]) == num_buffers + i);
         a.destroy(new_buffers[i]);
     }
     fm_assert(a.num_allocated_buffers() == 0);
@@ -526,16 +529,16 @@ void test_deallocating_while_allocating()
 
 void test_guard_pages_with_deallocating_threads()
 {
-    constexpr u32 num_threads = 4, count = 1024;
+    constexpr u32 num_threads = 4, num_buffers = 1024;
     constexpr slab::tunables tunables{.thread_model = single_allocating_thread,
                                      .buffer_source = slab::buffer_source::guard_pages};
     using R = slab::memory_resource<tag_guard_pages_with_deallocating_threads, tunables>;
     R r;
-    char* p[count];
-    for (u32 i = 0; i < count; i++)
+    char* p[num_buffers];
+    for (u32 i = 0; i < num_buffers; i++)
         p[i] = static_cast<char*>(r.allocate<64, 8>());
     run_threads<num_threads>([&](u32 t) {
-        for (u32 i = t; i < count; i += num_threads)
+        for (u32 i = t; i < num_buffers; i += num_threads)
             r.deallocate<64, 8>(p[i]);
     });
     fm_assert(r.num_allocated_buffers<64, 8>() == 0);
@@ -548,13 +551,13 @@ void test_slab_given_back_in_merge()
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<test_object<48>, R> b{&r};
-    constexpr u32 per_slab = 64, n = 3 * per_slab;
+    constexpr u32 num_buffers_per_slab = 64, n = 3 * num_buffers_per_slab;
     char* p[n];
     for (u32 i = 0; i < n; i++)
         p[i] = allocate_bytes(a);
     const u32 bump_offset = r.arena().bump_offset;
     run_threads<1>([&](u32) {
-        for (u32 i = per_slab; i < n; i++)
+        for (u32 i = num_buffers_per_slab; i < n; i++)
             a.deallocate(p[i]);
     });
     fm_assert(a.num_committed_slabs() == 2);
@@ -563,7 +566,7 @@ void test_slab_given_back_in_merge()
     write_pattern(q, 48, 193);
     fm_assert(has_pattern(q, 48, 193));
     b.deallocate(q);
-    for (u32 i = 0; i < per_slab; i++)
+    for (u32 i = 0; i < num_buffers_per_slab; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
@@ -757,11 +760,11 @@ void test_slab_emptied_after_give_back()
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<tag_slab_emptied_after_give_back, tunables>;
-    constexpr u32 per_slab = 64, slab_bytes = 65536;
+    constexpr u32 num_buffers_per_slab = 64, slab_bytes = 65536;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<test_object<2048>, R> b{&r};
-    char* p[per_slab];
+    char* p[num_buffers_per_slab];
     for (char*& x : p)
         x = allocate_bytes(a);
     buffer_freed_after_give_back = allocate_bytes(b);
@@ -831,20 +834,21 @@ void test_threads_creating_and_reclaiming_slabs()
                                       .max_array_extent_bytes = 32 << 20,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<tag_threads_creating_and_reclaiming_slabs, tunables>;
-    constexpr u32 num_allocating_threads = 4, per_thread = 128, n = num_allocating_threads * per_thread;
+    constexpr u32 num_allocating_threads = 4, num_buffers_per_thread = 128;
+    constexpr u32 n = num_allocating_threads * num_buffers_per_thread;
     R r;
     const slab::allocator<test_object<40960>, R> a{&r};
     Array<char*> old_buffers{NoInit, n}, new_buffers{NoInit, n};
     run_threads<num_allocating_threads>([&](u32 t) {
-        for (u32 i = t * per_thread; i < (t + 1) * per_thread; i++)
+        for (u32 i = t * num_buffers_per_thread; i < (t + 1) * num_buffers_per_thread; i++)
         {
             old_buffers[i] = allocate_bytes(a);
             write_pattern(old_buffers[i], 40960, i);
         }
     });
     run_threads<2 * num_allocating_threads>([&](u32 t) {
-        const u32 from = (t % num_allocating_threads) * per_thread;
-        for (u32 i = from; i < from + per_thread; i++)
+        const u32 from = (t % num_allocating_threads) * num_buffers_per_thread;
+        for (u32 i = from; i < from + num_buffers_per_thread; i++)
             if (t < num_allocating_threads)
             {
                 new_buffers[i] = allocate_bytes(a);
@@ -871,7 +875,7 @@ void test_concurrent_reclamation()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<tag_concurrent_reclamation, tunables>;
-    constexpr u32 num_allocating_threads = 2, buffers_per_thread = 97, num_trimming_threads = 2;
+    constexpr u32 num_allocating_threads = 2, num_buffers_per_thread = 97, num_trimming_threads = 2;
     constexpr u32 object_bytes = 40960, small_bytes = 64, array_bytes = 65584;
     struct test_buffers
     {
@@ -902,7 +906,7 @@ void test_concurrent_reclamation()
         r.deallocate_array<4096>(b.array, array_bytes);
     };
     const std::array retained_buffers{allocate_buffers(1009), allocate_buffers(2003)};
-    std::array<test_buffers, num_allocating_threads * buffers_per_thread> old_buffers, new_buffers;
+    std::array<test_buffers, num_allocating_threads * num_buffers_per_thread> old_buffers, new_buffers;
     for (u32 i = 0; i < old_buffers.size(); i++)
         old_buffers[i] = allocate_buffers(i);
     for (u32 round = 0; round < 3; round++)
@@ -913,9 +917,9 @@ void test_concurrent_reclamation()
             {
                 if (t < 2 * num_allocating_threads)
                 {
-                    const u32 first = (t % num_allocating_threads) * buffers_per_thread;
-                    const u32 from = first + (half ? buffers_per_thread / 2 : 0);
-                    const u32 to = first + (half ? buffers_per_thread : buffers_per_thread / 2);
+                    const u32 first = (t % num_allocating_threads) * num_buffers_per_thread;
+                    const u32 from = first + (half ? num_buffers_per_thread / 2 : 0);
+                    const u32 to = first + (half ? num_buffers_per_thread : num_buffers_per_thread / 2);
                     for (u32 i = from; i < to; i++)
                         if (t < num_allocating_threads)
                             new_buffers[i] = allocate_buffers((round + 1) * (u32)old_buffers.size() + i);
@@ -1062,23 +1066,23 @@ const std::array<u32, 6>& sparse_pool_type_indexes()
     static const std::array<u32, 6> indexes = [] {
         using R = slab::memory_resource<tag_sparse_pool_pointers,
                                         with_2_mib_slab_limit(single_threaded, slab::buffer_source::slabs)>;
-        constexpr u32 pointers_per_page = 4096 / sizeof(uptr);
+        constexpr u32 num_pool_pointers_per_page = 4096 / sizeof(uptr);
         auto assign_index = []<u32 K>() {
             return slab::detail::find_or_assign_pool_per_type_index(slab::detail::pool_per_type_index<sparse_pool_object<K>>);
         };
         std::array<u32, 6> ret;
         ret[0] = assign_index.template operator()<0>();
-        for (u32 n = 0; n < 2 * pointers_per_page; n++)
+        for (u32 n = 0; n < 2 * num_pool_pointers_per_page; n++)
         {
             u32 unused = (u32)-1;
             slab::detail::find_or_assign_pool_per_type_index(unused);
         }
         ret[1] = assign_index.template operator()<1>();
-        for (u32 n = 0; n < pointers_per_page; n++)
+        for (u32 n = 0; n < num_pool_pointers_per_page; n++)
         {
             u32 unused = (u32)-1;
             const u32 i = slab::detail::find_or_assign_pool_per_type_index(unused);
-            if ((R::num_size_classes + i + 2) % pointers_per_page == 0)
+            if ((R::num_size_classes + i + 2) % num_pool_pointers_per_page == 0)
                 break;
         }
         ret[2] = assign_index.template operator()<2>();

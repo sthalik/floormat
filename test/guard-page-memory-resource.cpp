@@ -50,10 +50,10 @@ bool is_unmapped(const void* p)
     mach_vm_address_t addr = (uptr)p;
     mach_vm_size_t size;
     vm_region_basic_info_data_64_t info;
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_msg_type_number_t info_count = VM_REGION_BASIC_INFO_COUNT_64;
     mach_port_t object = MACH_PORT_NULL;
     const auto ret = mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
-                                    (vm_region_info_t)&info, &count, &object);
+                                    (vm_region_info_t)&info, &info_count, &object);
     if (object != MACH_PORT_NULL)
         fm_assert(mach_port_deallocate(mach_task_self(), object) == KERN_SUCCESS);
     fm_assert(ret == KERN_SUCCESS || ret == KERN_INVALID_ADDRESS);
@@ -179,24 +179,24 @@ void test_two_live_buffers()
 
 void test_many_buffers()
 {
-    constexpr u32 count = 2000;
+    constexpr u32 num_buffers = 2000;
     guard_page_memory_resource r;
-    char* p[count];
+    char* p[num_buffers];
     auto size_of = [](u32 i) { return (usize)(1 + i * 37 % 5003); };
     auto alignment_of = [](u32 i) { return usize{1} << i % 14; };
     for (u32 round = 0; round < 2; round++)
     {
-        for (u32 i = 0; i < count; i++)
+        for (u32 i = 0; i < num_buffers; i++)
         {
             p[i] = static_cast<char*>(r.allocate(size_of(i), alignment_of(i)));
             fm_assert((uptr)p[i] % alignment_of(i) == 0);
             p[i][0] = (char)(i + round);
             p[i][size_of(i) - 1] = (char)(i * 3 + round);
         }
-        fm_assert(r.num_allocated_buffers() == count);
-        for (u32 k = 0; k < count; k++)
+        fm_assert(r.num_allocated_buffers() == num_buffers);
+        for (u32 k = 0; k < num_buffers; k++)
         {
-            const u32 i = k * 7919 % count;
+            const u32 i = k * 7919 % num_buffers;
             fm_assert(p[i][0] == (char)(i + round) && p[i][size_of(i) - 1] == (char)(i * 3 + round));
             r.deallocate(p[i], size_of(i), alignment_of(i));
         }
@@ -206,10 +206,10 @@ void test_many_buffers()
 
 void test_two_objects_in_turn()
 {
-    constexpr u32 count = 100;
+    constexpr u32 num_rounds = 100;
     guard_page_memory_resource r1, r2;
     u32 num_same_address = 0;
-    for (u32 i = 0; i < count; i++)
+    for (u32 i = 0; i < num_rounds; i++)
     {
         void* const a = r1.allocate(64, 16);
         r1.deallocate(a, 64, 16);
@@ -218,28 +218,28 @@ void test_two_objects_in_turn()
         num_same_address += a == b;
     }
     // On 32-bit, both objects get one address by chance. Generators seeded alike would give it every time.
-    fm_assert(num_same_address < count / 2);
+    fm_assert(num_same_address < num_rounds / 2);
     fm_assert(r1.num_allocated_buffers() == 0 && r2.num_allocated_buffers() == 0);
 }
 
 void test_allocating_threads()
 {
-    constexpr u32 num_threads = 4, count = 256;
+    constexpr u32 num_threads = 4, num_buffers_per_thread = 256;
     guard_page_memory_resource r;
     std::latch start_gun{num_threads};
     std::array<std::thread, num_threads> threads;
     for (u32 t = 0; t < num_threads; t++)
         threads[t] = std::thread{[&, t] {
             start_gun.arrive_and_wait();
-            char* p[count];
-            for (u32 i = 0; i < count; i++)
+            char* p[num_buffers_per_thread];
+            for (u32 i = 0; i < num_buffers_per_thread; i++)
             {
                 p[i] = static_cast<char*>(r.allocate(48, 16));
-                p[i][47] = (char)(t * count + i);
+                p[i][47] = (char)(t * num_buffers_per_thread + i);
             }
-            for (u32 i = 0; i < count; i++)
+            for (u32 i = 0; i < num_buffers_per_thread; i++)
             {
-                fm_assert(p[i][47] == (char)(t * count + i));
+                fm_assert(p[i][47] == (char)(t * num_buffers_per_thread + i));
                 r.deallocate(p[i], 48, 16);
             }
         }};
