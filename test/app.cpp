@@ -131,6 +131,7 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_atomic),
     FM_TEST(test_atomic_wait),
     FM_TEST(test_chase_lev_deque),
+    FM_TEST(test_guard_page_memory_resource_threads),
     FM_TEST(test_slab_allocator_threads),
 #ifndef FM_NO_DEBUG3
     FM_XFAIL_TEST(test_slab_two_threads_allocating_single_threaded),

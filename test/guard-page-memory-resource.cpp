@@ -287,9 +287,13 @@ void Test::test_guard_page_memory_resource()
     test_two_live_buffers();
     test_many_buffers();
     test_two_objects_in_turn();
-    test_allocating_threads();
     //test_deallocating_twice_after_address_reuse(); // expected to abort
     //test_deallocating_with_wrong_size(); // expected to abort
+}
+
+void Test::test_guard_page_memory_resource_threads()
+{
+    test_allocating_threads();
 }
 
 } // namespace floormat

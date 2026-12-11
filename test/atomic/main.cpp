@@ -62,6 +62,7 @@ int main()
     run("atomic_wait", floormat::Test::test_atomic_wait);
     run("chase_lev_deque", floormat::Test::test_chase_lev_deque);
     run("event_count", floormat::Test::test_event_count);
+    run("guard_page_memory_resource_threads", floormat::Test::test_guard_page_memory_resource_threads);
     run("slab_allocator_threads", floormat::Test::test_slab_allocator_threads);
     run("thread_pool", floormat::Test::test_thread_pool);
 }
