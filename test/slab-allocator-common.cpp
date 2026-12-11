@@ -1,5 +1,6 @@
 #include "slab-allocator-common.hpp"
 #include "compat/assert.hpp"
+#include "random/random.hpp"
 #include <cr/ArrayView.h>
 #if fm_ASAN
 #include "compat/asan-allocator-interface.hpp"
@@ -49,14 +50,16 @@ u32 read_stamp(const stamped_12_byte_buffer& b)
 
 void write_pattern(char* p, u32 bytes, u32 serial)
 {
+    const u64 serial_hash = Random::mix(serial);
     for (u32 i = 0; i < bytes; i++)
-        p[i] = (char)(serial * 131 + i * 7);
+        p[i] = (char)((serial_hash >> i % 8 * 8) + i * 7);
 }
 
 bool has_pattern(const char* p, u32 bytes, u32 serial)
 {
+    const u64 serial_hash = Random::mix(serial);
     for (u32 i = 0; i < bytes; i++)
-        if (p[i] != (char)(serial * 131 + i * 7))
+        if (p[i] != (char)((serial_hash >> i % 8 * 8) + i * 7))
             return false;
     return true;
 }
