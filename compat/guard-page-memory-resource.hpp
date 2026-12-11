@@ -14,6 +14,7 @@ class guard_page_memory_resource final
     // Created at the first allocate(), so the constructor stays constexpr.
     impl* _impl = nullptr;
     mutable Spinlock _lock;
+    u32 _num_allocated_buffers = 0;
 
 public:
     static constexpr usize max_alignment = 8192;
@@ -25,7 +26,8 @@ public:
 
     // alignment must be a power of two, at most max_alignment.
     [[nodiscard]] void* allocate(usize bytes, usize alignment) noexcept;
-    // Aborts unless p is a live buffer of this object, allocated with the same bytes and alignment.
+    // p must be a live buffer. Aborts when another object allocated it,
+    // or when bytes or alignment differ from what allocate() got.
     void deallocate(void* p, usize bytes, usize alignment) noexcept;
     u32 num_allocated_buffers() const noexcept;
 };

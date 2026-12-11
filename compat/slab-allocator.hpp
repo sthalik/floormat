@@ -324,6 +324,7 @@ public:
 };
 #endif
 struct no_thread_collision_check {};
+struct no_guard_page_memory_resource {};
 
 constexpr inline u32 max_pool_per_type_indexes = 1 << 16;
 template<typename T> inline u32 pool_per_type_index = (u32)-1;
@@ -385,7 +386,9 @@ class memory_resource final
                                                  (Tunables.has_pool_per_type ? detail::max_pool_per_type_indexes : 0) +
                                                  pool_pointers_per_page * 64 - 1) / (pool_pointers_per_page * 64)] = {};
     // Serves every request when Tunables.buffer_source is guard_pages.
-    guard_page_memory_resource _guard_page_resource;
+    [[fm_no_unique_address]] std::conditional_t<Tunables.buffer_source == buffer_source::guard_pages,
+                                            guard_page_memory_resource, detail::no_guard_page_memory_resource>
+        _guard_page_resource;
     u32 _num_allocated_large_buffers = 0;
 #ifndef FM_NO_DEBUG3
     // i386 SysV aligns a u64 member to 4 bytes, and 64-bit atomics need 8.

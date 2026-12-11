@@ -30,6 +30,8 @@ namespace floormat {
 namespace {
 
 constexpr usize max_alignment = guard_page_memory_resource::max_alignment;
+// The resource keeps each buffer's size, alignment and owner in the bytes before it.
+constexpr usize header_bytes = 16;
 static_assert(!std::is_base_of_v<std::pmr::memory_resource, guard_page_memory_resource>);
 
 usize round_up(usize x, usize alignment) { return (x + alignment - 1) & ~(alignment - 1); }
@@ -104,7 +106,7 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
     fm_assert(!is_unmapped(pages_end) && !is_readable(pages_end));
 #endif
 #if fm_ASAN
-    fm_assert(!__asan_region_is_poisoned(p, size));
+    fm_assert(!__asan_region_is_poisoned(p, size) && is_poisoned(p - header_bytes));
     char* const granule_start = p - (uptr)p % 8;
     if (granule_start > pages_start)
         fm_assert(is_poisoned(pages_start) && is_poisoned(granule_start - 1));
@@ -116,9 +118,10 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
     for (usize i = 0; i < size; i++)
         fm_assert(p[i] == (char)(i * 31 + alignment));
     r.deallocate(p, size, alignment);
-    fm_assert(is_unmapped(p) && is_unmapped(end - 1) && is_unmapped(pages_end));
+    fm_assert(is_unmapped(p - header_bytes) && is_unmapped(p) && is_unmapped(end - 1) && is_unmapped(pages_end));
 #if fm_ASAN
-    fm_assert(!__asan_region_is_poisoned(pages_start, (usize)(pages_end - pages_start)));
+    char* const first = p - header_bytes < pages_start ? p - header_bytes : pages_start;
+    fm_assert(!__asan_region_is_poisoned(first, (usize)(pages_end - first)));
 #endif
 }
 
@@ -135,6 +138,20 @@ void test_alignments_and_sizes()
     void* const p = r.allocate(0, 16);
     fm_assert(p && (uptr)p % 16 == 0 && r.num_allocated_buffers() == 1);
     r.deallocate(p, 0, 16);
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
+void test_buffer_offsets_in_pages()
+{
+    const usize page = virtual_memory::page_size();
+    guard_page_memory_resource r;
+    // The buffers start 0, 8, 15, 16 and 0 bytes into their pages. Only the fourth has room for the header there.
+    test_buffer_placement(r, 3 * page, 16);
+    test_buffer_placement(r, page - 8, 8);
+    test_buffer_placement(r, 2 * page - 15, 1);
+    test_buffer_placement(r, page - 16, 16);
+    if (max_alignment > page)
+        test_buffer_placement(r, max_alignment + 1, max_alignment);
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
@@ -267,6 +284,7 @@ void Test::test_guard_page_writing_past_buffer_end()
 void Test::test_guard_page_memory_resource()
 {
     test_alignments_and_sizes();
+    test_buffer_offsets_in_pages();
     test_two_live_buffers();
     test_many_buffers();
     test_two_objects_in_turn();

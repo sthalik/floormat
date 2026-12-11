@@ -5,7 +5,7 @@
 #include "random/chacha.hpp"
 #include <cr/StringView.h>
 #include <bit>
-#include <gtl/phmap.hpp>
+#include <cstring>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -63,11 +63,20 @@ constexpr int fixed_noreplace_flags = 0;
 
 usize round_up(usize x, usize alignment) { return (x + alignment - 1) & ~(alignment - 1); }
 
+// The 16 bytes before each buffer. ASan sees them as poisoned outside allocate() and deallocate().
+struct buffer_header
+{
+    u64 owner_xor_cookie;
+    u64 bytes : 58, alignment_shift : 6;
+};
+static_assert(sizeof(buffer_header) == 16);
+
 struct mapping_layout
 {
     mapping_layout(usize bytes, usize alignment);
 
-    // The mapping's first read_write_bytes hold the buffer. The rest of its mapping_bytes is inaccessible.
+    // The mapping's first read_write_bytes hold the buffer and its header.
+    // The rest of its mapping_bytes is inaccessible.
     usize mapping_bytes, read_write_bytes, start_alignment, buffer_offset;
 };
 
@@ -78,14 +87,17 @@ mapping_layout::mapping_layout(usize bytes, usize alignment)
     const usize page = virtual_memory::page_size();
     const usize page_bytes = alignment > page ? alignment : page;
     bytes += !bytes;
-    read_write_bytes = round_up(bytes, page_bytes);
+    const usize buffer_page_bytes = round_up(bytes, page_bytes);
+    const usize offset_from_page_start = buffer_page_bytes - round_up(bytes, alignment);
+    const usize header_page_bytes = offset_from_page_start < sizeof(buffer_header) ? page_bytes : 0;
+    read_write_bytes = header_page_bytes + buffer_page_bytes;
     mapping_bytes = read_write_bytes + page;
 #ifdef _WIN32
     start_alignment = page_bytes > allocation_granularity ? page_bytes : allocation_granularity;
 #else
     start_alignment = page_bytes;
 #endif
-    buffer_offset = read_write_bytes - round_up(bytes, alignment);
+    buffer_offset = header_page_bytes + offset_from_page_start;
 }
 
 [[noreturn]] void abort_with_os_error(const char* what, usize bytes)
@@ -185,27 +197,26 @@ template<typename F> char* map_at_random_address(const mapping_layout& L, F&& ne
 #endif
 }
 
-struct buffer_layout { usize bytes, alignment; };
-
 } // namespace
 
 struct guard_page_memory_resource::impl
 {
-    gtl::flat_hash_map<uptr, buffer_layout> live_buffers;
     // Seeded from the OS, so addresses differ between processes.
     Random::ChaCha::csprng rng;
+    // An earlier object at this address had another cookie, so its headers don't match.
+    u64 cookie = rng.next();
 };
 
 guard_page_memory_resource::~guard_page_memory_resource() noexcept
 {
-    fm_assert(!_impl || _impl->live_buffers.empty());
+    fm_assert(num_allocated_buffers() == 0);
     delete _impl;
 }
 
 u32 guard_page_memory_resource::num_allocated_buffers() const noexcept
 {
     _lock.lock();
-    const u32 num = _impl ? (u32)_impl->live_buffers.size() : 0;
+    const u32 num = _num_allocated_buffers;
     _lock.unlock();
     return num;
 }
@@ -222,36 +233,37 @@ void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcep
         return value;
     });
     char* const p = start + L.buffer_offset;
+    const buffer_header h{(u64)(uptr)this ^ _impl->cookie, bytes, (u64)std::countr_zero(alignment)};
+#if fm_ASAN
+    __asan_unpoison_memory_region(p - sizeof h, sizeof h);
+#endif
+    std::memcpy(p - sizeof h, &h, sizeof h);
 #if fm_ASAN
     __asan_poison_memory_region(start, L.read_write_bytes);
     __asan_unpoison_memory_region(p, bytes);
 #endif
     _lock.lock();
-    const bool is_inserted = _impl->live_buffers.try_emplace((uptr)p, buffer_layout{bytes, alignment}).second;
+    _num_allocated_buffers++;
     _lock.unlock();
-    fm_assert(is_inserted);
     return p;
 }
 
 void guard_page_memory_resource::deallocate(void* p, usize bytes, usize alignment) noexcept
 {
-    // A deallocated buffer's address may belong to another mapping by now, so only this map tells it apart.
-    buffer_layout allocated{0, 0};
-    _lock.lock();
-    if (_impl)
-    {
-        if (const auto it = _impl->live_buffers.find((uptr)p); it != _impl->live_buffers.end())
-        {
-            allocated = it->second;
-            _impl->live_buffers.erase(it);
-        }
-    }
-    _lock.unlock();
-    if (!allocated.alignment) [[unlikely]]
+    buffer_header h;
+    char* const header = static_cast<char*>(p) - sizeof h;
+#if fm_ASAN
+    __asan_unpoison_memory_region(header, sizeof h);
+#endif
+    std::memcpy(&h, header, sizeof h);
+    if (!_impl || h.owner_xor_cookie != ((u64)(uptr)this ^ _impl->cookie)) [[unlikely]]
         fm_abort("guard_page_memory_resource: %p is no live buffer of this object", p);
-    else if (allocated.bytes != bytes || allocated.alignment != alignment) [[unlikely]]
+    else if (h.bytes != bytes || usize{1} << h.alignment_shift != alignment) [[unlikely]]
         fm_abort("guard_page_memory_resource: the buffer at %p has %zu bytes aligned to %zu, deallocated as %zu "
-                 "aligned to %zu", p, allocated.bytes, allocated.alignment, bytes, alignment);
+                 "aligned to %zu", p, (usize)h.bytes, usize{1} << h.alignment_shift, bytes, alignment);
+    _lock.lock();
+    _num_allocated_buffers--;
+    _lock.unlock();
     const mapping_layout L{bytes, alignment};
     char* const start = static_cast<char*>(p) - L.buffer_offset;
 #ifdef _WIN32
