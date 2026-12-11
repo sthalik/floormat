@@ -249,7 +249,7 @@ struct alignas(hardware_destructive_interference_size) pool_state
     // Bit k of level 0 is set when slab k went back to the arena and index k names no slab.
     u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs, or was kept then.
-    // The slab may have lost a buffer or gone back to the arena since.
+    // The slab may have lost a buffer since.
     u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     // Bytes of the slabs in emptied_slab_bitmap, counted only without is_empty_slab_given_back.
     u64 emptied_slab_bytes = 0;
@@ -422,7 +422,7 @@ public:
         num_size_classes + (Tunables.has_pool_per_type ? detail::max_pool_per_type_indexes : 0);
 
     // Returns the size class of size bytes at alignment, a power of two up to max_alignment,
-    // or (u32)-1 when such a request gets a large buffer.
+    // or (u32)-1 when size rounded up to a multiple of 16 and of alignment exceeds Tunables.max_slab_bytes.
     static constexpr u32 size_class_index(usize size, usize alignment);
     // Returns size_class_index(detail::array_size_class_bytes(bytes, Align), Align).
     // The bytes must be at most detail::max_array_size_class_bytes.

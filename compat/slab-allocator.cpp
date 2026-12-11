@@ -381,26 +381,28 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s, bool needs_de
     u64* const* const levels = s.emptied_slab_bitmap;
     const u32 num_levels = P.num_given_back_slab_bitmap_levels;
     s.emptied_slab_bytes = 0;
-    // The top level's page is committed once a slab has emptied.
-    if (is_slab_bitmap_page_committed(s, levels[num_levels - 1]))
-        call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
-            constexpr u32 NumWords = decltype(num_words)::value;
-            const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
-            u32 kept = (u32)-1;
-            for (u32 k; (k = find_lowest_set_bit(levels, num_levels)) != (u32)-1; )
+    // create_slab() commits the top level's page, and a pool gets here only after creating a slab.
+    fm_debug3_assert(is_slab_bitmap_page_committed(s, levels[num_levels - 1]));
+    call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
+        constexpr u32 NumWords = decltype(num_words)::value;
+        const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
+        u32 kept = (u32)-1;
+        for (u32 k; (k = find_lowest_set_bit(levels, num_levels)) != (u32)-1; )
+        {
+            clear_bit_with_summaries(levels, num_levels, k);
+            // give_back_slab() clears the emptied bit, so slab k hasn't gone back to the arena.
+            fm_debug3_assert(F[k].first_buffer_offset != (u32)-1);
+            if (is_slab_empty<NumWords>(P, F[k], k))
             {
-                clear_bit_with_summaries(levels, num_levels, k);
-                if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k], k))
-                {
-                    if (needs_decommitting && kept == (u32)-1)
-                        kept = k;
-                    else
-                        give_back_slab<NumWords>(P, s, k, needs_decommitting);
-                }
+                if (needs_decommitting && kept == (u32)-1)
+                    kept = k;
+                else
+                    give_back_slab<NumWords>(P, s, k, needs_decommitting);
             }
-            if (kept != (u32)-1)
-                add_to_emptied_slab_bitmap(P, s, kept);
-        });
+        }
+        if (kept != (u32)-1)
+            add_to_emptied_slab_bitmap(P, s, kept);
+    });
 }
 
 void give_back_and_decommit_empty_slabs(const pool_constants& P, pool_state& s, Spinlock* mutex)
