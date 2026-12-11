@@ -51,6 +51,8 @@ template<typename R, usize Size, usize Align>
 concept has_num_committed_slabs = requires (R& r) { r.template num_committed_slabs<Size, Align>(); };
 template<typename R, usize Size, usize Align>
 concept can_allocate = requires (R& r) { r.template allocate<Size, Align>(); };
+template<typename R, usize Align>
+concept can_allocate_array = requires (R& r, usize bytes) { r.template allocate_array<Align>(bytes); };
 template<typename A, typename T>
 concept can_destroy = requires (const A& a, T* p) { a.destroy(p); };
 
@@ -216,6 +218,9 @@ static_assert(default_resource::size_class_index(32, 32) != default_resource::si
 static_assert(default_resource::size_class_index(65536, 8192) < default_resource::num_size_classes);
 static_assert(default_resource::size_class_index(65537, 16) == (u32)-1);
 static_assert(can_allocate<default_resource, 16, 8192> && !can_allocate<default_resource, 16, 16384>);
+static_assert(!can_allocate<default_resource, 16, 0> && !can_allocate<default_resource, 16, 3>);
+static_assert(can_allocate_array<default_resource, 8192> && !can_allocate_array<default_resource, 16384>);
+static_assert(!can_allocate_array<default_resource, 0> && !can_allocate_array<default_resource, 3>);
 static_assert(!std::is_base_of_v<std::pmr::memory_resource, default_resource>);
 
 // std::vector allows an incomplete element type, which slab::std_allocator must support.

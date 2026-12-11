@@ -6,6 +6,7 @@
 #include "slab-arena.hpp"
 #include "virtual-memory.hpp"
 #include <array>
+#include <bit>
 #include <new>
 #include <type_traits>
 #include <version>
@@ -432,13 +433,13 @@ public:
     fm_DISABLE_MOVE_COPY(memory_resource);
 
     template<usize Size, usize Align, typename T = void>
-    [[nodiscard]] void* allocate() noexcept requires (Align <= max_alignment);
+    [[nodiscard]] void* allocate() noexcept requires (std::has_single_bit(Align) && Align <= max_alignment);
     template<usize Size, usize Align, typename T = void>
-    void deallocate(void* p) noexcept requires (Align <= max_alignment);
+    void deallocate(void* p) noexcept requires (std::has_single_bit(Align) && Align <= max_alignment);
     template<usize Align> [[nodiscard]] void* allocate_array(usize bytes) noexcept
-        requires (Align <= max_alignment);
+        requires (std::has_single_bit(Align) && Align <= max_alignment);
     template<usize Align> void deallocate_array(void* p, usize bytes) noexcept
-        requires (Align <= max_alignment);
+        requires (std::has_single_bit(Align) && Align <= max_alignment);
 
     // Returns unused arena pages to the OS.
     // Under single_allocating_thread, this must not run concurrently with allocation.

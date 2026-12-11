@@ -467,7 +467,7 @@ auto memory_resource<Tag, Tunables>::check_thread_collision() noexcept
 template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 [[fm_always_inline]] inline void* memory_resource<Tag, Tunables>::allocate() noexcept
-    requires (Align <= max_alignment)
+    requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     if constexpr (!std::is_void_v<T>)
         static_assert(Size == sizeof(T) && Align == alignof(T));
@@ -507,7 +507,7 @@ template<usize Size, usize Align, typename T>
 template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 [[fm_always_inline]] inline void memory_resource<Tag, Tunables>::deallocate(void* p) noexcept
-    requires (Align <= max_alignment)
+    requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     if constexpr (!std::is_void_v<T>)
         static_assert(Size == sizeof(T) && Align == alignof(T));
@@ -537,7 +537,7 @@ template<usize Size, usize Align, typename T>
 template<typename Tag, tunables Tunables>
 template<usize Align>
 [[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcept
-    requires (Align <= max_alignment)
+    requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     constexpr usize align = Align < 16 ? 16 : Align;
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
@@ -600,7 +600,7 @@ template<usize Align>
 template<typename Tag, tunables Tunables>
 template<usize Align>
 [[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
-    requires (Align <= max_alignment)
+    requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
     constexpr bool is_slab_of_last_deallocation_cached =
