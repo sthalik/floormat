@@ -356,12 +356,12 @@ Array<String> json_paths_in(StringView dir, StringView excluded_name)
 
 auto make_json_atlas_defs_workload()
 {
-    Array<String> anim_paths = json_paths_in("anim"_s, {});
-    for (String& path : json_paths_in("scenery"_s, "scenery.json"_s))
+    Array<String> anim_paths = json_paths_in(loader.ANIM_PATH, {});
+    for (String& path : json_paths_in(loader.SCENERY_PATH, "scenery.json"_s))
         arrayAppend(anim_paths, std::move(path));
-    for (String& path : json_paths_in("scenery/furniture"_s, {}))
+    for (String& path : json_paths_in(Path::join(loader.SCENERY_PATH, "furniture"_s), {}))
         arrayAppend(anim_paths, std::move(path));
-    Array<String> wall_paths = json_paths_in("walls"_s, "walls.json"_s);
+    Array<String> wall_paths = json_paths_in(loader.WALL_TILESET_PATH, "walls.json"_s);
     auto run = [anim_paths = std::move(anim_paths), wall_paths = std::move(wall_paths)] {
         for (const String& path : anim_paths)
         {
