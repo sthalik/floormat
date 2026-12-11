@@ -24,7 +24,8 @@ struct tag_json_with_pool_per_type;
 constexpr slab::tunables tunables = without_guard_pages(single_threaded);
 
 constinit never_destroyed<slab::memory_resource<tag_containers, tunables>> containers_resource;
-constinit never_destroyed<slab::memory_resource<tag_json, tunables>> json_resource;
+constinit never_destroyed<slab::memory_resource<tag_json, slab::tunables{.buffer_source = slab::buffer_source::slabs}>>
+    json_resource;
 template<typename U> constinit never_destroyed<slab::memory_resource<tag_resource_of_type, tunables>> resource_of_type;
 constinit never_destroyed<slab::memory_resource<tag_json_with_pool_per_type, with_pool_per_type(single_threaded)>>
     json_with_pool_per_type_resource;
@@ -41,8 +42,10 @@ template<typename T>
 using json_with_pool_per_type_allocator = slab::global_std_allocator<T, &json_with_pool_per_type_resource.value>;
 
 using std_json = nlohmann::json;
-using slab_json = nlohmann::basic_json<std::map, std::vector, std::string, bool, std_json::number_integer_t,
-                                       std_json::number_unsigned_t, std_json::number_float_t, json_allocator>;
+using slab_json = nlohmann::basic_json<std::map, std::vector,
+                                       std::basic_string<char, std::char_traits<char>, json_allocator<char>>,
+                                       bool, std::int64_t, std::uint64_t, double, json_allocator,
+                                       nlohmann::adl_serializer, std::vector<u8, json_allocator<u8>>>;
 using slab_json_with_pool_per_type =
     nlohmann::basic_json<std::map, std::vector, std::string, bool, std_json::number_integer_t,
                          std_json::number_unsigned_t, std_json::number_float_t, json_with_pool_per_type_allocator>;
@@ -129,22 +132,26 @@ void test_rebound_types_sharing_resource()
 
 void test_basic_json_on_global_resource()
 {
-    constexpr const char* text = R"({"array":[1,2.5,{"key":"value"}],"name":"slab"})";
+    constexpr const char* text = R"({"array":[1,2.5,{"key":"value"}],"name":"longer than a small string buffer"})";
     using object_t = slab_json::object_t;
     using array_t = slab_json::array_t;
+    using string_t = slab_json::string_t;
     const auto& r = json_resource.value;
     {
         const slab_json parsed = slab_json::parse(text);
         slab_json copy = parsed;
         copy["count"] = 3;
         fm_assert(parsed.dump() == text);
-        fm_assert(copy.dump() == R"({"array":[1,2.5,{"key":"value"}],"count":3,"name":"slab"})");
+        fm_assert(copy.dump() ==
+                  R"({"array":[1,2.5,{"key":"value"}],"count":3,"name":"longer than a small string buffer"})");
         for (const slab_json* j : {&parsed, (const slab_json*)&copy})
         {
             const object_t& object = j->get_ref<const object_t&>();
             const array_t& array = j->at("array").get_ref<const array_t&>();
+            const string_t& name = j->at("name").get_ref<const string_t&>();
             fm_assert(is_in_arena(r, &object) && is_in_arena(r, &*object.begin()));
             fm_assert(is_in_arena(r, &array) && is_in_arena(r, array.data()));
+            fm_assert(is_in_arena(r, &name) && is_in_arena(r, name.data()));
         }
         fm_assert(&parsed.get_ref<const object_t&>() != &copy.get_ref<const object_t&>());
     }

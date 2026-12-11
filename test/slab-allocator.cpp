@@ -1430,7 +1430,9 @@ void test_std_containers()
 {
     using R = slab::memory_resource<tag_std_containers, Tunables>;
     using allocator = slab::std_allocator<key_value, R>;
-    constexpr u32 n = 1000;
+    constexpr u32 n = 10000;
+    // The list fills several slabs, which a pool without is_empty_slab_given_back keeps after they empty.
+    static_assert(n * sizeof(key_value) > 2 * Tunables.max_slab_bytes);
     R r;
     {
         std::list<key_value, allocator> list{allocator{&r}};
@@ -3080,9 +3082,11 @@ void Test::test_slab_allocator()
 #endif
     test_allocator_and_resource_share_pools<slab::tunables{.has_pool_per_type = false}>();
     test_allocator_and_resource_share_pools<without_pool_per_type(single_threaded)>();
-    test_std_allocator<slab::tunables{}>();
+    test_std_allocator<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
+    test_std_allocator<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_std_allocator<without_guard_pages(single_threaded)>();
-    test_std_containers<slab::tunables{}>();
+    test_std_containers<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
+    test_std_containers<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_std_containers<slab::tunables{.has_pool_per_type = false}>();
     test_std_containers<without_guard_pages(single_threaded)>();
     test_std_containers<without_pool_per_type(single_threaded)>();
@@ -3167,7 +3171,8 @@ void Test::test_slab_allocator()
     test_emptied_slabs_given_back_at_threshold<single_threaded>();
     test_emptied_slabs_given_back_at_threshold<single_allocating_thread>();
     test_emptied_slabs_given_back_at_threshold<multi_threaded>();
-    test_vector_growth_keeping_elements<slab::tunables{}>();
+    test_vector_growth_keeping_elements<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
+    test_vector_growth_keeping_elements<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_vector_growth_keeping_elements<without_guard_pages(single_threaded)>();
     test_vector_growth_keeping_elements<with_arrays_mapped_above_largest_slab>();
     test_pools_of_types_with_one_rounded_size<without_pool_per_type(single_threaded)>();
