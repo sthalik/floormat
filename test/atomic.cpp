@@ -2,6 +2,7 @@
 #include "compat/atomic.hpp"
 #include "compat/atomic-wrapper.hpp"
 #include "compat/atomic-flag-wrapper.hpp"
+#include "compat/defs.hpp"
 #include "compat/limits.hpp"
 #include "compat/stl/thread.hpp"
 #include <array>
@@ -233,9 +234,14 @@ void test_atomic_flag_contention()
     run_threads(num_threads, [&](int) {
         for (int j = 0; j < iterations; ++j)
         {
+            // Under TSan, spinning waiters made this test 100 times slower than yielding ones.
             while (lock.test_and_set(memory_order::acquire))
                 while (lock.test(memory_order::relaxed))
+#if fm_TSAN
+                    std::this_thread::yield();
+#else
                     cpu_relax();
+#endif
             counter++;
             lock.clear(memory_order::release);
         }
