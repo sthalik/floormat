@@ -442,7 +442,6 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES AND FLOORMAT_SUBMODULE-HWY)
     # Highway's SSE4 also needs AES and PCLMUL. Nothing uses them, and Sandy Bridge Core i3 lacks AES.
     target_compile_definitions(floormat-hwy PUBLIC
         VQSORT_ONLY_STATIC=1
-        HWY_WANT_SSE4=1
         HWY_DISABLE_PCLMUL_AES
         "HWY_DISABLED_TARGETS=(HWY_AVX3_ZEN4|HWY_AVX3_DL|HWY_AVX3_SPR|HWY_AVX10_2)"
     )
@@ -452,12 +451,17 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES AND FLOORMAT_SUBMODULE-HWY)
         highway/hwy/contrib/sort/vqsort_f32a.cc highway/hwy/contrib/sort/vqsort_f32d.cc
         highway/hwy/contrib/sort/vqsort_f64a.cc highway/hwy/contrib/sort/vqsort_f64d.cc
     )
+    # ia32 builds target older CPUs, so their compiler flags alone pick Highway's static target.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_definitions(floormat-hwy PUBLIC HWY_WANT_SSE4=1)
+    endif()
     # -msse4.2: Highway's ops are always_inline with target("sse4.2"). A caller compiled without it
     # fails to build. MSVC has no target attributes.
     # A universal build compiles every CMAKE_OSX_ARCHITECTURES entry in one clang call.
     if(APPLE AND "x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
         target_compile_options(floormat-hwy PUBLIC "SHELL:-Xarch_x86_64 -msse4.2")
-    elseif(NOT MSVC AND NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|x86|i[3-6]86)$")
+    elseif(NOT MSVC AND NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SIZEOF_VOID_P EQUAL 8
+           AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
         target_compile_options(floormat-hwy PUBLIC -msse4.2)
     endif()
 
