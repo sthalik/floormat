@@ -2,6 +2,8 @@
 #include "compat/assert.hpp"
 #include "random/random.hpp"
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <cr/Array.h>
 #if fm_ASAN
 #include "compat/asan-allocator-interface.hpp"
@@ -13,6 +15,18 @@ namespace floormat::slab_test {
 namespace {
 
 constexpr u64 stamp_multiplier = 0x9e3779b97f4a7c15;
+constexpr u32 pattern_period = 256;
+
+// A pattern's byte i depends only on i % 256. A memcpy() or memcmp() of 256 bytes makes one TSan call,
+// where a byte loop would make one per byte.
+std::array<char, pattern_period> first_pattern_bytes(u32 serial)
+{
+    const u64 serial_hash = Random::mix(serial);
+    std::array<char, pattern_period> ret;
+    for (u32 i = 0; i < pattern_period; i++)
+        ret[i] = (char)((serial_hash >> i % 8 * 8) + i * 7);
+    return ret;
+}
 
 } // namespace
 
@@ -51,16 +65,16 @@ u32 read_stamp(const stamped_12_byte_buffer& b)
 
 void write_pattern(char* p, u32 bytes, u32 serial)
 {
-    const u64 serial_hash = Random::mix(serial);
-    for (u32 i = 0; i < bytes; i++)
-        p[i] = (char)((serial_hash >> i % 8 * 8) + i * 7);
+    const auto first_bytes = first_pattern_bytes(serial);
+    for (u32 i = 0; i < bytes; i += pattern_period)
+        std::memcpy(p + i, first_bytes.data(), std::min(bytes - i, pattern_period));
 }
 
 bool has_pattern(const char* p, u32 bytes, u32 serial)
 {
-    const u64 serial_hash = Random::mix(serial);
-    for (u32 i = 0; i < bytes; i++)
-        if (p[i] != (char)((serial_hash >> i % 8 * 8) + i * 7))
+    const auto first_bytes = first_pattern_bytes(serial);
+    for (u32 i = 0; i < bytes; i += pattern_period)
+        if (std::memcmp(p + i, first_bytes.data(), std::min(bytes - i, pattern_period)) != 0)
             return false;
     return true;
 }
