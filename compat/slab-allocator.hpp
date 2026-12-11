@@ -438,6 +438,8 @@ public:
     ~memory_resource() noexcept;
     fm_DISABLE_MOVE_COPY(memory_resource);
 
+    // Free each buffer with the deallocate() or deallocate_array() matching its allocation and the same arguments,
+    // except T when neither T has its own pool. Only buffer_source::slabs accepts others selecting the same pool.
     template<usize Size, usize Align, typename T = void>
     [[nodiscard]] void* allocate() noexcept requires (std::has_single_bit(Align) && Align <= max_alignment);
     template<usize Size, usize Align, typename T = void>
@@ -457,6 +459,8 @@ public:
     // Returns the number of allocated buffers in all pools, array extents and large buffers included.
     u32 num_allocated_buffers() noexcept;
     template<usize Size, usize Align, typename T = void> u32 num_committed_slabs() noexcept requires (has_slabs);
+    // Returns the number of allocated buffers that no pool counts.
+    // Under buffer_source::slabs, only those with a mapping of their own count.
     u32 num_allocated_large_buffers() const noexcept;
     const detail::arena& arena() const noexcept;
     template<usize Size, usize Align, typename T = void> const detail::pool_state* pool_state() const noexcept;
