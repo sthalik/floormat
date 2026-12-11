@@ -472,41 +472,6 @@ constexpr u32 memory_resource<Tag, Tunables>::first_size_class_index(u32 alignme
     return ret;
 }
 
-template<typename Tag, tunables Tunables>
-constexpr u32 memory_resource<Tag, Tunables>::size_class_index(usize size, usize alignment)
-{
-    fm_assert((alignment & (alignment - 1)) == 0 && alignment <= max_alignment);
-    const usize align = alignment < 16 ? 16 : alignment;
-    const usize bytes = ((size ? size : 1) + align - 1) / align * align;
-    if (bytes > Tunables.max_slab_bytes)
-        return (u32)-1;
-    else
-    {
-        u32 shift = 4;
-        while ((usize{1} << shift) < align)
-            shift++;
-        return first_size_class_index(shift) + (u32)(bytes / align) - 1;
-    }
-}
-
-template<typename Tag, tunables Tunables>
-template<usize Align>
-constexpr u32 memory_resource<Tag, Tunables>::array_size_class_index(usize bytes)
-{
-    fm_assert(bytes <= detail::max_array_size_class_bytes);
-    if constexpr (Align <= 16)
-    {
-        const u32 index = detail::array_size_class_indexes[(bytes + 15) / 16];
-        [[assume(index < detail::max_array_size_class_bytes / 16)]];
-        if constexpr (Tunables.max_slab_bytes >= detail::max_array_size_class_bytes)
-            return index;
-        else
-            return index < Tunables.max_slab_bytes / 16 ? index : (u32)-1;
-    }
-    else
-        return size_class_index(detail::array_size_class_bytes(bytes, Align), Align);
-}
-
 template<typename T, typename Resource>
 class allocator
 {
