@@ -29,8 +29,8 @@ public:
     // The new mapping has none of the old one's madvise() advice.
     static bool is_mapping_replaced_by_decommit();
 
-    char* data() const { return _data; }
-    usize size() const { return _size; }
+    char* data() const;
+    usize size() const;
     static usize page_size();
 
     // Returns committed pages holding bytes, at a multiple of alignment, a power of two.

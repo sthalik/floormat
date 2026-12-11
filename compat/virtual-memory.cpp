@@ -67,6 +67,9 @@ bool is_overcommit_never()
 
 } // namespace
 
+char* virtual_memory::data() const { return _data; }
+usize virtual_memory::size() const { return _size; }
+
 usize virtual_memory::page_size()
 {
     static const usize ret = [] {
