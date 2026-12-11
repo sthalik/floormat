@@ -605,4 +605,36 @@ bool sorted_string_map<T>::operator==(const sorted_string_map& other) const
     return is_equal;
 }
 
+template<typename T, typename Pred>
+u32 erase_if(sorted_string_map<T>& m, Pred&& pred)
+{
+    auto& strings = m._strings;
+    const u32 size = strings.array_size;
+    u32 num_elements_kept = 0, num_string_bytes_removed = 0;
+    for (u32 i = 0; i < size; i++)
+    {
+        const u32 offset = strings.offsets_array[i], key_size = strings.lengths_array[i];
+        if (pred(m.begin()[i32(i)]))
+        {
+            destroy_at(m._values + i);
+            num_string_bytes_removed += key_size + 1;
+        }
+        else
+        {
+            if (num_string_bytes_removed > 0)
+            {
+                char* key = strings.string_buffer.get() + offset;
+                sorted_string_map<T>::relocate(m._values + num_elements_kept, m._values + i, 1);
+                std::memmove(key - num_string_bytes_removed, key, key_size + 1);
+                strings.offsets_array[num_elements_kept] = offset - num_string_bytes_removed;
+                strings.lengths_array[num_elements_kept] = key_size;
+            }
+            num_elements_kept++;
+        }
+    }
+    strings.string_buffer_length -= num_string_bytes_removed;
+    strings.array_size = num_elements_kept;
+    return size - num_elements_kept;
+}
+
 } // namespace floormat
