@@ -268,12 +268,12 @@ void test_commits_past_bytes_until_superpages()
     }
     const slab::detail::arena& arena = r.arena();
     const bool has_superpages = arena.bytes_until_superpages != slab::tunables::no_superpages;
-    char* const past = arena.base + (1 << 20);
     if constexpr (Tunables.bytes_until_superpages == slab::tunables::no_superpages)
         fm_assert(!has_superpages && arena.num_committed_superpages == 0);
     else
         fm_assert(arena.num_committed_superpages == (has_superpages ? 1u : 0u));
 #ifdef _WIN32
+    char* const past = arena.base + (1 << 20);
     constexpr u32 superpage_bytes = 2 << 20;
     if constexpr (Tunables.bytes_until_superpages != slab::tunables::no_superpages)
         fm_assert(has_superpages == (sizeof(void*) == 8 && windows_enable_large_pages().page == superpage_bytes &&
