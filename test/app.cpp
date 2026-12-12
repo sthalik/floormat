@@ -68,6 +68,8 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_math),
     FM_TEST(test_virtual_memory),
     FM_TEST(test_guard_page_memory_resource),
+    FM_XFAIL_TEST(test_guard_page_deallocating_twice_after_address_reuse),
+    FM_XFAIL_TEST(test_guard_page_deallocating_with_wrong_size),
     FM_XFAIL_TEST(test_guard_page_writing_past_buffer_end),
     FM_TEST(test_slab_allocator),
     FM_XFAIL_TEST(test_slab_buffer_freed_twice_single_threaded),

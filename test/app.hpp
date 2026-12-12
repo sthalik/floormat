@@ -64,6 +64,8 @@ void test_getopt();
 void test_gl_call();
 void test_gl_error();
 void test_grid();
+void test_guard_page_deallocating_twice_after_address_reuse();
+void test_guard_page_deallocating_with_wrong_size();
 void test_guard_page_memory_resource();
 void test_guard_page_memory_resource_threads();
 void test_guard_page_writing_past_buffer_end();

@@ -248,7 +248,9 @@ void test_allocating_threads()
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
-[[maybe_unused]] void test_deallocating_twice_after_address_reuse()
+} // namespace
+
+void Test::test_guard_page_deallocating_twice_after_address_reuse()
 {
     const usize page = virtual_memory::page_size();
     guard_page_memory_resource r;
@@ -264,14 +266,12 @@ void test_allocating_threads()
     r.deallocate(p, 100, 16);
 }
 
-[[maybe_unused]] void test_deallocating_with_wrong_size()
+void Test::test_guard_page_deallocating_with_wrong_size()
 {
     guard_page_memory_resource r;
     void* const p = r.allocate(100, 16);
     r.deallocate(p, 4196, 16);
 }
-
-} // namespace
 
 void Test::test_guard_page_writing_past_buffer_end()
 {
@@ -287,8 +287,6 @@ void Test::test_guard_page_memory_resource()
     test_two_live_buffers();
     test_many_buffers();
     test_two_objects_in_turn();
-    //test_deallocating_twice_after_address_reuse(); // expected to abort
-    //test_deallocating_with_wrong_size(); // expected to abort
 }
 
 void Test::test_guard_page_memory_resource_threads()
