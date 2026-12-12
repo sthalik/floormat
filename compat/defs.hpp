@@ -147,6 +147,11 @@
 #define fm_VALGRIND 0
 #endif
 
+// bench/alloc-trace-shim sees no slab buffers, so a build that records traces with it defines this to 1.
+#ifndef fm_ALLOC_TRACE_SHIM
+#define fm_ALLOC_TRACE_SHIM 0
+#endif
+
 #ifndef fm_FILENAME_MAX
 #define fm_FILENAME_MAX (260)
 #endif

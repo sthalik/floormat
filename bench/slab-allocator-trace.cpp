@@ -435,7 +435,13 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         return make_world_save_workload(path_in_temp_dir("bench/save/proto-32-quicksave.dat"_s));
     });
     register_record_case("world_save_generated", [] { return make_world_save_workload(generated_save_path()); });
-    register_record_case("json_atlas_defs", [] { return make_json_atlas_defs_workload(); });
+    if constexpr (decltype(json_memory_resource.value)::tunables.buffer_source == slab::buffer_source::slabs)
+        benchmark::RegisterBenchmark("Slab_RecordTrace/json_atlas_defs", [](benchmark::State& state) {
+            state.SkipWithError("needs a build that defines fm_ALLOC_TRACE_SHIM=1, since the shim doesn't see "
+                                "the slab buffers that nlohmann_json gets from json_memory_resource");
+        })->Iterations(1);
+    else
+        register_record_case("json_atlas_defs", [] { return make_json_atlas_defs_workload(); });
 #endif
     using enum slab::thread_model;
     for (const char* workload : workload_names)
