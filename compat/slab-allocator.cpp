@@ -214,16 +214,16 @@ void create_slab(const pool_constants& P, pool_state& s)
 }
 
 // Retries are bounded by the buffers allocated when the caller took the lock, since allocate() waits for it.
-[[fm_noinline]] void merge_deallocated_bits_and_unlock_pool(const pool_constants& P, pool_state& s) noexcept
+[[fm_noinline]] void unlock_pool_slowpath(const pool_constants& P, pool_state& s, u32 word) noexcept
 {
     call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
-        u32 word;
         do
-        {
-            merge_deallocated_bits<decltype(num_words)::value>(P, s);
-            word = pool_lock_bit | no_slab_to_merge;
-        }
-        while (!atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, no_slab_to_merge,
+            if (word & slab_emptied_while_locked_bit)
+            {
+                merge_deallocated_bits<decltype(num_words)::value>(P, s);
+                word = pool_lock_bit | no_slab_to_merge;
+            }
+        while (!atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, word & no_slab_to_merge,
                                         memory_order::release));
     });
 }
@@ -270,12 +270,14 @@ bool try_lock_pool(pool_state& s) noexcept
     return false;
 }
 
+// TODO: unlock needs only one locked instruction. This CAS fails whenever frees left slabs on the list,
+// and the slow path then does a second one. Its cost is unmeasured.
 [[fm_always_inline]] void unlock_pool(const pool_constants& P, pool_state& s) noexcept
 {
     u32 word = pool_lock_bit | no_slab_to_merge;
     if (!atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, no_slab_to_merge,
                                  memory_order::release)) [[unlikely]]
-        merge_deallocated_bits_and_unlock_pool(P, s);
+        unlock_pool_slowpath(P, s, word);
 }
 
 template<u32 NumWords>
@@ -286,25 +288,28 @@ template<u32 NumWords>
     // When needs_merge was set, slab is on the list, or the thread holding the pool's lock took it and hasn't
     // cleared the flag yet. That thread then sees the caller's bit.
     const bool is_slab_on_list = atomic_exchange(&d.needs_merge, u8{1}, memory_order::acq_rel);
-    bool has_pool_lock = false;
-    if (!is_slab_on_list)
+    if (!is_slab_on_list || is_slab_emptied)
     {
         u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed), new_word;
         do
         {
-            d.next_slab_to_merge = word & no_slab_to_merge;
-            new_word = (word & pool_lock_bit) | slab;
+            new_word = word;
+            if (!is_slab_on_list)
+            {
+                d.next_slab_to_merge = word & no_slab_to_merge;
+                new_word = (word & ~no_slab_to_merge) | slab;
+            }
             if (is_slab_emptied)
-                new_word |= pool_lock_bit;
+                new_word |= word & pool_lock_bit ? slab_emptied_while_locked_bit : pool_lock_bit;
         }
         while (!atomic_compare_exchange_weak(&s.lock_and_first_slab_to_merge, word, new_word,
                                              memory_order::acq_rel));
-        has_pool_lock = is_slab_emptied && !(word & pool_lock_bit);
+        if (is_slab_emptied && !(word & pool_lock_bit))
+        {
+            merge_deallocated_bits<NumWords>(P, s);
+            unlock_pool(P, s);
+        }
     }
-    else if (is_slab_emptied)
-        has_pool_lock = try_lock_pool(s);
-    if (has_pool_lock)
-        unlock_pool(P, s);
 }
 
 // The caller set s.needs_empty_slab_check while it was clear, or took s off the arena's list with it still set.
@@ -543,6 +548,9 @@ void destroy_pool(pool* pool) noexcept
     if (s.arena && P.is_deallocation_lock_free())
     {
         lock_pool(s);
+        call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
+            merge_deallocated_bits<decltype(num_words)::value>(P, s);
+        });
         unlock_pool(P, s);
     }
     fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);

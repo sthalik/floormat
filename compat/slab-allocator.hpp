@@ -220,8 +220,10 @@ struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap<
     u64 words[1];
 };
 
-// The high bit of pool_state::lock_and_first_slab_to_merge, and the value of the others when its list is empty.
-constexpr inline u32 pool_lock_bit = 1u << 31, no_slab_to_merge = pool_lock_bit - 1;
+// The high bits of pool_state::lock_and_first_slab_to_merge, and the value of the low bits when its list is empty.
+// A deallocate() that empties a slab while the pool is locked sets slab_emptied_while_locked_bit.
+constexpr inline u32 pool_lock_bit = 1u << 31, slab_emptied_while_locked_bit = 1u << 30,
+                     no_slab_to_merge = slab_emptied_while_locked_bit - 1;
 
 struct alignas(hardware_destructive_interference_size) pool_state
 {
@@ -233,8 +235,8 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 num_slabs_created = 0;
     u32 pool_pointer_index = 0;
 
-    // Under multi_threaded, pool_lock_bit is set while a thread holds the pool's lock. The other bits start
-    // the list of slabs with deallocated bits, which the holder merges before unlocking.
+    // Under multi_threaded, pool_lock_bit is set while a thread holds the pool's lock. The low bits start the list
+    // of slabs with deallocated bits, which unlock_pool() merges when slab_emptied_while_locked_bit is set.
     alignas(hardware_destructive_interference_size) u32 lock_and_first_slab_to_merge = no_slab_to_merge;
     // 1 from when the pool joins the list at arena::first_pool_needing_empty_slab_check until the empty slab check
     // that took it off clears it. Under multi_threaded, read and written only with the pool locked.
@@ -284,14 +286,14 @@ struct pool
 template<u32 NumWords> u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s);
 // The caller holds the pool's lock.
 template<u32 NumWords> void merge_deallocated_bits(const pool_constants& P, pool_state& s);
-// Puts slab on the pool's list unless it's there. When is_slab_emptied and no thread holds the pool's lock,
-// the caller takes the lock and merges the list.
+// Puts slab on the pool's list unless it's there. When is_slab_emptied, merges the list under the pool's lock,
+// or makes the thread holding the lock merge it.
 template<u32 NumWords>
 void push_slab_to_merge(const pool_constants& P, pool_state& s, u32 slab, bool is_slab_emptied) noexcept;
 // Spins while another thread holds the pool's lock.
 void lock_pool(pool_state& s) noexcept;
 [[nodiscard]] bool try_lock_pool(pool_state& s) noexcept;
-// Merges the deallocated bits of the slabs on the pool's list, then releases the lock.
+// Releases the pool's lock, merging the list first when a deallocate() emptied a slab while the lock was held.
 void unlock_pool(const pool_constants& P, pool_state& s) noexcept;
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);
