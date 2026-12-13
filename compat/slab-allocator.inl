@@ -23,8 +23,6 @@ template<typename Tag> struct is_slab_allocator_inl_included<Tag, void> : std::t
 void poison_memory_region(const void* p, usize bytes) noexcept;
 void unpoison_memory_region(const void* p, usize bytes) noexcept;
 
-void push_pool_needing_merge(pool_state& s) noexcept;
-void set_needs_merge(pool_state& s) noexcept;
 void push_pool_needing_empty_slab_check(pool_state& s) noexcept;
 void set_needs_empty_slab_check(pool_state& s) noexcept;
 
@@ -36,25 +34,18 @@ constexpr u32 nonfull_slab_bitmap_index(u32 first_buffer_offset)
 }
 
 template<u32 NumWords>
-void push_slab_to_merge(pool_state& s, slab_deallocation_bitmap<NumWords>& d, u32 slab) noexcept
-{
-    u32 top = atomic_load(&s.first_slab_to_merge, memory_order::relaxed);
-    do
-        d.next_slab_to_merge = top;
-    while (!atomic_compare_exchange_weak(&s.first_slab_to_merge, top, slab, memory_order::release));
-    // A pool that stops allocating merges only in merge_deallocated_bits_of_pools().
-    if (top == (u32)-1)
-        set_needs_merge(s);
-}
-
-template<u32 NumWords>
 [[fm_always_inline]] inline char* allocate_buffer(const pool_constants& P, pool_state& s, u32 buffer_bytes,
-                                                  bool is_deallocation_lock_free, Spinlock* mutex = nullptr) noexcept
+                                                  bool is_deallocation_lock_free) noexcept
 {
     u32 k = s.lowest_nonfull_slab;
     if (k == (u32)-1) [[unlikely]]
-        k = find_or_create_nonfull_slab<NumWords>(P, s, mutex);
+        k = find_or_create_nonfull_slab<NumWords>(P, s);
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    if (is_deallocation_lock_free)
+    {
+        auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
+        atomic_fetch_add(&D[k].num_live_buffers, 1u, memory_order::relaxed);
+    }
     u32 w = 0;
     if constexpr (NumWords > 1)
         w = (u32)std::countr_zero(f.summary);
@@ -76,7 +67,7 @@ template<u32 NumWords>
         if (is_slab_used_up)
             remove_from_nonfull_slab_bitmap(P, s, s.lowest_nonfull_slab_unit);
         if (is_deallocation_lock_free &&
-            atomic_load(&s.first_slab_to_merge, memory_order::relaxed) != (u32)-1)
+            atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed) != (pool_lock_bit | no_slab_to_merge))
             merge_deallocated_bits<NumWords>(P, s);
     }
     return p;
@@ -171,20 +162,21 @@ template<u32 NumWords>
         if constexpr (NumWords > 1)
             if (!old)
                 needs_push = !atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
-        if (needs_push)
-            push_slab_to_merge(s, d, k);
+        const u32 num_live_buffers = atomic_fetch_sub(&d.num_live_buffers, 1u, memory_order::acq_rel) - 1;
+        fm_assert(num_live_buffers != (u32)-1);
+        if (needs_push || !num_live_buffers)
+            push_slab_to_merge<NumWords>(P, s, k, !num_live_buffers);
     }
 }
 
-template<u32 NumWords, bool IsDeallocationLockFree, LockC Mutex>
-[[fm_noinline]] char* allocate_buffer_in_pool(pool<Mutex>& pool, u32 buffer_bytes) noexcept
+template<u32 NumWords, bool IsDeallocationLockFree>
+[[fm_noinline]] char* allocate_buffer_in_pool(pool& pool, u32 buffer_bytes) noexcept
 {
-    pool.mutex.lock();
-    Spinlock* mutex = nullptr;
-    if constexpr (std::is_same_v<Mutex, Spinlock>)
-        mutex = &pool.mutex;
-    char* const p = allocate_buffer<NumWords>(pool.P, pool.s, buffer_bytes, IsDeallocationLockFree, mutex);
-    pool.mutex.unlock();
+    if constexpr (IsDeallocationLockFree)
+        lock_pool(pool.s);
+    char* const p = allocate_buffer<NumWords>(pool.P, pool.s, buffer_bytes, IsDeallocationLockFree);
+    if constexpr (IsDeallocationLockFree)
+        unlock_pool(pool.P, pool.s);
     return p;
 }
 
@@ -221,8 +213,6 @@ template<typename Tag, tunables Tunables>
 constexpr memory_resource<Tag, Tunables>::memory_resource() noexcept
 {
     _arena.give_back_empty_slabs = &give_back_empty_slabs_of_pools;
-    if constexpr (Tunables.thread_model != thread_model::single_threaded)
-        _arena.merge_deallocated_bits_of_pools = &merge_deallocated_bits_of_pools;
     _arena.resource = this;
 }
 
@@ -335,31 +325,6 @@ auto memory_resource<Tag, Tunables>::find_pool() const noexcept -> pool_type*
 }
 
 template<typename Tag, tunables Tunables>
-void memory_resource<Tag, Tunables>::merge_deallocated_bits_of_pools(void* resource) noexcept
-{
-    auto& r = *static_cast<memory_resource*>(resource);
-    u32 i = atomic_exchange(&r._arena.first_pool_needing_merge, (u32)-1, memory_order::acquire);
-    while (i != (u32)-1)
-    {
-        pool_type* const pool = r.find_pool(i);
-        detail::pool_state& s = pool->s;
-        // Read before the flag clears, since a deallocate() that then finds it clear pushes the pool again.
-        i = s.next_pool_needing_merge;
-        if (!pool->mutex.try_lock())
-            detail::push_pool_needing_merge(s);
-        else
-        {
-            // Cleared before the merge, so a deallocate() that then finds no slab to merge pushes the pool.
-            (void)atomic_exchange(&s.needs_merge, u8{0}, memory_order::acq_rel);
-            detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
-                detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
-            });
-            pool->mutex.unlock();
-        }
-    }
-}
-
-template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resource) noexcept
 {
     auto& r = *static_cast<memory_resource*>(resource);
@@ -369,13 +334,14 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
         pool_type* const pool = r.find_pool(i);
         detail::pool_state& s = pool->s;
         i = s.next_pool_needing_empty_slab_check;
-        if (!pool->mutex.try_lock())
+        if (is_multi_threaded && !detail::try_lock_pool(s))
             detail::push_pool_needing_empty_slab_check(s);
         else
         {
-            (void)atomic_exchange(&s.needs_empty_slab_check, u8{0}, memory_order::acq_rel);
+            s.needs_empty_slab_check = 0;
             detail::give_back_empty_slabs(pool->P, s);
-            pool->mutex.unlock();
+            if constexpr (is_multi_threaded)
+                detail::unlock_pool(pool->P, s);
         }
     }
 }
@@ -448,11 +414,11 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
     if (!pool)
     {
         if constexpr (!has_slabs)
-            pool = detail::create_pool<mutex_type>(P, nullptr);
+            pool = detail::create_pool(P, nullptr);
         else
         {
             detail::reserve_arena_addr_range(_arena);
-            pool = detail::create_pool<mutex_type>(P, &_arena);
+            pool = detail::create_pool(P, &_arena);
             pool->s.pool_pointer_index = index;
         }
         if constexpr (is_multi_threaded)
@@ -539,13 +505,12 @@ template<usize Size, usize Align, typename T>
         }
         else
         {
-            pool->mutex.lock();
-            Spinlock* mutex = nullptr;
             if constexpr (is_multi_threaded)
-                mutex = &pool->mutex;
+                detail::lock_pool(pool->s);
             char* const p = detail::allocate_buffer<P.num_bitmap_words_per_slab>(P, pool->s, P.buffer_bytes,
-                                                                                 P.is_deallocation_lock_free(), mutex);
-            pool->mutex.unlock();
+                                                                                 P.is_deallocation_lock_free());
+            if constexpr (is_multi_threaded)
+                detail::unlock_pool(P, pool->s);
             detail::unpoison_memory_region(p, Size);
             return assume_aligned<P.buffer_align>(p);
         }
@@ -607,8 +572,8 @@ template<usize Align>
         {
             char* const p = detail::call_with_num_bitmap_words(
                 pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
-                    return detail::allocate_buffer_in_pool<decltype(num_words)::value, is_deallocation_lock_free,
-                                                           mutex_type>(*pool, pool->P.buffer_bytes);
+                    return detail::allocate_buffer_in_pool<decltype(num_words)::value, is_deallocation_lock_free>(
+                        *pool, pool->P.buffer_bytes);
                 });
             detail::unpoison_memory_region(p, bytes);
             return assume_aligned<align>(p);
@@ -731,11 +696,14 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
         return atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
     else
     {
-        pool->mutex.lock();
-        if constexpr (P.is_deallocation_lock_free())
+        if constexpr (is_multi_threaded)
+        {
+            detail::lock_pool(pool->s);
             detail::merge_deallocated_bits<P.num_bitmap_words_per_slab>(P, pool->s);
+        }
         const u32 ret = pool->s.num_allocated_buffers;
-        pool->mutex.unlock();
+        if constexpr (is_multi_threaded)
+            detail::unlock_pool(P, pool->s);
         return ret;
     }
 }
@@ -749,16 +717,17 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
     for_each_pool([&ret](pool_type* pool) {
         if constexpr (!has_slabs)
             ret += atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
-        else
+        else if constexpr (is_multi_threaded)
         {
-            pool->mutex.lock();
-            if (pool->P.is_deallocation_lock_free())
-                detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
-                    detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
-                });
+            detail::lock_pool(pool->s);
+            detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
+                detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
+            });
             ret += pool->s.num_allocated_buffers;
-            pool->mutex.unlock();
+            detail::unlock_pool(pool->P, pool->s);
         }
+        else
+            ret += pool->s.num_allocated_buffers;
     });
     return ret;
 }
@@ -776,11 +745,14 @@ u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has
         return 0;
     else
     {
-        pool->mutex.lock();
-        if constexpr (P.is_deallocation_lock_free())
+        if constexpr (is_multi_threaded)
+        {
+            detail::lock_pool(pool->s);
             detail::merge_deallocated_bits<P.num_bitmap_words_per_slab>(P, pool->s);
+        }
         const u32 ret = pool->s.num_slabs_created - pool->s.num_given_back_slabs;
-        pool->mutex.unlock();
+        if constexpr (is_multi_threaded)
+            detail::unlock_pool(P, pool->s);
         return ret;
     }
 }

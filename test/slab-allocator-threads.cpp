@@ -28,6 +28,7 @@ struct tag_multi_threaded;
 struct tag_deallocating_while_allocating;
 struct tag_guard_pages_with_deallocating_threads;
 struct tag_slab_given_back_in_merge;
+struct tag_slabs_emptied_while_pool_locked;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
@@ -571,6 +572,32 @@ void test_slab_given_back_in_merge()
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
 
+void test_slabs_emptied_while_pool_locked()
+{
+    using R = slab::memory_resource<tag_slabs_emptied_while_pool_locked, without_guard_pages(multi_threaded)>;
+    constexpr auto& P = R::template pool_constants<1024, 1>;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    constexpr u32 n = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab;
+    char* p[n];
+    for (char*& x : p)
+        x = allocate_bytes(a);
+    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<1024, 1, test_object<1024>>());
+    fm_assert(s.num_slabs_created == 3);
+    slab::detail::lock_pool(s);
+    run_threads<1>([&](u32) {
+        for (u32 i = P.num_buffers_in_first_slab; i < n; i++)
+            a.deallocate(p[i]);
+    });
+    fm_assert(s.num_given_back_slabs == 0);
+    // The pool keeps one of the two empty slabs.
+    slab::detail::unlock_pool(P, s);
+    fm_assert(s.num_given_back_slabs == 1);
+    for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
+        a.deallocate(p[i]);
+    fm_assert(a.num_allocated_buffers() == 0);
+}
+
 template<slab::thread_model Model, usize Align>
 void test_array_extent_sizes()
 {
@@ -645,6 +672,8 @@ void test_array_extents_freed_by_other_thread()
         for (char* x : q)
             a.deallocate(x, bytes);
     });
+    // Each deallocate() freed its extent before returning.
+    fm_assert(r.arena().lock_and_first_pending_extent == (u32)-1);
     // Every extent is free now, so each of these arrays must reuse one.
     Array<char*> reused{NoInit, num_extents};
     for (char*& x : reused)
@@ -786,15 +815,14 @@ void test_slab_emptied_after_give_back()
 struct tag_threads_creating_and_reclaiming_slabs;
 
 void* buffer_freed_during_slab_creation = nullptr;
-void (*original_merge_deallocated_bits_of_pools)(void* resource) noexcept = nullptr;
 
 template<typename R, u32 Size>
-void free_buffer_then_merge_deallocated_bits_of_pools(void* resource) noexcept
+void free_buffer_then_give_back_empty_slabs(void* resource) noexcept
 {
     run_threads<1>([resource](u32) {
         static_cast<R*>(resource)->template deallocate<Size, 1>(buffer_freed_during_slab_creation);
     });
-    original_merge_deallocated_bits_of_pools(resource);
+    original_give_back_empty_slabs(resource);
 }
 
 template<slab::thread_model Model, bool IsEmptySlabGivenBack, u32 Size>
@@ -810,14 +838,15 @@ void test_unused_new_slab_reclaimed()
     char* p[num_buffers];
     for (char*& x : p)
         x = static_cast<char*>(r.template allocate<Size, 1>());
+    // Its emptied slab puts a pool on the arena's list, so allocate_extent() calls give_back_empty_slabs.
     void* const other = r.template allocate<128, 16>();
     r.template deallocate<128, 16>(other);
     buffer_freed_during_slab_creation = p[0];
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
-    original_merge_deallocated_bits_of_pools = arena.merge_deallocated_bits_of_pools;
-    arena.merge_deallocated_bits_of_pools = &free_buffer_then_merge_deallocated_bits_of_pools<R, Size>;
+    original_give_back_empty_slabs = arena.give_back_empty_slabs;
+    arena.give_back_empty_slabs = &free_buffer_then_give_back_empty_slabs<R, Size>;
     p[0] = static_cast<char*>(r.template allocate<Size, 1>());
-    arena.merge_deallocated_bits_of_pools = original_merge_deallocated_bits_of_pools;
+    arena.give_back_empty_slabs = original_give_back_empty_slabs;
     fm_assert(p[0] == buffer_freed_during_slab_creation);
     for (u32 i = 0; i < num_buffers; i++)
         write_pattern(p[i], Size, 193 + i);
@@ -1405,6 +1434,7 @@ void Test::test_slab_allocator_threads()
     test_deallocating_while_allocating<multi_threaded, false>();
     test_guard_pages_with_deallocating_threads();
     test_slab_given_back_in_merge<multi_threaded>();
+    test_slabs_emptied_while_pool_locked();
     test_array_extent_sizes<single_threaded, 16>();
     test_array_extent_sizes<multi_threaded, 16>();
     test_array_extent_sizes<single_threaded, 8192>();

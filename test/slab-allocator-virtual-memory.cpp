@@ -952,26 +952,17 @@ void test_slabs_given_back_by_merge_decommitted()
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     char* buffers[max_buffers];
-    u32 n = 0, first_buffer_of_second_slab = 0, num_buffers_per_slab = 0;
+    u32 n = 0;
     while (a.num_committed_slabs() <= num_full_slabs)
     {
         fm_assert(n < max_buffers);
         buffers[n++] = allocate_bytes(a);
-        if (a.num_committed_slabs() == 2 && !first_buffer_of_second_slab)
-            first_buffer_of_second_slab = n - 1;
-        else if (a.num_committed_slabs() == 3 && !num_buffers_per_slab)
-            num_buffers_per_slab = n - 1 - first_buffer_of_second_slab;
     }
     for (u32 i = 0; i < n; i++)
         a.deallocate(buffers[i]);
-    fm_assert(r.arena().num_extents_decommitted == 0);
-    // Filling the last slab merges the deallocated bits, which gives back all full slabs but one.
-    for (u32 i = 0; i < num_buffers_per_slab; i++)
-        buffers[i] = allocate_bytes(a);
-    fm_assert(a.num_committed_slabs() == 2);
+    // The frees gave back every slab but the one the pool keeps.
+    fm_assert(a.num_committed_slabs() == 1);
     fm_assert(r.arena().num_extents_decommitted > 0);
-    for (u32 i = 0; i < num_buffers_per_slab; i++)
-        a.deallocate(buffers[i]);
 }
 
 struct tag_small_reservation_with_superpages;

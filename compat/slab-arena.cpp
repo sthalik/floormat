@@ -41,26 +41,6 @@ constexpr u32 no_superpages = tunables::no_superpages;
 
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
 
-void begin_extent_allocation(arena& a)
-{
-    if (a.thread_model == thread_model::multi_threaded)
-    {
-        u32 expected = 0;
-        while (!atomic_compare_exchange(&a.is_extent_allocation_in_progress, expected, 1u, memory_order::acquire))
-        {
-            while (atomic_load(&a.is_extent_allocation_in_progress, memory_order::relaxed))
-                std::this_thread::yield();
-            expected = 0;
-        }
-    }
-}
-
-void end_extent_allocation(arena& a)
-{
-    if (a.thread_model == thread_model::multi_threaded)
-        atomic_store(&a.is_extent_allocation_in_progress, 0u, memory_order::release);
-}
-
 #ifdef _WIN32
 // MinGW-w64 declares VirtualAlloc2 only for NTDDI_VERSION >= NTDDI_WIN10_RS4.
 using fn_VirtualAlloc2 = PVOID (WINAPI*)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, void*, ULONG);
@@ -651,33 +631,28 @@ struct pending_extent_header
     u32 next, bytes;
 };
 
-void push_pending_extent(arena& a, u32 first, u32 bytes)
-{
-    char* const p = a.base + (usize)first * 16;
-#if fm_ASAN
-    __asan_poison_memory_region(p, bytes);
-#endif
-    pending_extent_header h{atomic_load(&a.first_pending_extent, memory_order::relaxed), bytes};
-    do
-        store_into_free_extent(p, h);
-    while (!atomic_compare_exchange_weak(&a.first_pending_extent, h.next, first, memory_order::release));
-}
+constexpr u64 arena_lock_bit = u64{1} << 32;
+constexpr u32 no_pending_extent = (u32)-1;
 
+// The caller holds the arena's lock.
 void free_pending_extents(arena& a)
 {
-    if (atomic_load(&a.first_pending_extent, memory_order::relaxed) != (u32)-1)
+    u32 first = (u32)atomic_exchange(&a.lock_and_first_pending_extent, arena_lock_bit | no_pending_extent,
+                                     memory_order::acquire);
+    while (first != no_pending_extent)
     {
-        u32 first = atomic_exchange(&a.first_pending_extent, (u32)-1, memory_order::acquire);
-        while (first != (u32)-1)
-        {
-            const usize first_byte = (usize)first * 16;
-            const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
-            const u32 unit = (u32)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-            fm_assert(slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker);
+        const usize first_byte = (usize)first * 16;
+        const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
+        const u32 unit = (u32)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+        if (slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker)
             push_uncoalesced_array_extent(a, first, h.bytes);
-            a.net_bytes_freed_since_decommitting += h.bytes;
-            first = h.next;
+        else
+        {
+            const extent_bounds e = find_extent(a, first_byte, h.bytes);
+            put_extent_on_free_list(a, e.start, e.end);
         }
+        a.net_bytes_freed_since_decommitting += h.bytes;
+        first = h.next;
     }
 }
 
@@ -764,6 +739,55 @@ void maybe_decommit_free_extents(arena& a)
     if (a.net_bytes_freed_since_decommitting >= a.min_bytes_freed_before_decommitting &&
         a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= a.min_bytes_freed_before_decommitting)
         decommit_extents_on_free_lists(a, false);
+}
+
+void lock_arena(arena& a)
+{
+    if (a.thread_model == thread_model::multi_threaded)
+    {
+        u64 word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
+        for (;;)
+            if (word & arena_lock_bit)
+            {
+                std::this_thread::yield();
+                word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
+            }
+            else if (atomic_compare_exchange_weak(&a.lock_and_first_pending_extent, word, word | arena_lock_bit,
+                                                  memory_order::acquire))
+                return;
+    }
+}
+
+// Retries are bounded by the extents allocated when the caller took the lock,
+// since allocate_extent() waits for it.
+void unlock_arena(arena& a)
+{
+    if (a.thread_model == thread_model::multi_threaded)
+        for (u64 word = arena_lock_bit | no_pending_extent;
+             !atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
+                                      memory_order::release);
+             word = arena_lock_bit | no_pending_extent)
+        {
+            free_pending_extents(a);
+            maybe_decommit_free_extents(a);
+        }
+}
+
+// When no thread holds the arena's lock, the compare-exchange that pushes the extent takes the lock too,
+// and the caller frees the list.
+void push_pending_extent(arena& a, u32 first, u32 bytes)
+{
+    char* const p = a.base + (usize)first * 16;
+#if fm_ASAN
+    __asan_poison_memory_region(p, bytes);
+#endif
+    u64 word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
+    do
+        store_into_free_extent(p, pending_extent_header{(u32)word, bytes});
+    while (!atomic_compare_exchange_weak(&a.lock_and_first_pending_extent, word, arena_lock_bit | first,
+                                         memory_order::acq_rel));
+    if (!(word & arena_lock_bit))
+        unlock_arena(a);
 }
 
 } // namespace
@@ -882,12 +906,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
 {
     const bool is_single_threaded = a.thread_model == thread_model::single_threaded;
     reserve_arena_addr_range(a);
-    // Before begin_extent_allocation(), since giving back a slab takes the arena's lock under the pool's mutex.
-    if (!is_single_threaded && atomic_load(&a.first_pool_needing_merge, memory_order::relaxed) != (u32)-1)
-        a.merge_deallocated_bits_of_pools(a.resource);
-    begin_extent_allocation(a);
-    if (!is_single_threaded)
-        free_pending_extents(a);
+    lock_arena(a);
     maybe_decommit_free_extents(a);
     u32 uncoalesced_array_extent_offset = (u32)-1;
     if (slab == arena::array_extent_marker)
@@ -900,7 +919,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
     }
     if (uncoalesced_array_extent_offset != (u32)-1)
     {
-        end_extent_allocation(a);
+        unlock_arena(a);
         return uncoalesced_array_extent_offset;
     }
     else
@@ -915,12 +934,9 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
         {
             const auto give_back_empty_slabs = a.give_back_empty_slabs;
             void* const resource = a.resource;
-            end_extent_allocation(a);
+            unlock_arena(a);
             give_back_empty_slabs(resource);
-            begin_extent_allocation(a);
-            // Other threads may have freed arrays during the call.
-            if (!is_single_threaded)
-                free_pending_extents(a);
+            lock_arena(a);
             f = take_fitting_free_extent(a, bytes, alignment);
             if (!f.end && a.num_uncoalesced_array_extents)
             {
@@ -957,7 +973,7 @@ allocate_from_free_extent:
             if (slab == arena::array_extent_marker)
                 store_array_extent_size(a, (u32)(first / 16), array_bytes);
 #endif
-            end_extent_allocation(a);
+            unlock_arena(a);
             return (u32)(first / 16);
         }
         else
@@ -1029,7 +1045,7 @@ allocate_from_free_extent:
             if (slab == arena::array_extent_marker)
                 store_array_extent_size(a, (u32)(first / 16), array_bytes);
 #endif
-            end_extent_allocation(a);
+            unlock_arena(a);
             return (u32)(first / 16);
         }
     }
@@ -1048,26 +1064,28 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     fm_assert(first_slab == slab || slab == arena::array_extent_marker &&
                                   first_slab == arena::array_extent_size_high_bit_marker);
 #endif
-    const bool is_single_threaded = a.thread_model == thread_model::single_threaded;
-    begin_extent_allocation(a);
-    if (slab == arena::array_extent_marker)
+    if (a.thread_model != thread_model::single_threaded)
     {
-        fm_assert(is_single_threaded);
-        fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
-        (void)exchange_slab_index(a, unit, arena::freed_array_extent_marker);
-        a.num_allocated_array_extents--;
-        push_uncoalesced_array_extent(a, first, bytes);
+        fm_assert(slab != arena::array_extent_marker);
+        push_pending_extent(a, first, bytes);
     }
     else
     {
-        if (!is_single_threaded)
-            free_pending_extents(a);
-        const extent_bounds e = find_extent(a, first_byte, bytes);
-        put_extent_on_free_list(a, e.start, e.end);
+        if (slab == arena::array_extent_marker)
+        {
+            fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
+            (void)exchange_slab_index(a, unit, arena::freed_array_extent_marker);
+            a.num_allocated_array_extents--;
+            push_uncoalesced_array_extent(a, first, bytes);
+        }
+        else
+        {
+            const extent_bounds e = find_extent(a, first_byte, bytes);
+            put_extent_on_free_list(a, e.start, e.end);
+        }
+        a.net_bytes_freed_since_decommitting += bytes;
+        maybe_decommit_free_extents(a);
     }
-    a.net_bytes_freed_since_decommitting += bytes;
-    maybe_decommit_free_extents(a);
-    end_extent_allocation(a);
 }
 
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] u32 array_bytes)
@@ -1096,15 +1114,11 @@ void release_unused_memory(arena& a)
     if (!atomic_load(&a.reservation_state, memory_order::acquire))
         return;
     reserve_arena_addr_range(a);
-    if (a.merge_deallocated_bits_of_pools)
-        a.merge_deallocated_bits_of_pools(a.resource);
     if (a.give_back_empty_slabs)
         a.give_back_empty_slabs(a.resource);
-    begin_extent_allocation(a);
-    if (a.thread_model != thread_model::single_threaded)
-        free_pending_extents(a);
+    lock_arena(a);
     decommit_extents_on_free_lists(a, true);
-    end_extent_allocation(a);
+    unlock_arena(a);
 }
 
 #ifdef _WIN32

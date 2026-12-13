@@ -40,8 +40,8 @@ struct tunables
                                         ? slab::buffer_source::operator_new
                                         : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
-    // When true, a pool keeps one empty slab and gives back the others. Under single_threaded it does so as each
-    // empties, else when it next merges deallocated bits. The arena takes back the rest before it grows.
+    // When true, a pool keeps one empty slab and gives back the others as each empties.
+    // The arena takes back the rest before it grows.
     bool is_empty_slab_given_back = true;
     // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
     // It skips extents freed since then, which stay committed until it next decommits.
@@ -91,7 +91,7 @@ struct arena
 
     virtual_memory memory, pagemap_memory;
     // reservation_state is 0 before reservation, 1 during it and 2 once the pointers are published.
-    u32 reservation_state = 0, is_extent_allocation_in_progress = 0;
+    u32 reservation_state = 0;
     char* base = nullptr;
     // Debug3 stores an array's byte count minus one in the first two pagemap units starting inside its payload.
     // The first unit's marker holds bit 24, and the second holds the low 24 bits. Both keep their boundary bits.
@@ -127,15 +127,12 @@ struct arena
     u32 num_uncoalesced_array_extents = 0;
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
-    // Null under single_threaded, whose deallocations are never queued.
-    void (*merge_deallocated_bits_of_pools)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
-    // The list of array extents that the next allocate_extent(), deallocate_extent() or release_unused_memory()
-    // frees starts here, in 16-byte units from base, or is empty when this is (u32)-1.
-    alignas(hardware_destructive_interference_size) u32 first_pending_extent = (u32)-1;
-    // The lists of pools whose needs_merge or needs_empty_slab_check is set start here, as pool_pointer_index of
-    // resource. Each list is empty at (u32)-1, and pools join it atomically.
-    u32 first_pool_needing_merge = (u32)-1;
+    // Under multi_threaded, bit 32 is set while a thread holds the arena's lock. Before unlocking, it frees the
+    // extents on the list at the low 32 bits, in 16-byte units from base. The list is empty at (u32)-1.
+    alignas(hardware_destructive_interference_size) u64 lock_and_first_pending_extent = (u32)-1;
+    // The list of pools whose needs_empty_slab_check is set starts here, as pool_pointer_index of resource.
+    // It is empty at (u32)-1, and pools join it atomically.
     u32 first_pool_needing_empty_slab_check = (u32)-1;
 
     explicit constexpr arena(const tunables& tunables) noexcept;
@@ -157,9 +154,10 @@ void reserve_arena_addr_range(arena& a);
 // pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
+// Under multi_threaded, the thread holding the arena's lock frees it, or the caller when none does.
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
-// Puts the array extent that allocate_extent() returned first for on the list at arena::first_pending_extent.
-// Any thread may call it under multi_threaded.
+// Frees the array extent that allocate_extent() returned first for, as deallocate_extent() does under
+// multi_threaded. Any thread may call it.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 void release_unused_memory(arena& a);
 #ifdef _WIN32

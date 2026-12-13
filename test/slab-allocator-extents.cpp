@@ -22,7 +22,7 @@ struct tag_arrays_at_size_class_boundaries;
 struct tag_arrays_of_two_sizes_sharing_pool;
 struct tag_freed_array_extent_merging_and_serving_slab;
 struct tag_arena_counting_allocated_array_extents;
-struct tag_array_extent_pending_until_next_extent;
+struct tag_array_extent_reused_after_deallocation;
 struct tag_free_extent_of_more_than_4_mib;
 struct tag_2_mib_array_at_8192_alignment;
 struct tag_freed_1_mib_array_extent_reused;
@@ -528,9 +528,9 @@ void test_arena_counting_allocated_array_extents()
 }
 
 template<slab::thread_model Model>
-void test_array_extent_pending_until_next_extent()
+void test_array_extent_reused_after_deallocation()
 {
-    using R = slab::memory_resource<tag_array_extent_pending_until_next_extent, without_guard_pages(Model)>;
+    using R = slab::memory_resource<tag_array_extent_reused_after_deallocation, without_guard_pages(Model)>;
     constexpr u32 bytes = 65536;
     R r;
     slab::std_allocator<char, R> a{&r};
@@ -705,10 +705,12 @@ void test_slabs_of_pool_that_stopped_allocating_given_back()
         a.deallocate(x);
     r.template deallocate_array<16>(array, slab_bytes);
     const slab::detail::pool_state& s = *r.template pool_state<1024, 1, test_object<1024>>();
-    fm_assert(s.num_slabs_created - s.num_given_back_slabs == num_slabs);
+    fm_assert(s.num_slabs_created == num_slabs);
+    // The frees gave back every empty slab but the one the pool keeps.
+    fm_assert(s.num_given_back_slabs == num_slabs - 1);
     const u32 bump_offset = r.arena().bump_offset;
     char* const q = allocate_bytes(b);
-    fm_assert(s.num_slabs_created - s.num_given_back_slabs == 1 && r.arena().bump_offset == bump_offset);
+    fm_assert(r.arena().bump_offset == bump_offset);
     b.deallocate(q);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
@@ -831,7 +833,7 @@ void run_slab_allocator_extent_tests()
     test_freed_array_extent_merging_and_serving_slab();
     test_arena_counting_allocated_array_extents<single_threaded>();
     test_arena_counting_allocated_array_extents<multi_threaded>();
-    test_array_extent_pending_until_next_extent<multi_threaded>();
+    test_array_extent_reused_after_deallocation<multi_threaded>();
     test_free_extent_of_more_than_4_mib();
     test_2_mib_array_at_8192_alignment_from_free_extent();
     test_freed_1_mib_array_extent_reused<single_threaded>();

@@ -18,13 +18,6 @@ namespace floormat::slab::detail {
 // instantiated first. The .inl specializes this as true. https://github.com/llvm/llvm-project/issues/20160
 template<typename Tag, typename = void> struct is_slab_allocator_inl_included : std::false_type {};
 
-struct null_mutex
-{
-    void lock() noexcept;
-    [[nodiscard]] bool try_lock() noexcept;
-    void unlock() noexcept;
-};
-
 struct pool_constants
 {
     static constexpr u32 max_nonfull_slab_bitmap_levels = 4, max_given_back_slab_bitmap_levels = 4;
@@ -142,7 +135,8 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     offset = free_bitmaps_offset + round_up(u64{max_slabs} * free_bitmap_bytes, page_bytes);
     if (is_deallocation_lock_free())
     {
-        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes, hardware_destructive_interference_size));
+        // slab_deallocation_bitmap holds 8 bytes more than slab_free_bitmap.
+        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + 8, hardware_destructive_interference_size));
         deallocation_bitmaps_offset = to_u32(offset);
         offset += round_up(u64{max_slabs} * deallocation_bitmap_bytes, page_bytes);
     }
@@ -205,8 +199,13 @@ template<u32 NumWords>
 struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap
 {
     u32 first_buffer_offset;
-    // Valid while the slab is on the list that starts at pool_state::first_slab_to_merge.
+    // Valid while needs_merge is 1.
     u32 next_slab_to_merge;
+    // Buffers of the slab that allocate() returned, minus the deallocate() calls that decremented it.
+    u32 num_live_buffers;
+    // 1 from when the slab joins the list at pool_state::lock_and_first_slab_to_merge until the merge that took it
+    // off clears it. Changed only by exchanges.
+    u8 needs_merge;
     u64 summary;
     u64 words[NumWords];
 };
@@ -216,8 +215,13 @@ struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap<
 {
     u32 first_buffer_offset;
     u32 next_slab_to_merge;
+    u32 num_live_buffers;
+    u8 needs_merge;
     u64 words[1];
 };
+
+// The high bit of pool_state::lock_and_first_slab_to_merge, and the value of the others when its list is empty.
+constexpr inline u32 pool_lock_bit = 1u << 31, no_slab_to_merge = pool_lock_bit - 1;
 
 struct alignas(hardware_destructive_interference_size) pool_state
 {
@@ -229,15 +233,11 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 num_slabs_created = 0;
     u32 pool_pointer_index = 0;
 
-    // The list of slabs with deallocated bits starts here, or is empty when this is (u32)-1.
-    alignas(hardware_destructive_interference_size) u32 first_slab_to_merge = (u32)-1;
-    // 1 from when the pool joins the list at arena::first_pool_needing_merge until the merge that took it off
-    // clears it. Changed only by exchanges.
-    u8 needs_merge = 0;
-    // Valid while the pool is on the list that starts at arena::first_pool_needing_merge.
-    u32 next_pool_needing_merge = (u32)-1;
+    // Under multi_threaded, pool_lock_bit is set while a thread holds the pool's lock. The other bits start
+    // the list of slabs with deallocated bits, which the holder merges before unlocking.
+    alignas(hardware_destructive_interference_size) u32 lock_and_first_slab_to_merge = no_slab_to_merge;
     // 1 from when the pool joins the list at arena::first_pool_needing_empty_slab_check until the empty slab check
-    // that took it off clears it. Changed only by exchanges.
+    // that took it off clears it. Under multi_threaded, read and written only with the pool locked.
     u8 needs_empty_slab_check = 0;
     // Valid while the pool is on the list that starts at arena::first_pool_needing_empty_slab_check.
     u32 next_pool_needing_empty_slab_check = (u32)-1;
@@ -272,31 +272,39 @@ struct alignas(hardware_destructive_interference_size) pool_state
     virtual_memory header_memory;
 };
 
-template<LockC Mutex>
 struct pool
 {
     pool_constants P;
     pool_state s;
-    Mutex mutex;
 
     explicit pool(const pool_constants& P) noexcept;
 };
 
-// The caller holds mutex when nonnull. Slow memory operations temporarily release it.
-template<u32 NumWords> u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s, Spinlock* mutex);
+// The caller holds the pool's lock under multi_threaded. Slow memory operations temporarily release it.
+template<u32 NumWords> u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s);
+// The caller holds the pool's lock.
 template<u32 NumWords> void merge_deallocated_bits(const pool_constants& P, pool_state& s);
+// Puts slab on the pool's list unless it's there. When is_slab_emptied and no thread holds the pool's lock,
+// the caller takes the lock and merges the list.
+template<u32 NumWords>
+void push_slab_to_merge(const pool_constants& P, pool_state& s, u32 slab, bool is_slab_emptied) noexcept;
+// Spins while another thread holds the pool's lock.
+void lock_pool(pool_state& s) noexcept;
+[[nodiscard]] bool try_lock_pool(pool_state& s) noexcept;
+// Merges the deallocated bits of the slabs on the pool's list, then releases the lock.
+void unlock_pool(const pool_constants& P, pool_state& s) noexcept;
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);
-// Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's mutex.
+// Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's lock.
 void give_back_empty_slabs(const pool_constants& P, pool_state& s);
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab, u32 unit);
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 unit);
 void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab);
 // With a null arena the pool holds no slab and comes from operator new, and callers change s.num_allocated_buffers
 // atomically.
-template<LockC Mutex> pool<Mutex>* create_pool(const pool_constants& P, arena* arena);
+pool* create_pool(const pool_constants& P, arena* arena);
 // Every buffer of the pool must be deallocated.
-template<LockC Mutex> void destroy_pool(pool<Mutex>* pool) noexcept;
+void destroy_pool(pool* pool) noexcept;
 // Returns a mapping of its own holding bytes at a multiple of alignment.
 // Objects and arrays above Tunables.max_array_extent_bytes are large.
 [[nodiscard]] void* allocate_large_buffer(usize bytes, usize alignment) noexcept;
@@ -344,8 +352,7 @@ class memory_resource final
     // operator new keeps the 16-byte minimum that slabs give.
     template<usize Align> static constexpr usize alignment_without_slabs =
         Tunables.buffer_source == buffer_source::guard_pages || Align >= 16 ? Align : 16;
-    using mutex_type = std::conditional_t<is_multi_threaded, Spinlock, detail::null_mutex>;
-    using pool_type = detail::pool<mutex_type>;
+    using pool_type = detail::pool;
 
     static constexpr u32 first_size_class_index(u32 alignment_shift);
     static constexpr u32 pool_pointers_per_page = 4096 / (u32)sizeof(uptr);
@@ -359,9 +366,7 @@ class memory_resource final
     u64 load_committed_pool_pointer_pages(u32 word) const noexcept;
     // Calls f with each pool created, reading only committed pages of _pool_pointer_memory.
     template<typename F> void for_each_pool(F&& f) const noexcept;
-    // Stored in arena::merge_deallocated_bits_of_pools. Pools whose mutex is held stay on the list.
-    static void merge_deallocated_bits_of_pools(void* resource) noexcept;
-    // Stored in arena::give_back_empty_slabs. Pools whose mutex is held keep their empty slabs.
+    // Stored in arena::give_back_empty_slabs. Pools whose lock is held keep their empty slabs.
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
@@ -401,7 +406,6 @@ public:
                   Tunables.max_array_extent_bytes <= Tunables.arena_reservation_bytes);
     static_assert(Tunables.bytes_until_superpages == slab::tunables::no_superpages ||
                   Tunables.bytes_until_superpages % (64 << 10) == 0);
-    static_assert(LockC<mutex_type>);
     static_assert(detail::is_slab_allocator_inl_included<Tag>::value,
                   "include compat/slab-allocator.inl before instantiating slab::memory_resource");
 

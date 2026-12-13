@@ -27,8 +27,6 @@ concept can_allocate_object = requires (const A& a) { a.allocate(); };
 template<typename A>
 concept can_count_committed_slabs = requires (const A& a) { a.num_committed_slabs(); };
 
-static_assert(LockC<slab::detail::null_mutex>);
-
 struct tag_size_classes;
 
 using default_resource = slab::memory_resource<tag_size_classes>;
