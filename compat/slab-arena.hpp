@@ -42,9 +42,9 @@ struct tunables
                                         ? slab::buffer_source::operator_new
                                         : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
-    // When true, a pool gives back each empty slab but one as soon as it empties. The arena takes back the rest
-    // before it grows.
-    bool is_empty_slab_given_back = false;
+    // When true, a pool keeps one empty slab and gives back the others. Under single_threaded it does so as each
+    // empties, else when it next merges deallocated bits. The arena takes back the rest before it grows.
+    bool is_empty_slab_given_back = true;
     // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
     // It skips extents freed since then, which stay committed until it next decommits.
     usize min_bytes_freed_before_decommitting = 64 << 20;

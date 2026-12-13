@@ -710,7 +710,8 @@ template<slab::thread_model Model>
 void test_emptied_slabs_reused_by_arrays()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
-                                     .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+                                     .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                     .is_empty_slab_given_back = false};
     using R = slab::memory_resource<tag_emptied_slabs_reused_by_arrays, tunables>;
     constexpr u32 num_buffers_per_slab = 64, num_slabs = 24, n = num_slabs * num_buffers_per_slab, slab_bytes = 65536;
     R r;

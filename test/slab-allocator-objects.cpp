@@ -536,7 +536,8 @@ void run_slab_allocator_object_tests()
     test_std_allocator<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
     test_std_allocator<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_std_allocator<without_guard_pages(single_threaded)>();
-    test_std_containers<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
+    test_std_containers<slab::tunables{.buffer_source = slab::buffer_source::slabs,
+                                       .is_empty_slab_given_back = false}>();
     test_std_containers<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_std_containers<slab::tunables{.has_pool_per_type = false}>();
     test_std_containers<without_guard_pages(single_threaded)>();
