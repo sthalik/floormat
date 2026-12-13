@@ -29,6 +29,7 @@ struct tag_deallocating_while_allocating;
 struct tag_guard_pages_with_deallocating_threads;
 struct tag_slab_given_back_in_merge;
 struct tag_slabs_emptied_while_pool_locked;
+struct tag_kept_slab_and_other_slab_emptied_at_once;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
@@ -596,6 +597,47 @@ void test_slabs_emptied_while_pool_locked()
     for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0);
+}
+
+void test_kept_slab_and_other_slab_emptied_at_once()
+{
+    constexpr slab::tunables settings{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
+                                     .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_kept_slab_and_other_slab_emptied_at_once, settings>;
+    constexpr auto& P = R::template pool_constants<1024, 1>;
+    static_assert(P.num_buffers_in_first_slab == P.num_buffers_per_slab);
+    constexpr u32 n = P.num_buffers_per_slab;
+    for (u32 i = 0; i < 1024; i++)
+    {
+        R r;
+        const slab::allocator<test_object<1024>, R> a{&r};
+        char* k[n];
+        char* m[n];
+        for (char*& x : k)
+            x = allocate_bytes(a);
+        for (char*& x : m)
+            x = allocate_bytes(a);
+        for (char* x : k)
+            a.deallocate(x);
+        for (u32 j = 1; j < n; j++)
+            a.deallocate(m[j]);
+        char* const p = allocate_bytes(a);
+        fm_assert(p >= k[0] && p <= k[n - 1]);
+        run_threads<2>([&](u32 t) {
+            if (t == 0)
+            {
+                // Thread 0's free lands at each point of thread 1's merge as the delay varies.
+                for (u32 j = 0; j < i % 256; j++)
+                    cpu_relax();
+                a.deallocate(p);
+            }
+            else
+                a.deallocate(m[0]);
+        });
+        // num_committed_slabs() would merge first, giving back an empty slab the frees left unmerged.
+        const auto& s = *r.template pool_state<1024, 1, test_object<1024>>();
+        fm_assert(s.num_slabs_created - s.num_given_back_slabs == 1);
+    }
 }
 
 template<slab::thread_model Model, usize Align>
@@ -1435,6 +1477,7 @@ void Test::test_slab_allocator_threads()
     test_guard_pages_with_deallocating_threads();
     test_slab_given_back_in_merge<multi_threaded>();
     test_slabs_emptied_while_pool_locked();
+    test_kept_slab_and_other_slab_emptied_at_once();
     test_array_extent_sizes<single_threaded, 16>();
     test_array_extent_sizes<multi_threaded, 16>();
     test_array_extent_sizes<single_threaded, 8192>();

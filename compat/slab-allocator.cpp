@@ -106,7 +106,7 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
     if (s.slab_of_last_deallocation == slab)
         s.first_buffer_offset_of_last_deallocation = (u32)-1;
     if (s.kept_empty_slab == slab)
-        s.kept_empty_slab = (u32)-1;
+        atomic_store(&s.kept_empty_slab, (u32)-1, memory_order::relaxed);
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
     if (P.is_deallocation_lock_free())
         D[slab].first_buffer_offset = (u32)-1;
@@ -469,9 +469,25 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
 {
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     const u32 kept = s.kept_empty_slab;
-    if (kept == (u32)-1 || kept == slab || !is_slab_empty<NumWords>(P, F[kept], kept))
+    bool is_slab_kept = kept == (u32)-1 || kept == slab;
+    if (!is_slab_kept && !is_slab_empty<NumWords>(P, F[kept], kept))
     {
-        s.kept_empty_slab = slab;
+        is_slab_kept = true;
+        if (P.is_deallocation_lock_free())
+        {
+            // Either the deallocate() that empties kept loads slab here and merges, or this load sees its count.
+            atomic_store(&s.kept_empty_slab, slab, memory_order::seq_cst);
+            const auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
+            if (!atomic_load(&D[kept].num_live_buffers, memory_order::seq_cst))
+            {
+                atomic_store(&s.kept_empty_slab, kept, memory_order::relaxed);
+                is_slab_kept = false;
+            }
+        }
+    }
+    if (is_slab_kept)
+    {
+        atomic_store(&s.kept_empty_slab, slab, memory_order::relaxed);
         if (!(s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64)))
             add_to_emptied_slab_bitmap(P, s, slab);
     }

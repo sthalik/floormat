@@ -162,10 +162,14 @@ template<u32 NumWords>
         if constexpr (NumWords > 1)
             if (!old)
                 needs_push = !atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
-        const u32 num_live_buffers = atomic_fetch_sub(&d.num_live_buffers, 1u, memory_order::acq_rel) - 1;
+        // The kept empty slab needs no merge to stay. Both seq_cst, so either maybe_give_back_empty_slab() sees
+        // this count, or this load sees the slab it keeps instead.
+        const u32 num_live_buffers = atomic_fetch_sub(&d.num_live_buffers, 1u, memory_order::seq_cst) - 1;
         fm_assert(num_live_buffers != (u32)-1);
-        if (needs_push || !num_live_buffers)
-            push_slab_to_merge<NumWords>(P, s, k, !num_live_buffers);
+        const bool is_slab_emptied =
+            !num_live_buffers && atomic_load(&s.kept_empty_slab, memory_order::seq_cst) != k;
+        if (needs_push || is_slab_emptied)
+            push_slab_to_merge<NumWords>(P, s, k, is_slab_emptied);
     }
 }
 
