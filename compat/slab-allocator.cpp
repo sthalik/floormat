@@ -380,7 +380,8 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
     if (kept == (u32)-1 || kept == slab || !is_slab_empty<NumWords>(P, F[kept], kept))
     {
         s.kept_empty_slab = slab;
-        add_to_emptied_slab_bitmap(P, s, slab);
+        if (!(s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64)))
+            add_to_emptied_slab_bitmap(P, s, slab);
     }
     else
         give_back_slab<NumWords>(P, s, slab);
