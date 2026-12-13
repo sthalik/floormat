@@ -648,16 +648,16 @@ void coalesce_array_extents(arena& a)
 
 struct pending_extent_header
 {
-    u32 next, bytes, slab;
+    u32 next, bytes;
 };
 
-void push_pending_extent(arena& a, u32 first, u32 bytes, u32 slab)
+void push_pending_extent(arena& a, u32 first, u32 bytes)
 {
     char* const p = a.base + (usize)first * 16;
 #if fm_ASAN
     __asan_poison_memory_region(p, bytes);
 #endif
-    pending_extent_header h{atomic_load(&a.first_pending_extent, memory_order::relaxed), bytes, slab};
+    pending_extent_header h{atomic_load(&a.first_pending_extent, memory_order::relaxed), bytes};
     do
         store_into_free_extent(p, h);
     while (!atomic_compare_exchange_weak(&a.first_pending_extent, h.next, first, memory_order::release));
@@ -673,17 +673,8 @@ void free_pending_extents(arena& a)
             const usize first_byte = (usize)first * 16;
             const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
             const u32 unit = (u32)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-            if (h.slab == arena::array_extent_marker)
-            {
-                fm_assert(slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker);
-                push_uncoalesced_array_extent(a, first, h.bytes);
-            }
-            else
-            {
-                fm_assert(slab_index(load_pagemap_entry(a, unit)) == h.slab);
-                const auto e = find_extent(a, first_byte, h.bytes);
-                put_extent_on_free_list(a, e.start, e.end);
-            }
+            fm_assert(slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker);
+            push_uncoalesced_array_extent(a, first, h.bytes);
             a.net_bytes_freed_since_decommitting += h.bytes;
             first = h.next;
         }
@@ -1054,29 +1045,26 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     fm_assert(first_slab == slab || slab == arena::array_extent_marker &&
                                   first_slab == arena::array_extent_size_high_bit_marker);
 #endif
-    if (a.thread_model != thread_model::single_threaded)
+    const bool is_single_threaded = a.thread_model == thread_model::single_threaded;
+    begin_extent_allocation(a);
+    if (slab == arena::array_extent_marker)
     {
-        fm_assert(slab != arena::array_extent_marker);
-        push_pending_extent(a, first, bytes, slab);
+        fm_assert(is_single_threaded);
+        fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
+        (void)exchange_slab_index(a, unit, arena::freed_array_extent_marker);
+        a.num_allocated_array_extents--;
+        push_uncoalesced_array_extent(a, first, bytes);
     }
     else
     {
-        if (slab == arena::array_extent_marker)
-        {
-            fm_assert(a.thread_model == thread_model::single_threaded);
-            fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
-            (void)exchange_slab_index(a, unit, arena::freed_array_extent_marker);
-            a.num_allocated_array_extents--;
-            push_uncoalesced_array_extent(a, first, bytes);
-        }
-        else
-        {
-            const extent_bounds e = find_extent(a, first_byte, bytes);
-            put_extent_on_free_list(a, e.start, e.end);
-        }
-        a.net_bytes_freed_since_decommitting += bytes;
-        maybe_decommit_free_extents(a);
+        if (!is_single_threaded)
+            free_pending_extents(a);
+        const extent_bounds e = find_extent(a, first_byte, bytes);
+        put_extent_on_free_list(a, e.start, e.end);
     }
+    a.net_bytes_freed_since_decommitting += bytes;
+    maybe_decommit_free_extents(a);
+    end_extent_allocation(a);
 }
 
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] u32 array_bytes)
@@ -1097,7 +1085,7 @@ void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] 
     fm_assert(old_slab == first_slab);
 #endif
     atomic_fetch_sub(&a.num_allocated_array_extents, 1u, memory_order::relaxed);
-    push_pending_extent(a, first, bytes, arena::array_extent_marker);
+    push_pending_extent(a, first, bytes);
 }
 
 void release_unused_memory(arena& a)

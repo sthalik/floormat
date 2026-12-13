@@ -937,6 +937,43 @@ void test_reused_older_free_extents_not_postponing_decommitting()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_slabs_given_back_by_merge_decommitted;
+
+template<slab::thread_model Model>
+void test_slabs_given_back_by_merge_decommitted()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = true,
+                                      .min_bytes_freed_before_decommitting = 1 << 20};
+    using R = slab::memory_resource<tag_slabs_given_back_by_merge_decommitted, tunables>;
+    constexpr u32 num_full_slabs = 40, max_buffers = 4096;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    char* buffers[max_buffers];
+    u32 n = 0, first_buffer_of_second_slab = 0, num_buffers_per_slab = 0;
+    while (a.num_committed_slabs() <= num_full_slabs)
+    {
+        fm_assert(n < max_buffers);
+        buffers[n++] = allocate_bytes(a);
+        if (a.num_committed_slabs() == 2 && !first_buffer_of_second_slab)
+            first_buffer_of_second_slab = n - 1;
+        else if (a.num_committed_slabs() == 3 && !num_buffers_per_slab)
+            num_buffers_per_slab = n - 1 - first_buffer_of_second_slab;
+    }
+    for (u32 i = 0; i < n; i++)
+        a.deallocate(buffers[i]);
+    fm_assert(r.arena().num_extents_decommitted == 0);
+    // Filling the last slab merges the deallocated bits, which gives back all full slabs but one.
+    for (u32 i = 0; i < num_buffers_per_slab; i++)
+        buffers[i] = allocate_bytes(a);
+    fm_assert(a.num_committed_slabs() == 2);
+    fm_assert(r.arena().num_extents_decommitted > 0);
+    for (u32 i = 0; i < num_buffers_per_slab; i++)
+        a.deallocate(buffers[i]);
+}
+
 struct tag_small_reservation_with_superpages;
 
 template<u32 BytesUntilSuperpages>
@@ -1010,6 +1047,8 @@ void run_slab_allocator_virtual_memory_tests()
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<single_allocating_thread>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
+    test_slabs_given_back_by_merge_decommitted<single_allocating_thread>();
+    test_slabs_given_back_by_merge_decommitted<multi_threaded>();
     test_arrays_above_largest_slab();
 }
 

@@ -130,8 +130,8 @@ struct arena
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
-    // The list of extents that the next allocate_extent() or release_unused_memory() frees starts here, in
-    // 16-byte units from base, or is empty when this is (u32)-1.
+    // The list of array extents that the next allocate_extent(), deallocate_extent() or release_unused_memory()
+    // frees starts here, in 16-byte units from base, or is empty when this is (u32)-1.
     alignas(hardware_destructive_interference_size) u32 first_pending_extent = (u32)-1;
     // The list of pools whose needs_empty_slab_check is set starts here, as a pool_pointer_index of resource,
     // or is empty when this is (u32)-1. Pools join it atomically.
@@ -156,9 +156,10 @@ void reserve_arena_addr_range(arena& a);
 // pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
+// Under single_allocating_thread, no allocate_extent() may run meanwhile, since neither takes the arena's lock.
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
-// Puts the array extent that allocate_extent() returned first for on the list that the next allocate_extent()
-// or release_unused_memory() frees. Any thread may call it, under the thread models with lock-free deallocation.
+// Puts the array extent that allocate_extent() returned first for on the list at arena::first_pending_extent.
+// Any thread may call it, under the thread models with lock-free deallocation.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 void release_unused_memory(arena& a);
 #ifdef _WIN32
