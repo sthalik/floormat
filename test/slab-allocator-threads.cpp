@@ -785,13 +785,16 @@ void test_slab_emptied_after_give_back()
 
 struct tag_threads_creating_and_reclaiming_slabs;
 
+void* buffer_freed_during_slab_creation = nullptr;
+void (*original_merge_deallocated_bits_of_pools)(void* resource) noexcept = nullptr;
+
 template<typename R, u32 Size>
-void free_buffer_then_give_back_empty_slabs(void* resource) noexcept
+void free_buffer_then_merge_deallocated_bits_of_pools(void* resource) noexcept
 {
     run_threads<1>([resource](u32) {
-        static_cast<R*>(resource)->template deallocate<Size, 1>(buffer_freed_after_give_back);
+        static_cast<R*>(resource)->template deallocate<Size, 1>(buffer_freed_during_slab_creation);
     });
-    original_give_back_empty_slabs(resource);
+    original_merge_deallocated_bits_of_pools(resource);
 }
 
 template<slab::thread_model Model, bool IsEmptySlabGivenBack, u32 Size>
@@ -809,13 +812,13 @@ void test_unused_new_slab_reclaimed()
         x = static_cast<char*>(r.template allocate<Size, 1>());
     void* const other = r.template allocate<128, 16>();
     r.template deallocate<128, 16>(other);
-    buffer_freed_after_give_back = p[0];
+    buffer_freed_during_slab_creation = p[0];
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
-    original_give_back_empty_slabs = arena.give_back_empty_slabs;
-    arena.give_back_empty_slabs = &free_buffer_then_give_back_empty_slabs<R, Size>;
+    original_merge_deallocated_bits_of_pools = arena.merge_deallocated_bits_of_pools;
+    arena.merge_deallocated_bits_of_pools = &free_buffer_then_merge_deallocated_bits_of_pools<R, Size>;
     p[0] = static_cast<char*>(r.template allocate<Size, 1>());
-    arena.give_back_empty_slabs = original_give_back_empty_slabs;
-    fm_assert(p[0] == buffer_freed_after_give_back);
+    arena.merge_deallocated_bits_of_pools = original_merge_deallocated_bits_of_pools;
+    fm_assert(p[0] == buffer_freed_during_slab_creation);
     for (u32 i = 0; i < num_buffers; i++)
         write_pattern(p[i], Size, 193 + i);
     for (u32 i = 0; i < num_buffers; i++)

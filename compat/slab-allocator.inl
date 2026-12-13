@@ -23,6 +23,8 @@ template<typename Tag> struct is_slab_allocator_inl_included<Tag, void> : std::t
 void poison_memory_region(const void* p, usize bytes) noexcept;
 void unpoison_memory_region(const void* p, usize bytes) noexcept;
 
+void push_pool_needing_merge(pool_state& s) noexcept;
+void set_needs_merge(pool_state& s) noexcept;
 void push_pool_needing_empty_slab_check(pool_state& s) noexcept;
 void set_needs_empty_slab_check(pool_state& s) noexcept;
 
@@ -40,9 +42,9 @@ void push_slab_to_merge(pool_state& s, slab_deallocation_bitmap<NumWords>& d, u3
     do
         d.next_slab_to_merge = top;
     while (!atomic_compare_exchange_weak(&s.first_slab_to_merge, top, slab, memory_order::release));
-    // A pool that stops allocating merges only in give_back_empty_slabs_of_pools().
+    // A pool that stops allocating merges only in merge_deallocated_bits_of_pools().
     if (top == (u32)-1)
-        set_needs_empty_slab_check(s);
+        set_needs_merge(s);
 }
 
 template<u32 NumWords>
@@ -219,6 +221,8 @@ template<typename Tag, tunables Tunables>
 constexpr memory_resource<Tag, Tunables>::memory_resource() noexcept
 {
     _arena.give_back_empty_slabs = &give_back_empty_slabs_of_pools;
+    if constexpr (Tunables.thread_model != thread_model::single_threaded)
+        _arena.merge_deallocated_bits_of_pools = &merge_deallocated_bits_of_pools;
     _arena.resource = this;
 }
 
@@ -331,6 +335,31 @@ auto memory_resource<Tag, Tunables>::find_pool() const noexcept -> pool_type*
 }
 
 template<typename Tag, tunables Tunables>
+void memory_resource<Tag, Tunables>::merge_deallocated_bits_of_pools(void* resource) noexcept
+{
+    auto& r = *static_cast<memory_resource*>(resource);
+    u32 i = atomic_exchange(&r._arena.first_pool_needing_merge, (u32)-1, memory_order::acquire);
+    while (i != (u32)-1)
+    {
+        pool_type* const pool = r.find_pool(i);
+        detail::pool_state& s = pool->s;
+        // Read before the flag clears, since a deallocate() that then finds it clear pushes the pool again.
+        i = s.next_pool_needing_merge;
+        if (!pool->mutex.try_lock())
+            detail::push_pool_needing_merge(s);
+        else
+        {
+            // Cleared before the merge, so a deallocate() that then finds no slab to merge pushes the pool.
+            (void)atomic_exchange(&s.needs_merge, u8{0}, memory_order::acq_rel);
+            detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
+                detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
+            });
+            pool->mutex.unlock();
+        }
+    }
+}
+
+template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resource) noexcept
 {
     auto& r = *static_cast<memory_resource*>(resource);
@@ -339,21 +368,12 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
     {
         pool_type* const pool = r.find_pool(i);
         detail::pool_state& s = pool->s;
-        // Read before the flag clears, since a deallocate() that then finds it clear pushes the pool again.
         i = s.next_pool_needing_empty_slab_check;
         if (!pool->mutex.try_lock())
             detail::push_pool_needing_empty_slab_check(s);
         else
         {
-            if constexpr (Tunables.thread_model != thread_model::single_threaded)
-                detail::call_with_num_bitmap_words(pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
-                    detail::merge_deallocated_bits<decltype(num_words)::value>(pool->P, pool->s);
-                });
-            // Cleared after the merge, so the slabs it empties, which this visit gives back, don't push the pool.
-            // A deallocate() that found the flag set after the merge didn't push the pool.
             (void)atomic_exchange(&s.needs_empty_slab_check, u8{0}, memory_order::acq_rel);
-            if (atomic_load(&s.first_slab_to_merge, memory_order::relaxed) != (u32)-1)
-                detail::set_needs_empty_slab_check(s);
             detail::give_back_empty_slabs(pool->P, s);
             pool->mutex.unlock();
         }

@@ -882,6 +882,9 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
 {
     const bool is_single_threaded = a.thread_model == thread_model::single_threaded;
     reserve_arena_addr_range(a);
+    // Before begin_extent_allocation(), since giving back a slab takes the arena's lock under the pool's mutex.
+    if (!is_single_threaded && atomic_load(&a.first_pool_needing_merge, memory_order::relaxed) != (u32)-1)
+        a.merge_deallocated_bits_of_pools(a.resource);
     begin_extent_allocation(a);
     if (!is_single_threaded)
         free_pending_extents(a);
@@ -1093,6 +1096,8 @@ void release_unused_memory(arena& a)
     if (!atomic_load(&a.reservation_state, memory_order::acquire))
         return;
     reserve_arena_addr_range(a);
+    if (a.merge_deallocated_bits_of_pools)
+        a.merge_deallocated_bits_of_pools(a.resource);
     if (a.give_back_empty_slabs)
         a.give_back_empty_slabs(a.resource);
     begin_extent_allocation(a);

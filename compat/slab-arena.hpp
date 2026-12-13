@@ -129,12 +129,15 @@ struct arena
     u32 num_uncoalesced_array_extents = 0;
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
+    // Null under single_threaded, whose deallocations are never queued.
+    void (*merge_deallocated_bits_of_pools)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
     // The list of array extents that the next allocate_extent(), deallocate_extent() or release_unused_memory()
     // frees starts here, in 16-byte units from base, or is empty when this is (u32)-1.
     alignas(hardware_destructive_interference_size) u32 first_pending_extent = (u32)-1;
-    // The list of pools whose needs_empty_slab_check is set starts here, as a pool_pointer_index of resource,
-    // or is empty when this is (u32)-1. Pools join it atomically.
+    // The lists of pools whose needs_merge or needs_empty_slab_check is set start here, as pool_pointer_index of
+    // resource. Each list is empty at (u32)-1, and pools join it atomically.
+    u32 first_pool_needing_merge = (u32)-1;
     u32 first_pool_needing_empty_slab_check = (u32)-1;
 
     explicit constexpr arena(const tunables& tunables) noexcept;

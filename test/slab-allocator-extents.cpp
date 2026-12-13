@@ -31,6 +31,7 @@ struct tag_pools_taking_back_their_given_back_slabs;
 struct tag_64_byte_pool_slab_after_48_byte_pool_slab;
 struct tag_free_extent_ending_at_bump_offset_extended;
 struct tag_slabs_of_pool_that_stopped_allocating_reused;
+struct tag_slabs_of_pool_that_stopped_allocating_given_back;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 struct tag_emptied_slabs_reused_by_arrays;
@@ -686,6 +687,32 @@ void test_slabs_of_pool_that_stopped_allocating_reused()
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
 
+template<slab::thread_model Model>
+void test_slabs_of_pool_that_stopped_allocating_given_back()
+{
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                     .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_slabs_of_pool_that_stopped_allocating_given_back, tunables>;
+    constexpr u32 num_buffers_per_slab = 64, num_slabs = 4, n = num_slabs * num_buffers_per_slab, slab_bytes = 65536;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    const slab::allocator<test_object<2048>, R> b{&r};
+    void* const array = r.template allocate_array<16>(slab_bytes);
+    char* p[n];
+    for (char*& x : p)
+        x = allocate_bytes(a);
+    for (char* x : p)
+        a.deallocate(x);
+    r.template deallocate_array<16>(array, slab_bytes);
+    const slab::detail::pool_state& s = *r.template pool_state<1024, 1, test_object<1024>>();
+    fm_assert(s.num_slabs_created - s.num_given_back_slabs == num_slabs);
+    const u32 bump_offset = r.arena().bump_offset;
+    char* const q = allocate_bytes(b);
+    fm_assert(s.num_slabs_created - s.num_given_back_slabs == 1 && r.arena().bump_offset == bump_offset);
+    b.deallocate(q);
+    fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
+}
+
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_one_array_per_size_class_reusing_one_slab()
 {
@@ -822,6 +849,8 @@ void run_slab_allocator_extent_tests()
     test_slabs_of_pool_that_stopped_allocating_reused<single_allocating_thread, true>();
     test_slabs_of_pool_that_stopped_allocating_reused<multi_threaded, false>();
     test_slabs_of_pool_that_stopped_allocating_reused<multi_threaded, true>();
+    test_slabs_of_pool_that_stopped_allocating_given_back<single_allocating_thread>();
+    test_slabs_of_pool_that_stopped_allocating_given_back<multi_threaded>();
     test_one_array_per_size_class_reusing_one_slab<single_threaded, false>();
     test_one_array_per_size_class_reusing_one_slab<single_threaded, true>();
     test_one_array_per_size_class_reusing_one_slab<single_allocating_thread, false>();

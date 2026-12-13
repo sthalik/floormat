@@ -231,6 +231,11 @@ struct alignas(hardware_destructive_interference_size) pool_state
 
     // The list of slabs with deallocated bits starts here, or is empty when this is (u32)-1.
     alignas(hardware_destructive_interference_size) u32 first_slab_to_merge = (u32)-1;
+    // 1 from when the pool joins the list at arena::first_pool_needing_merge until the merge that took it off
+    // clears it. Changed only by exchanges.
+    u8 needs_merge = 0;
+    // Valid while the pool is on the list that starts at arena::first_pool_needing_merge.
+    u32 next_pool_needing_merge = (u32)-1;
     // 1 from when the pool joins the list at arena::first_pool_needing_empty_slab_check until the empty slab check
     // that took it off clears it. Changed only by exchanges.
     u8 needs_empty_slab_check = 0;
@@ -354,6 +359,8 @@ class memory_resource final
     u64 load_committed_pool_pointer_pages(u32 word) const noexcept;
     // Calls f with each pool created, reading only committed pages of _pool_pointer_memory.
     template<typename F> void for_each_pool(F&& f) const noexcept;
+    // Stored in arena::merge_deallocated_bits_of_pools. Pools whose mutex is held stay on the list.
+    static void merge_deallocated_bits_of_pools(void* resource) noexcept;
     // Stored in arena::give_back_empty_slabs. Pools whose mutex is held keep their empty slabs.
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;

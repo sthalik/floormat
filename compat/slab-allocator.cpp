@@ -220,6 +220,23 @@ void unpoison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usi
 #endif
 }
 
+// The caller set s.needs_merge while it was clear, or took s off the arena's list with it still set.
+void push_pool_needing_merge(pool_state& s) noexcept
+{
+    u32* const first = &s.arena->first_pool_needing_merge;
+    u32 top = atomic_load(first, memory_order::relaxed);
+    do
+        s.next_pool_needing_merge = top;
+    while (!atomic_compare_exchange_weak(first, top, s.pool_pointer_index, memory_order::release));
+}
+
+void set_needs_merge(pool_state& s) noexcept
+{
+    // Always an exchange, so that the merge clearing it next sees what the caller wrote before.
+    if (!atomic_exchange(&s.needs_merge, u8{1}, memory_order::acq_rel))
+        push_pool_needing_merge(s);
+}
+
 // The caller set s.needs_empty_slab_check while it was clear, or took s off the arena's list with it still set.
 void push_pool_needing_empty_slab_check(pool_state& s) noexcept
 {
