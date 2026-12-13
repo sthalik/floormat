@@ -952,7 +952,7 @@ allocate_from_free_extent:
                 if (end < f.end)
                     recommit_arena_bytes(a, end, end + 16);
             }
-            else
+            else if (f.state.is_freed_since_decommitting)
                 subtract_from_net_bytes_freed(a, end - start);
             write_extent_pagemap_entries(a, start, end, slab);
             if (start > f.start)
@@ -1018,7 +1018,7 @@ allocate_from_free_extent:
             // A free extent's header can't be written before its commit,
             // so the bytes before first stay in use until then.
             const bool has_free_front = first - start >= bytes_per_pagemap_entry;
-            if (f.end && !f.state.has_decommitted_pages)
+            if (f.end && !f.state.has_decommitted_pages && f.state.is_freed_since_decommitting)
                 subtract_from_net_bytes_freed(a, f.end - (has_free_front ? first : start));
             if (has_free_front)
                 write_extent_pagemap_entries(a, start, first, arena::extent_commit_marker);

@@ -45,7 +45,7 @@ struct tunables
     // When true, a pool gives back each empty slab but one as soon as it empties. The arena takes back the rest
     // before it grows.
     bool is_empty_slab_given_back = false;
-    // The arena decommits free extents once it has freed this many bytes since it last did, net of reuse.
+    // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
     // It skips extents freed since then, which stay committed until it next decommits.
     usize min_bytes_freed_before_decommitting = 64 << 20;
     // Free extents smaller than this stay committed until release_unused_memory().
@@ -110,8 +110,8 @@ struct arena
     slab::thread_model thread_model;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
-    // Bytes freed since free extents were last decommitted, minus the bytes allocations took from free extents
-    // without decommitted pages, at least 0. Allocations reusing freed memory thus postpone decommitting.
+    // Bytes freed since free extents were last decommitted, minus the bytes allocations took back from those
+    // extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
     u64 net_bytes_freed_since_decommitting = 0;
     // Times a free extent's pages got decommitted.
     u64 num_extents_decommitted = 0;

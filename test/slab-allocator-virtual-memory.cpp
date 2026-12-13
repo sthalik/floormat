@@ -895,6 +895,48 @@ void test_reused_free_memory_postpones_decommitting()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_reused_older_free_extents_not_postponing_decommitting;
+
+template<slab::thread_model Model>
+void test_reused_older_free_extents_not_postponing_decommitting()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 16 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .min_bytes_freed_before_decommitting = 4 << 20};
+    using R = slab::memory_resource<tag_reused_older_free_extents_not_postponing_decommitting, tunables>;
+    constexpr u32 older_bytes = 16 << 20, live_bytes = 1 << 20, freed_bytes = 1 << 20, reused_bytes = 2 << 20;
+    constexpr u32 num_freed = 5;
+    R r;
+    char* const older = static_cast<char*>(r.template allocate_array<16>(older_bytes));
+    char* const between = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* freed[num_freed];
+    for (char*& p : freed)
+        p = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+    char* const last = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* const unreused_part_of_older = older + (12 << 20);
+    write_pattern(unreused_part_of_older, 65536, 241);
+    r.template deallocate_array<16>(older, older_bytes);
+    char* const small = static_cast<char*>(r.template allocate_array<16>(65536));
+    // In every thread model, decommit_extents_on_free_lists() has now run once and skipped older.
+    fm_assert(r.arena().num_extents_decommitted == 0 && is_page_committed(unreused_part_of_older));
+    char* reused[num_freed];
+    for (u32 i = 0; i < num_freed; i++)
+    {
+        r.template deallocate_array<16>(freed[i], freed_bytes);
+        reused[i] = static_cast<char*>(r.template allocate_array<16>(reused_bytes));
+    }
+    fm_assert(r.arena().num_extents_decommitted == 1);
+    fm_assert(!is_page_committed(unreused_part_of_older));
+    for (char* p : reused)
+        r.template deallocate_array<16>(p, reused_bytes);
+    r.template deallocate_array<16>(small, 65536);
+    r.template deallocate_array<16>(between, live_bytes);
+    r.template deallocate_array<16>(last, live_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
 struct tag_small_reservation_with_superpages;
 
 template<u32 BytesUntilSuperpages>
@@ -965,6 +1007,9 @@ void run_slab_allocator_virtual_memory_tests()
     test_reused_free_memory_postpones_decommitting<single_threaded>();
     test_reused_free_memory_postpones_decommitting<single_allocating_thread>();
     test_reused_free_memory_postpones_decommitting<multi_threaded>();
+    test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
+    test_reused_older_free_extents_not_postponing_decommitting<single_allocating_thread>();
+    test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_arrays_above_largest_slab();
 }
 
