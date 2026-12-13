@@ -198,8 +198,6 @@ struct free_extent_state
     bool has_decommitted_pages = false, has_committed_pages = true;
     // An extent freed since free extents were last decommitted stays committed until the next time.
     bool is_freed_since_decommitting = true;
-    // From deallocate_extent(). The next decommitting includes the extent, even when small or recently freed.
-    bool needs_decommitting = false;
 };
 
 // The first 16 bytes of a free extent, whose last 16 hold its start. Offsets and sizes are in 16-byte units.
@@ -454,7 +452,7 @@ void subtract_from_net_bytes_freed(arena& a, u64 bytes)
 }
 
 // Puts the extent [start, end) on a free list, merged with the free extents on either side.
-void put_extent_on_free_list(arena& a, usize start, usize end, bool needs_decommitting = false)
+void put_extent_on_free_list(arena& a, usize start, usize end)
 {
 #if fm_ASAN
     __asan_poison_memory_region(a.base + start, end - start);
@@ -462,14 +460,13 @@ void put_extent_on_free_list(arena& a, usize start, usize end, bool needs_decomm
     constexpr u32 free_entry = arena::free_extent_marker << arena::num_extent_start_bits;
     usize merged_start = start, merged_end = end, largest_part_bytes = end - start;
     // The largest part decides is_freed_since_decommitting, so small frees can't keep a large extent committed.
-    free_extent_state state{.needs_decommitting = needs_decommitting};
+    free_extent_state state;
     if (start > 0 && slab_index(load_pagemap_entry(a, (u32)((start - 1) / bytes_per_pagemap_entry)))
                      == arena::free_extent_marker)
     {
         merged_start = (usize)load_from_free_extent<u32>(a.base + start - 16) * 16;
         const auto h = load_free_extent_header(a, (u32)(merged_start / 16));
         state.has_decommitted_pages = h.state.has_decommitted_pages;
-        state.needs_decommitting |= h.state.needs_decommitting;
         if (start - merged_start > largest_part_bytes)
         {
             largest_part_bytes = start - merged_start;
@@ -484,7 +481,6 @@ void put_extent_on_free_list(arena& a, usize start, usize end, bool needs_decomm
         const auto h = load_free_extent_header(a, (u32)(end / 16));
         merged_end = end + (usize)h.size * 16;
         state.has_decommitted_pages |= h.state.has_decommitted_pages;
-        state.needs_decommitting |= h.state.needs_decommitting;
         if (merged_end - end > largest_part_bytes)
             state.is_freed_since_decommitting = h.state.is_freed_since_decommitting;
         remove_from_free_list(a, (u32)(end / 16));
@@ -655,17 +651,15 @@ void coalesce_array_extents(arena& a)
 struct pending_extent_header
 {
     u32 next, bytes, slab;
-    bool needs_decommitting;
 };
 
-void push_pending_extent(arena& a, u32 first, u32 bytes, u32 slab, bool needs_decommitting = false)
+void push_pending_extent(arena& a, u32 first, u32 bytes, u32 slab)
 {
     char* const p = a.base + (usize)first * 16;
 #if fm_ASAN
     __asan_poison_memory_region(p, bytes);
 #endif
-    pending_extent_header h{atomic_load(&a.first_pending_extent, memory_order::relaxed), bytes, slab,
-                            needs_decommitting};
+    pending_extent_header h{atomic_load(&a.first_pending_extent, memory_order::relaxed), bytes, slab};
     do
         store_into_free_extent(p, h);
     while (!atomic_compare_exchange_weak(&a.first_pending_extent, h.next, first, memory_order::release));
@@ -690,7 +684,7 @@ void free_pending_extents(arena& a)
             {
                 fm_assert(slab_index(load_pagemap_entry(a, unit)) == h.slab);
                 const auto e = find_extent(a, first_byte, h.bytes);
-                put_extent_on_free_list(a, e.start, e.end, h.needs_decommitting);
+                put_extent_on_free_list(a, e.start, e.end);
             }
             a.net_bytes_freed_since_decommitting += h.bytes;
             first = h.next;
@@ -749,14 +743,13 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
             while (first != no_free_extent)
             {
                 auto h = load_free_extent_header(a, first);
-                if (h.state.is_freed_since_decommitting && !is_forced && !h.state.needs_decommitting)
+                if (h.state.is_freed_since_decommitting && !is_forced)
                 {
                     h.state.is_freed_since_decommitting = false;
                     store_free_extent_header(a, first, h);
                 }
                 else if (h.state.has_committed_pages &&
-                         (is_forced || h.state.needs_decommitting ||
-                          (u64)h.size * 16 >= min_extent_bytes_for_decommit))
+                         (is_forced || (u64)h.size * 16 >= min_extent_bytes_for_decommit))
                 {
                     const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
                     const usize begin = round_up(start + 16, page);
@@ -769,7 +762,6 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                     }
                     h.state.has_committed_pages = false;
                     h.state.is_freed_since_decommitting = false;
-                    h.state.needs_decommitting = false;
                     store_free_extent_header(a, first, h);
                 }
                 first = h.next;
@@ -1051,8 +1043,7 @@ allocate_from_free_extent:
     }
 }
 
-void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]] u32 array_bytes,
-                       bool needs_decommitting)
+void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]] u32 array_bytes)
 {
     const u32 bump_offset = atomic_load(&a.bump_offset, memory_order::relaxed);
     fm_assert(first <= bump_offset && bytes <= (usize)(bump_offset - first) * 16);
@@ -1068,7 +1059,7 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     if (a.thread_model != thread_model::single_threaded)
     {
         fm_assert(slab != arena::array_extent_marker);
-        push_pending_extent(a, first, bytes, slab, needs_decommitting);
+        push_pending_extent(a, first, bytes, slab);
     }
     else
     {
@@ -1083,7 +1074,7 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
         else
         {
             const extent_bounds e = find_extent(a, first_byte, bytes);
-            put_extent_on_free_list(a, e.start, e.end, needs_decommitting);
+            put_extent_on_free_list(a, e.start, e.end);
         }
         a.net_bytes_freed_since_decommitting += bytes;
         maybe_decommit_free_extents(a);
@@ -1122,15 +1113,6 @@ void release_unused_memory(arena& a)
     if (a.thread_model != thread_model::single_threaded)
         free_pending_extents(a);
     decommit_extents_on_free_lists(a, true);
-    end_extent_allocation(a);
-}
-
-void decommit_free_extents(arena& a)
-{
-    begin_extent_allocation(a);
-    if (a.thread_model != thread_model::single_threaded)
-        free_pending_extents(a);
-    decommit_extents_on_free_lists(a, false);
     end_extent_allocation(a);
 }
 
