@@ -184,8 +184,8 @@ void create_slab(const pool_constants& P, pool_state& s)
         }
         else
         {
-            // A reused index keeps num_live_buffers, needs_merge and next_slab_to_merge, since a deallocate() into
-            // the slab before it went back may not have decremented or pushed it yet.
+            // A reused index keeps both counts, needs_merge and next_slab_to_merge, since a deallocate() into the
+            // slab before it went back may not have counted or pushed it yet.
             if constexpr (NumWords > 1)
                 fm_debug3_assert(!atomic_load(&D[k].summary, memory_order::relaxed));
             else
@@ -478,7 +478,7 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
             // Either the deallocate() that empties kept loads slab here and merges, or this load sees its count.
             atomic_store(&s.kept_empty_slab, slab, memory_order::seq_cst);
             const auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
-            if (!atomic_load(&D[kept].num_live_buffers, memory_order::seq_cst))
+            if (atomic_load(&D[kept].num_deallocations, memory_order::seq_cst) == D[kept].num_allocations)
             {
                 atomic_store(&s.kept_empty_slab, kept, memory_order::relaxed);
                 is_slab_kept = false;

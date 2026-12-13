@@ -7,6 +7,7 @@
 #include "virtual-memory.hpp"
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <new>
 #include <version>
 #include "guard-page-memory-resource.hpp"
@@ -135,8 +136,8 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     offset = free_bitmaps_offset + round_up(u64{max_slabs} * free_bitmap_bytes, page_bytes);
     if (is_deallocation_lock_free())
     {
-        // slab_deallocation_bitmap holds 8 bytes more than slab_free_bitmap.
-        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + 8, hardware_destructive_interference_size));
+        // slab_deallocation_bitmap holds 16 bytes more than slab_free_bitmap.
+        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + 16, hardware_destructive_interference_size));
         deallocation_bitmaps_offset = to_u32(offset);
         offset += round_up(u64{max_slabs} * deallocation_bitmap_bytes, page_bytes);
     }
@@ -201,12 +202,14 @@ struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap
     u32 first_buffer_offset;
     // Valid while needs_merge is 1.
     u32 next_slab_to_merge;
-    // Buffers of the slab that allocate() returned, minus the deallocate() calls that decremented it.
-    u32 num_live_buffers;
+    // allocate() calls that returned a buffer of the slab at this index. Written under the pool's lock.
+    u32 num_allocations;
+    // deallocate() calls that freed one. The slab has no live buffer when the two counts are equal.
+    u32 num_deallocations;
     // 1 from when the slab joins the list at pool_state::lock_and_first_slab_to_merge until the merge that took it
     // off clears it. Changed only by exchanges.
     u8 needs_merge;
-    u64 summary;
+    alignas(8) u64 summary;
     u64 words[NumWords];
 };
 
@@ -215,10 +218,16 @@ struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap<
 {
     u32 first_buffer_offset;
     u32 next_slab_to_merge;
-    u32 num_live_buffers;
+    u32 num_allocations;
+    u32 num_deallocations;
     u8 needs_merge;
-    u64 words[1];
+    alignas(8) u64 words[1];
 };
+
+// Atomic u64 operands must be 8-byte aligned. i386 SysV aligns u64 members to 4 bytes.
+static_assert(offsetof(slab_deallocation_bitmap<1>, words) % 8 == 0);
+static_assert(offsetof(slab_deallocation_bitmap<2>, summary) % 8 == 0);
+static_assert(offsetof(slab_deallocation_bitmap<2>, words) % 8 == 0);
 
 // The high bits of pool_state::lock_and_first_slab_to_merge, and the value of the low bits when its list is empty.
 // A deallocate() that empties a slab while the pool is locked sets slab_emptied_while_locked_bit.

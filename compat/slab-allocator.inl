@@ -43,8 +43,8 @@ template<u32 NumWords>
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
     if (is_deallocation_lock_free)
     {
-        auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
-        atomic_fetch_add(&D[k].num_live_buffers, 1u, memory_order::relaxed);
+        auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[k];
+        atomic_store(&d.num_allocations, d.num_allocations + 1, memory_order::relaxed);
     }
     u32 w = 0;
     if constexpr (NumWords > 1)
@@ -164,10 +164,11 @@ template<u32 NumWords>
                 needs_push = !atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
         // The kept empty slab needs no merge to stay. Both seq_cst, so either maybe_give_back_empty_slab() sees
         // this count, or this load sees the slab it keeps instead.
-        const u32 num_live_buffers = atomic_fetch_sub(&d.num_live_buffers, 1u, memory_order::seq_cst) - 1;
-        fm_assert(num_live_buffers != (u32)-1);
-        const bool is_slab_emptied =
-            !num_live_buffers && atomic_load(&s.kept_empty_slab, memory_order::seq_cst) != k;
+        const u32 num_deallocations = atomic_fetch_add(&d.num_deallocations, 1u, memory_order::seq_cst) + 1;
+        // A stale count reports an emptied slab falsely, and the merge then finds a live buffer.
+        const u32 num_allocations = atomic_load(&d.num_allocations, memory_order::relaxed);
+        const bool is_slab_emptied = num_deallocations == num_allocations &&
+                                     atomic_load(&s.kept_empty_slab, memory_order::seq_cst) != k;
         if (needs_push || is_slab_emptied)
             push_slab_to_merge<NumWords>(P, s, k, is_slab_emptied);
     }
