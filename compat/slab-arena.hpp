@@ -10,8 +10,6 @@ namespace floormat::slab {
 enum class thread_model : u8
 {
     single_threaded,
-    // One thread at a time allocates from all of the resource's pools, and any thread deallocates.
-    single_allocating_thread,
     multi_threaded,
 };
 
@@ -159,10 +157,9 @@ void reserve_arena_addr_range(arena& a);
 // pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
-// Under single_allocating_thread, no allocate_extent() may run meanwhile, since neither takes the arena's lock.
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
 // Puts the array extent that allocate_extent() returned first for on the list at arena::first_pending_extent.
-// Any thread may call it, under the thread models with lock-free deallocation.
+// Any thread may call it under multi_threaded.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 void release_unused_memory(arena& a);
 #ifdef _WIN32

@@ -1030,24 +1030,17 @@ void run_slab_allocator_virtual_memory_tests()
     test_pools_without_slabs_reserving_no_memory();
 #endif
     test_release_unused_memory<single_threaded>();
-    test_release_unused_memory<single_allocating_thread>();
     test_release_unused_memory<multi_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<single_threaded>();
-    test_release_unused_memory_decommitting_extent_under_64_kib<single_allocating_thread>();
     test_release_unused_memory_decommitting_extent_under_64_kib<multi_threaded>();
     test_decommitted_free_extents<single_threaded, false>();
     test_decommitted_free_extents<single_threaded, true>();
-    test_decommitted_free_extents<single_allocating_thread, false>();
-    test_decommitted_free_extents<single_allocating_thread, true>();
     test_decommitted_free_extents<multi_threaded, false>();
     test_decommitted_free_extents<multi_threaded, true>();
     test_reused_free_memory_postpones_decommitting<single_threaded>();
-    test_reused_free_memory_postpones_decommitting<single_allocating_thread>();
     test_reused_free_memory_postpones_decommitting<multi_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
-    test_reused_older_free_extents_not_postponing_decommitting<single_allocating_thread>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
-    test_slabs_given_back_by_merge_decommitted<single_allocating_thread>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();
     test_arrays_above_largest_slab();
 }

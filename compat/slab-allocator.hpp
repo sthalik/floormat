@@ -365,14 +365,11 @@ class memory_resource final
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
-    // Outside multi_threaded and only in Debug, asserts while the result lives that no other thread is inside
-    // allocate() or allocate_array(), or under single_threaded deallocate() or deallocate_array().
-    template<bool IsAllocating> auto check_thread_collision() noexcept;
-    auto lock_maintenance() noexcept;
+    // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
+    // a call of the resource.
+    auto check_thread_collision() noexcept;
 
     detail::arena _arena{Tunables};
-    [[fm_no_unique_address]] std::conditional_t<Tunables.thread_model == thread_model::single_allocating_thread,
-                                            Spinlock, detail::null_mutex> _maintenance_mutex;
     // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
     // one per pool_per_type_index value. Each is 0 before its pool's creation, once its page is committed.
     uptr _pools = 0;
@@ -448,10 +445,9 @@ public:
         requires (std::has_single_bit(Align) && Align <= max_alignment);
 
     // Gives back empty slabs and decommits free extents except their end pages and, on Windows, large pages they
-    // hold in part. Under single_allocating_thread, it must not run during allocation.
+    // hold in part.
     void release_unused_memory() noexcept;
 
-    // Under single_allocating_thread, these must not run concurrently with allocate() or allocate_array().
     // Each is exact only while no deallocate() is running.
     template<usize Size, usize Align, typename T = void> u32 num_allocated_buffers() noexcept;
     // Returns the number of allocated buffers in all pools, array extents and large buffers included.

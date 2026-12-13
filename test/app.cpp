@@ -137,7 +137,6 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_slab_allocator_threads),
 #ifndef FM_NO_DEBUG3
     FM_XFAIL_TEST(test_slab_two_threads_allocating_single_threaded),
-    FM_XFAIL_TEST(test_slab_two_threads_allocating_single_allocating_thread),
 #endif
     FM_TEST(test_event_count),
     FM_TEST(test_thread_pool),

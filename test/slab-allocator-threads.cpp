@@ -165,7 +165,7 @@ using Deque = ChaseLevDeque<stamped_buffer>;
 
 void test_repeated_deallocation()
 {
-    using R = slab::memory_resource<tag_repeated_deallocation, without_guard_pages(single_allocating_thread)>;
+    using R = slab::memory_resource<tag_repeated_deallocation, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     for (u32 i = 0; i < 2000; i++)
@@ -203,7 +203,7 @@ void test_batches_after_deallocation()
 
 void test_merge_over_summary_words()
 {
-    using R = slab::memory_resource<tag_merge_over_summary_words, without_guard_pages(single_allocating_thread)>;
+    using R = slab::memory_resource<tag_merge_over_summary_words, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<test_object<16>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 4096, n = 9 * num_buffers_per_slab;
@@ -253,7 +253,7 @@ bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
 void test_merge_over_shared_words()
 {
     using T = u32_array<1793>;
-    using R = slab::memory_resource<tag_merge_over_shared_words, without_guard_pages(single_allocating_thread)>;
+    using R = slab::memory_resource<tag_merge_over_shared_words, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<T, R> a{&r};
     constexpr u32 buffer_bytes = 7184, num_buffers_per_slab = 9, slab_bytes = 64656, num_slabs = 17;
@@ -311,7 +311,7 @@ void test_merge_over_shared_words()
 void test_lock_free_poisoning()
 {
 #if fm_ASAN
-    using R = slab::memory_resource<tag_lock_free_poisoning, without_guard_pages(single_allocating_thread)>;
+    using R = slab::memory_resource<tag_lock_free_poisoning, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<test_object<64>, R> a{&r};
     char* const p = allocate_bytes(a);
@@ -351,7 +351,7 @@ void test_live_bytes_with_deallocating_threads()
 
 void test_one_allocating_thread()
 {
-    using R = slab::memory_resource<tag_one_allocating_thread, without_guard_pages(single_allocating_thread)>;
+    using R = slab::memory_resource<tag_one_allocating_thread, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     constexpr u32 num_buffers = 40000, num_deallocating_threads = 3, max_buffers_out = 256;
@@ -530,7 +530,7 @@ void test_deallocating_while_allocating()
 void test_guard_pages_with_deallocating_threads()
 {
     constexpr u32 num_threads = 4, num_buffers = 1024;
-    constexpr slab::tunables tunables{.thread_model = single_allocating_thread,
+    constexpr slab::tunables tunables{.thread_model = multi_threaded,
                                      .buffer_source = slab::buffer_source::guard_pages};
     using R = slab::memory_resource<tag_guard_pages_with_deallocating_threads, tunables>;
     R r;
@@ -1376,20 +1376,13 @@ void Test::test_slab_two_threads_allocating_single_threaded()
     test_two_threads_allocating_at_once<single_threaded>();
 }
 
-void Test::test_slab_two_threads_allocating_single_allocating_thread()
-{
-    test_two_threads_allocating_at_once<single_allocating_thread>();
-}
-
 void Test::test_slab_allocator_threads()
 {
     test_first_slab_sizes<single_threaded>(std::make_integer_sequence<u32, 7>{});
-    test_first_slab_sizes<single_allocating_thread>(std::make_integer_sequence<u32, 7>{});
     test_first_slab_sizes<multi_threaded>(std::make_integer_sequence<u32, 7>{});
     test_32_bit_arena_capacity();
     test_repeated_deallocation();
     test_batches_after_deallocation<single_threaded>();
-    test_batches_after_deallocation<single_allocating_thread>();
     test_batches_after_deallocation<multi_threaded>();
     test_merge_over_summary_words();
     test_merge_over_shared_words();
@@ -1399,10 +1392,6 @@ void Test::test_slab_allocator_threads()
     test_multi_threaded();
     test_threads_creating_and_reclaiming_slabs();
     test_concurrent_reclamation();
-    test_concurrent_maintenance<single_allocating_thread, 16, false>();
-    test_concurrent_maintenance<single_allocating_thread, 16, true>();
-    test_concurrent_maintenance<single_allocating_thread, 1024, false>();
-    test_concurrent_maintenance<single_allocating_thread, 1024, true>();
     test_concurrent_maintenance<multi_threaded, 16, false>();
     test_concurrent_maintenance<multi_threaded, 16, true>();
     test_concurrent_maintenance<multi_threaded, 1024, false>();
@@ -1410,59 +1399,39 @@ void Test::test_slab_allocator_threads()
     test_threads_creating_slabs_past_bytes_until_superpages();
     test_operator_new_large_buffers<single_threaded, 1>();
     test_operator_new_large_buffers<single_threaded, 8192>();
-    test_operator_new_large_buffers<single_allocating_thread, 1>();
-    test_operator_new_large_buffers<single_allocating_thread, 8192>();
     test_operator_new_large_buffers<multi_threaded, 1>();
     test_operator_new_large_buffers<multi_threaded, 8192>();
-    test_deallocating_while_allocating<single_allocating_thread, true>();
-    test_deallocating_while_allocating<single_allocating_thread, false>();
     test_deallocating_while_allocating<multi_threaded, true>();
     test_deallocating_while_allocating<multi_threaded, false>();
     test_guard_pages_with_deallocating_threads();
-    test_slab_given_back_in_merge<single_allocating_thread>();
     test_slab_given_back_in_merge<multi_threaded>();
     test_array_extent_sizes<single_threaded, 16>();
-    test_array_extent_sizes<single_allocating_thread, 16>();
     test_array_extent_sizes<multi_threaded, 16>();
     test_array_extent_sizes<single_threaded, 8192>();
-    test_array_extent_sizes<single_allocating_thread, 8192>();
     test_array_extent_sizes<multi_threaded, 8192>();
     test_fitting_free_extents_at_capacity<single_threaded, 16>();
-    test_fitting_free_extents_at_capacity<single_allocating_thread, 16>();
     test_fitting_free_extents_at_capacity<multi_threaded, 16>();
     test_fitting_free_extents_at_capacity<single_threaded, 8192>();
-    test_fitting_free_extents_at_capacity<single_allocating_thread, 8192>();
     test_fitting_free_extents_at_capacity<multi_threaded, 8192>();
     test_fitting_free_extents_at_capacity<single_threaded, 16, true>();
-    test_fitting_free_extents_at_capacity<single_allocating_thread, 16, true>();
     test_fitting_free_extents_at_capacity<multi_threaded, 16, true>();
     test_fitting_free_extents_at_capacity<single_threaded, 8192, true>();
-    test_fitting_free_extents_at_capacity<single_allocating_thread, 8192, true>();
     test_fitting_free_extents_at_capacity<multi_threaded, 8192, true>();
-    test_array_extents_freed_by_other_thread<single_allocating_thread>();
     test_array_extents_freed_by_other_thread<multi_threaded>();
-    test_array_freed_during_give_back<single_allocating_thread>();
     test_array_freed_during_give_back<multi_threaded>();
-    test_slab_emptied_after_give_back<single_allocating_thread>();
     test_slab_emptied_after_give_back<multi_threaded>();
-    test_unused_new_slab_reclaimed<single_allocating_thread, false, 1024>();
-    test_unused_new_slab_reclaimed<single_allocating_thread, true, 1024>();
     test_unused_new_slab_reclaimed<multi_threaded, false, 1024>();
     test_unused_new_slab_reclaimed<multi_threaded, true, 1024>();
-    test_unused_new_slab_reclaimed<single_allocating_thread, false, 16>();
-    test_unused_new_slab_reclaimed<single_allocating_thread, true, 16>();
     test_unused_new_slab_reclaimed<multi_threaded, false, 16>();
     test_unused_new_slab_reclaimed<multi_threaded, true, 16>();
     test_committed_slab_count_during_creation();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
-    test_large_array_deallocated_during_first_slab_creation<single_allocating_thread>();
     test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
         test_pool_per_type_indexes_assigned_by_racing_threads();
         return true;
     }();
     test_sparse_pool_pointers<single_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
-    test_sparse_pool_pointers<single_allocating_thread, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<multi_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<single_threaded, slab::buffer_source::operator_new>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<multi_threaded, slab::buffer_source::operator_new>(std::make_integer_sequence<u32, 6>{});

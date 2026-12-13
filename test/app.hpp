@@ -113,7 +113,6 @@ void test_slab_array_extent_freed_twice_multi_threaded();
 void test_slab_array_extent_freed_twice_single_threaded();
 void test_slab_buffer_freed_twice_multi_threaded();
 void test_slab_buffer_freed_twice_single_threaded();
-void test_slab_two_threads_allocating_single_allocating_thread();
 void test_slab_two_threads_allocating_single_threaded();
 void test_slide();
 void test_sorted_string_map();

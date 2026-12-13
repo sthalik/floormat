@@ -452,8 +452,8 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded" + suffix,
                                      &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded>>>, workload)
             ->Unit(benchmark::kMicrosecond);
-        benchmark::RegisterBenchmark("Slab_ReplayTrace/single_allocating_thread" + suffix,
-                                     &Slab_ReplayTrace<slab_replayer<trace_resource<single_allocating_thread>>>,
+        benchmark::RegisterBenchmark("Slab_ReplayTrace/multi_threaded" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource<multi_threaded>>>,
                                      workload)
             ->Unit(benchmark::kMicrosecond);
     }

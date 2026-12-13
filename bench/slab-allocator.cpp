@@ -733,21 +733,20 @@ void register_large_heap_cases(const std::string& name)
     using enum slab::thread_model;
     register_cases<new_delete_resource>("new_delete");
     register_cases<slab_resource<single_threaded>>("single_threaded");
-    register_cases<slab_resource<single_allocating_thread>>("single_allocating_thread");
-    benchmark::RegisterBenchmark("Slab_Pairs/multi_threaded", &Slab_Pairs<slab_resource<multi_threaded>>);
+    register_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_replacement_cases<new_delete_resource>("new_delete");
     register_replacement_cases<slab_resource<single_threaded>>("single_threaded");
-    register_replacement_cases<slab_resource<single_allocating_thread>>("single_allocating_thread");
+    register_replacement_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_merge_cases<slab_resource<single_threaded>>("single_threaded");
-    register_merge_cases<slab_resource<single_allocating_thread>>("single_allocating_thread");
+    register_merge_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_cases_with_n<slab_resource_without_superpages<single_threaded>, 262144>(
         "single_threaded/superpages:off");
-    register_cases_with_n<slab_resource_without_superpages<single_allocating_thread>, 262144>(
-        "single_allocating_thread/superpages:off");
+    register_cases_with_n<slab_resource_without_superpages<multi_threaded>, 262144>(
+        "multi_threaded/superpages:off");
     register_merge_cases_with_n<slab_resource_without_superpages<single_threaded>, 262144>(
         "single_threaded/superpages:off");
-    register_merge_cases_with_n<slab_resource_without_superpages<single_allocating_thread>, 262144>(
-        "single_allocating_thread/superpages:off");
+    register_merge_cases_with_n<slab_resource_without_superpages<multi_threaded>, 262144>(
+        "multi_threaded/superpages:off");
     register_read_cases_with_n<new_delete_resource, 2048>("new_delete");
     register_read_cases_with_n<new_delete_resource, 16384>("new_delete");
     register_read_cases_with_n<slab_resource_without_superpages<single_threaded>, 2048>(
@@ -775,8 +774,8 @@ void register_large_heap_cases(const std::string& name)
         ->Unit(benchmark::kMicrosecond);
     register_vector_push_back_cases<slab_resource_with_arrays_mapped_above_largest_slab<single_threaded>>(
         "single_threaded/arrays_above_largest_slab:mapped");
-    register_vector_push_back_cases<slab_resource_with_arrays_mapped_above_largest_slab<single_allocating_thread>>(
-        "single_allocating_thread/arrays_above_largest_slab:mapped");
+    register_vector_push_back_cases<slab_resource_with_arrays_mapped_above_largest_slab<multi_threaded>>(
+        "multi_threaded/arrays_above_largest_slab:mapped");
     register_random_read_cases<new_delete_resource>("new_delete");
     register_random_read_cases<slab_resource<single_threaded>>("single_threaded");
     register_random_read_cases<slab_resource_with_superpages_from_arena_base<single_threaded>>(
@@ -792,7 +791,7 @@ void register_large_heap_cases(const std::string& name)
 #ifdef FM_SLAB_BENCH_LARGE_HEAP
     register_large_heap_cases<new_delete_resource>("new_delete");
     register_large_heap_cases<slab_resource<single_threaded>>("single_threaded");
-    register_large_heap_cases<slab_resource<single_allocating_thread>>("single_allocating_thread");
+    register_large_heap_cases<slab_resource<multi_threaded>>("multi_threaded");
     constexpr u32 large_heap_n = 16777216;
     register_random_read_cases_with_n<new_delete_resource, large_heap_n>("new_delete");
     register_random_read_cases_with_n<slab_resource<single_threaded>, large_heap_n>("single_threaded");

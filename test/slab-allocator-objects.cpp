@@ -268,7 +268,7 @@ void test_std_containers()
 void test_destroying_after_lock_free_deallocation()
 {
     using R = slab::memory_resource<tag_destroying_after_lock_free_deallocation,
-                                   without_guard_pages(single_allocating_thread)>;
+                                   without_guard_pages(multi_threaded)>;
     R r;
     void* p[3];
     for (u32 i = 0; i < 3; i++)
@@ -560,7 +560,6 @@ void run_slab_allocator_object_tests()
     test_pools_of_types_with_one_rounded_size<with_pool_per_type(single_threaded, slab::buffer_source::guard_pages)>();
     test_pool_per_type_index_used_by_second_resource(std::make_integer_sequence<u32, 16>{});
     test_std_allocator_objects_at_each_bitmap_word_count<single_threaded>(std::make_index_sequence<7>{});
-    test_std_allocator_objects_at_each_bitmap_word_count<single_allocating_thread>(std::make_index_sequence<7>{});
     test_std_allocator_objects_at_each_bitmap_word_count<multi_threaded>(std::make_index_sequence<7>{});
 }
 
