@@ -248,11 +248,16 @@ void unpoison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usi
 
 [[fm_always_inline]] void lock_pool(pool_state& s) noexcept
 {
+    constexpr u32 max_cpu_relax_calls_per_load = 64;
     u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
+    u32 num_cpu_relax_calls = 1;
     for (;;)
         if (word & pool_lock_bit)
         {
-            cpu_relax();
+            for (u32 i = 0; i < num_cpu_relax_calls; i++)
+                cpu_relax();
+            if (num_cpu_relax_calls < max_cpu_relax_calls_per_load)
+                num_cpu_relax_calls *= 2;
             word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
         }
         else if (atomic_compare_exchange_weak(&s.lock_and_first_slab_to_merge, word, word | pool_lock_bit,
