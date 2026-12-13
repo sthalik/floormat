@@ -271,7 +271,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
         {
             auto& f = F[k];
             auto& d = D[k];
-            fm_assert(f.first_buffer_offset != (u32)-1);
+            fm_debug3_assert(f.first_buffer_offset != (u32)-1);
             // Read before the exchange, since a deallocate() that then finds it zero pushes the slab again.
             const u32 next = d.next_slab_to_merge;
             u32 num_bits = 0;
