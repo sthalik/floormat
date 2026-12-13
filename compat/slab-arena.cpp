@@ -38,8 +38,6 @@ namespace {
 
 constexpr u32 superpage_bytes = 2 << 20;
 constexpr u32 no_superpages = tunables::no_superpages;
-constexpr u64 min_free_bytes_for_decommit = 64 << 20;
-constexpr u32 min_extent_bytes_for_decommit = 64 << 10;
 
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
 
@@ -729,7 +727,7 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
 #endif
 }
 
-// is_forced also decommits recently freed extents and those under min_extent_bytes_for_decommit.
+// is_forced also decommits recently freed extents and those under a.min_decommitted_extent_bytes.
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
     coalesce_array_extents(a);
@@ -749,7 +747,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                     store_free_extent_header(a, first, h);
                 }
                 else if (h.state.has_committed_pages &&
-                         (is_forced || (u64)h.size * 16 >= min_extent_bytes_for_decommit))
+                         (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes))
                 {
                     const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
                     const usize begin = round_up(start + 16, page);
@@ -772,8 +770,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
 
 void maybe_decommit_free_extents(arena& a)
 {
-    if (a.net_bytes_freed_since_decommitting >= min_free_bytes_for_decommit &&
-        a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= min_free_bytes_for_decommit)
+    if (a.net_bytes_freed_since_decommitting >= a.min_bytes_freed_before_decommitting &&
+        a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= a.min_bytes_freed_before_decommitting)
         decommit_extents_on_free_lists(a, false);
 }
 

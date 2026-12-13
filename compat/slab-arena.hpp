@@ -45,6 +45,11 @@ struct tunables
     // When true, a pool gives back each empty slab but one as soon as it empties. The arena takes back the rest
     // before it grows.
     bool is_empty_slab_given_back = false;
+    // The arena decommits free extents once it has freed this many bytes since it last did, net of reuse.
+    // It skips extents freed since then, which stay committed until it next decommits.
+    usize min_bytes_freed_before_decommitting = 64 << 20;
+    // Free extents smaller than this stay committed until release_unused_memory().
+    u32 min_decommitted_extent_bytes = 64 << 10;
 };
 
 } // namespace floormat::slab
@@ -100,7 +105,8 @@ struct arena
     // 2 MiB pages past bytes_until_superpages whose initial commit began or finished, respectively.
     u32 num_superpage_commits_started = 0, num_committed_superpages = 0;
     u64* committed_superpage_bitmap = nullptr;
-    usize arena_reservation_bytes;
+    usize arena_reservation_bytes, min_bytes_freed_before_decommitting;
+    u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
@@ -139,6 +145,8 @@ struct arena
 constexpr arena::arena(const tunables& tunables) noexcept:
     bytes_until_superpages{tunables.bytes_until_superpages},
     arena_reservation_bytes{tunables.arena_reservation_bytes},
+    min_bytes_freed_before_decommitting{tunables.min_bytes_freed_before_decommitting},
+    min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
     thread_model{tunables.thread_model}
 {
 }
