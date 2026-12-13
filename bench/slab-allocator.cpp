@@ -291,6 +291,48 @@ void Slab_ContendedRandomReplacement(benchmark::State& state)
 }
 
 template<typename Resource, u32 N>
+void Slab_ContendedProducerConsumer(benchmark::State& state)
+{
+    static_assert(std::has_single_bit(N));
+    constexpr u32 max_consumers = 23;
+    static Resource r;
+    // Every thread runs the same number of iterations, so every ring is empty when the timed loop ends.
+    static uptr rings[max_consumers][N];
+    const u32 num_consumers = (u32)state.threads() - 1;
+    fm_assert(num_consumers >= 1 && num_consumers <= max_consumers);
+    u32 i = 0;
+    if (state.thread_index() == 0)
+    {
+        deallocate_object(r, allocate_object(r));
+        for (auto _ : state)
+        {
+            for (u32 c = 0; c < num_consumers; c++)
+            {
+                uptr& slot = rings[c][i];
+                while (atomic_load(&slot, memory_order::acquire) != 0)
+                    cpu_relax();
+                atomic_store(&slot, (uptr)allocate_object(r), memory_order::release);
+            }
+            i = (i + 1) & (N - 1);
+        }
+        state.SetItemsProcessed(state.iterations() * num_consumers);
+    }
+    else
+    {
+        uptr* const ring = rings[state.thread_index() - 1];
+        for (auto _ : state)
+        {
+            uptr p;
+            while ((p = atomic_load(&ring[i], memory_order::acquire)) == 0)
+                cpu_relax();
+            atomic_store(&ring[i], uptr{0}, memory_order::release);
+            deallocate_object(r, (allocated_object*)p);
+            i = (i + 1) & (N - 1);
+        }
+    }
+}
+
+template<typename Resource, u32 N>
 void Slab_ShuffledDeallocate(benchmark::State& state)
 {
     Resource r;
@@ -736,6 +778,11 @@ void register_contended_cases(const std::string& name)
         for (int num_threads : {1, 2, 4, 8, 12, 16, 24})
             b->Threads(num_threads);
     }
+    benchmark::Benchmark* const b = benchmark::RegisterBenchmark(
+        "Slab_ContendedProducerConsumer/" + name + "/n:1024", &Slab_ContendedProducerConsumer<Resource, 1024>);
+    b->UseRealTime();
+    for (int num_threads : {2, 4, 8, 12, 16, 24})
+        b->Threads(num_threads);
 }
 
 template<typename Resource, u32 N>
