@@ -1,8 +1,10 @@
 #include "compat/slab-allocator.inl"
 #include "compat/slab-allocator-std.hpp"
+#include "compat/atomic.hpp"
 #include "compat/nanosecond.hpp"
 #include "compat/timer.hpp"
 #include <algorithm>
+#include <bit>
 #include <new>
 #include <random>
 #include <string>
@@ -242,6 +244,50 @@ void Slab_AllocateThenDeallocate(benchmark::State& state)
             deallocate_object(r, objects[i]);
     }
     state.SetItemsProcessed(state.iterations() * N);
+}
+
+template<typename Resource, u32 N>
+void Slab_ContendedAllocateThenDeallocate(benchmark::State& state)
+{
+    static Resource r;
+    allocated_object* objects[N];
+    const auto allocate_then_deallocate = [&] [[fm_always_inline]] () {
+        for (u32 i = 0; i < N; i++)
+            objects[i] = allocate_object(r);
+        benchmark::ClobberMemory();
+        for (u32 i = 0; i < N; i++)
+            deallocate_object(r, objects[i]);
+    };
+    allocate_then_deallocate();
+    for (auto _ : state)
+        allocate_then_deallocate();
+    state.SetItemsProcessed(state.iterations() * N);
+}
+
+template<typename Resource, u32 N>
+void Slab_ContendedRandomReplacement(benchmark::State& state)
+{
+    static_assert(std::has_single_bit(N));
+    static Resource r;
+    static uptr slots[N];
+    // Google Benchmark's threads wait for each other on entering and leaving the timed loop.
+    if (state.thread_index() == 0)
+        for (uptr& slot : slots)
+            slot = (uptr)allocate_object(r);
+    u64 xorshift_state = 0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1);
+    for (auto _ : state)
+    {
+        xorshift_state ^= xorshift_state << 13;
+        xorshift_state ^= xorshift_state >> 7;
+        xorshift_state ^= xorshift_state << 17;
+        auto* const p = allocate_object(r);
+        uptr& slot = slots[xorshift_state & (N - 1)];
+        deallocate_object(r, (allocated_object*)atomic_exchange(&slot, (uptr)p, memory_order::acq_rel));
+    }
+    if (state.thread_index() == 0)
+        for (uptr slot : slots)
+            deallocate_object(r, (allocated_object*)slot);
+    state.SetItemsProcessed(state.iterations());
 }
 
 template<typename Resource, u32 N>
@@ -674,6 +720,24 @@ void register_cases(const std::string& name)
     register_cases_with_n<Resource, 262144>(name);
 }
 
+template<typename Resource>
+void register_contended_cases(const std::string& name)
+{
+    for (benchmark::Benchmark* b : {
+             benchmark::RegisterBenchmark("Slab_ContendedAllocateThenDeallocate/" + name + "/n:1",
+                                          &Slab_ContendedAllocateThenDeallocate<Resource, 1>),
+             benchmark::RegisterBenchmark("Slab_ContendedAllocateThenDeallocate/" + name + "/n:64",
+                                          &Slab_ContendedAllocateThenDeallocate<Resource, 64>),
+             benchmark::RegisterBenchmark("Slab_ContendedRandomReplacement/" + name + "/n:65536",
+                                          &Slab_ContendedRandomReplacement<Resource, 65536>),
+         })
+    {
+        b->UseRealTime();
+        for (int num_threads : {1, 2, 4, 8, 12, 16, 24})
+            b->Threads(num_threads);
+    }
+}
+
 template<typename Resource, u32 N>
 void register_replacement_cases_with_n(const std::string& name)
 {
@@ -734,6 +798,8 @@ void register_large_heap_cases(const std::string& name)
     register_cases<new_delete_resource>("new_delete");
     register_cases<slab_resource<single_threaded>>("single_threaded");
     register_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_contended_cases<new_delete_resource>("new_delete");
+    register_contended_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_replacement_cases<new_delete_resource>("new_delete");
     register_replacement_cases<slab_resource<single_threaded>>("single_threaded");
     register_replacement_cases<slab_resource<multi_threaded>>("multi_threaded");
