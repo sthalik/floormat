@@ -747,6 +747,30 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
 #endif
 }
 
+// Returns whether decommit_free_extent_pages(a, begin, end) would decommit a page. Under the arena lock the
+// free extent stays listed, and no thread commits or decommits a listed extent's whole 2 MiB pages.
+bool has_decommittable_page(const arena& a, usize begin, usize end)
+{
+    if (end <= begin)
+        return false;
+    else if (a.bytes_until_superpages == no_superpages || begin < a.bytes_until_superpages)
+        return true;
+    else
+    {
+        const u32 first = (u32)(round_up(begin - a.bytes_until_superpages, superpage_bytes) / superpage_bytes);
+        const u32 last = (u32)((end - a.bytes_until_superpages) / superpage_bytes);
+        for (u32 i = first; i < last; i = (i / 64 + 1) * 64)
+        {
+            u64 range_mask = ~u64{0} << (i % 64);
+            if (i / 64 == last / 64)
+                range_mask &= (u64{1} << (last % 64)) - 1;
+            if (atomic_load(&a.committed_superpage_bitmap[i / 64], memory_order::acquire) & range_mask)
+                return true;
+        }
+        return false;
+    }
+}
+
 // is_forced also decommits recently freed extents and those under a.min_decommitted_extent_bytes. The caller holds
 // the lock, which is released during the system calls.
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
@@ -776,7 +800,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                 else if (h.state.has_committed_pages &&
                          (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes && !is_kept_committed))
                 {
-                    if (round_up(start + 16, page) < (end - 16) / page * page)
+                    if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) / page * page))
                     {
                         remove_from_free_list(a, first);
                         mark_unlisted_free_extent(a, start, end, arena::extent_decommit_marker);
