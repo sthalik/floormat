@@ -1142,20 +1142,21 @@ const std::array<u32, 6>& sparse_pool_type_indexes()
                                         with_2_mib_slab_limit(single_threaded, slab::buffer_source::slabs)>;
         constexpr u32 num_pool_pointers_per_page = 4096 / sizeof(uptr);
         auto assign_index = []<u32 K>() {
-            return slab::detail::find_or_assign_pool_per_type_index(slab::detail::pool_per_type_index<sparse_pool_object<K>>);
+            using T = sparse_pool_object<K>;
+            return slab::detail::find_or_assign_pool_per_type_index(slab::detail::pool_per_type_index<T>, name_of<T>);
         };
         std::array<u32, 6> ret;
         ret[0] = assign_index.template operator()<0>();
         for (u32 n = 0; n < 2 * num_pool_pointers_per_page; n++)
         {
             u32 unused = (u32)-1;
-            slab::detail::find_or_assign_pool_per_type_index(unused);
+            slab::detail::find_or_assign_pool_per_type_index(unused, {});
         }
         ret[1] = assign_index.template operator()<1>();
         for (u32 n = 0; n < num_pool_pointers_per_page; n++)
         {
             u32 unused = (u32)-1;
-            const u32 i = slab::detail::find_or_assign_pool_per_type_index(unused);
+            const u32 i = slab::detail::find_or_assign_pool_per_type_index(unused, {});
             if ((R::num_size_classes + i + 2) % num_pool_pointers_per_page == 0)
                 break;
         }
@@ -1284,7 +1285,7 @@ void test_pool_per_type_indexes_assigned_by_racing_threads()
             {
                 while (atomic_load(&num_types_released, memory_order::acquire) <= k)
                     cpu_relax();
-                indexes_found[t - 1][k] = slab::detail::find_or_assign_pool_per_type_index(indexes[k]);
+                indexes_found[t - 1][k] = slab::detail::find_or_assign_pool_per_type_index(indexes[k], {});
                 atomic_fetch_add(&num_indexes_found, 1u, memory_order::release);
             }
     });

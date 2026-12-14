@@ -5,6 +5,7 @@
 #include "atomic.hpp"
 #include "construct-at.hpp"
 #include "move.hpp"
+#include "entity/name-of.hpp"
 #include "start-lifetime-as.hpp"
 #include "stl/thread.hpp"
 #include <bit>
@@ -357,7 +358,7 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool() noexcept -> pool_type
 {
     if constexpr (has_own_pool<T>)
     {
-        const u32 i = detail::find_or_assign_pool_per_type_index(detail::pool_per_type_index<T>);
+        const u32 i = detail::find_or_assign_pool_per_type_index(detail::pool_per_type_index<T>, name_of<T>);
         return find_or_create_pool(num_size_classes + i, Size, Align);
     }
     else

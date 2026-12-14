@@ -621,7 +621,7 @@ thread_collision_check::~thread_collision_check() noexcept
 }
 #endif
 
-u32 find_or_assign_pool_per_type_index(u32& index) noexcept
+u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcept
 {
     const u32 i = atomic_load(&index, memory_order::relaxed);
     if (i != (u32)-1)
@@ -632,7 +632,9 @@ u32 find_or_assign_pool_per_type_index(u32& index) noexcept
         u32 ret = atomic_load(&index, memory_order::relaxed);
         if (ret == (u32)-1)
         {
-            fm_assert(num_pool_per_type_indexes < max_pool_per_type_indexes);
+            if (num_pool_per_type_indexes == max_pool_per_type_indexes) [[unlikely]]
+                fm_abort("slab::memory_resource: all %u pool per type indexes taken, none left for %.*s",
+                         max_pool_per_type_indexes, (int)type_name.size(), type_name.data());
             ret = num_pool_per_type_indexes++;
             atomic_store(&index, ret, memory_order::relaxed);
         }

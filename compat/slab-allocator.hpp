@@ -350,7 +350,7 @@ struct no_guard_page_memory_resource {};
 
 constexpr inline u32 max_pool_per_type_indexes = 1 << 16;
 template<typename T> inline u32 pool_per_type_index = (u32)-1;
-u32 find_or_assign_pool_per_type_index(u32& index) noexcept;
+u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcept;
 
 } // namespace floormat::slab::detail
 
