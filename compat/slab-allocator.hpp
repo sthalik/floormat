@@ -43,7 +43,7 @@ struct pool_constants
     u32 given_back_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 emptied_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 free_bitmap_bytes = 0, deallocation_bitmap_bytes = 0;
-    u32 free_bitmaps_offset = 0, deallocation_bitmaps_offset = 0;
+    u32 free_bitmap_offset = 0, deallocation_bitmap_offset = 0;
     usize header_reservation_bytes = 0;
     slab::thread_model thread_model = slab::thread_model::single_threaded;
     bool is_slab_of_last_deallocation_cached = true;
@@ -132,14 +132,14 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
 
     constexpr u64 page_bytes = 4096;
     free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 24 + num_bitmap_words_per_slab * 8;
-    free_bitmaps_offset = to_u32(round_up(offset, page_bytes));
-    offset = free_bitmaps_offset + round_up(u64{max_slabs} * free_bitmap_bytes, page_bytes);
+    free_bitmap_offset = to_u32(round_up(offset, page_bytes));
+    offset = free_bitmap_offset + round_up(u64{max_slabs} * free_bitmap_bytes, page_bytes);
     if (is_deallocation_lock_free())
     {
         // slab_deallocation_bitmap holds 8 bytes more than slab_free_bitmap, or 16 with one word.
         deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + (num_bitmap_words_per_slab == 1 ? 16 : 8),
                                                     hardware_destructive_interference_size));
-        deallocation_bitmaps_offset = to_u32(offset);
+        deallocation_bitmap_offset = to_u32(offset);
         offset += round_up(u64{max_slabs} * deallocation_bitmap_bytes, page_bytes);
     }
     fm_assert(offset <= (usize)-1);

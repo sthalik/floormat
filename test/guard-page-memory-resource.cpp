@@ -88,39 +88,39 @@ void test_buffer_placement(guard_page_memory_resource& r, usize size, usize alig
     const usize page_bytes = alignment > page ? alignment : page;
     char* const p = static_cast<char*>(r.allocate(size, alignment));
     char* const end = p + size;
-    [[maybe_unused]] char* const pages_start = p - (uptr)p % page_bytes;
-    char* const pages_end = (char*)round_up((uptr)end, page_bytes);
+    [[maybe_unused]] char* const first_page_start = p - (uptr)p % page_bytes;
+    char* const last_page_end = (char*)round_up((uptr)end, page_bytes);
     const usize tail = round_up(size, alignment) - size;
-    fm_assert((uptr)p % alignment == 0 && (usize)(pages_end - end) == tail);
+    fm_assert((uptr)p % alignment == 0 && (usize)(last_page_end - end) == tail);
     fm_assert(!is_unmapped(p) && !is_unmapped(end - 1));
 #ifdef _WIN32
     MEMORY_BASIC_INFORMATION info;
     fm_assert(VirtualQuery(p, &info, sizeof info) == sizeof info);
-    fm_assert(info.State == MEM_COMMIT && (char*)info.BaseAddress + info.RegionSize == pages_end);
-    fm_assert((uptr)info.AllocationBase % 65536 == 0 && (char*)info.AllocationBase <= pages_start);
+    fm_assert(info.State == MEM_COMMIT && (char*)info.BaseAddress + info.RegionSize == last_page_end);
+    fm_assert((uptr)info.AllocationBase % 65536 == 0 && (char*)info.AllocationBase <= first_page_start);
     void* const allocation_base = info.AllocationBase;
-    fm_assert(VirtualQuery(pages_end, &info, sizeof info) == sizeof info);
+    fm_assert(VirtualQuery(last_page_end, &info, sizeof info) == sizeof info);
     fm_assert(info.State == MEM_RESERVE && info.AllocationBase == allocation_base && info.RegionSize >= page);
 #else
-    fm_assert(!is_unmapped(pages_end) && !is_readable(pages_end));
+    fm_assert(!is_unmapped(last_page_end) && !is_readable(last_page_end));
 #endif
 #if fm_ASAN
     fm_assert(!__asan_region_is_poisoned(p, size) && is_poisoned(p - header_bytes));
     char* const granule_start = p - (uptr)p % 8;
-    if (granule_start > pages_start)
-        fm_assert(is_poisoned(pages_start) && is_poisoned(granule_start - 1));
+    if (granule_start > first_page_start)
+        fm_assert(is_poisoned(first_page_start) && is_poisoned(granule_start - 1));
     if (tail)
-        fm_assert(is_poisoned(end) && is_poisoned(pages_end - 1));
+        fm_assert(is_poisoned(end) && is_poisoned(last_page_end - 1));
 #endif
     for (usize i = 0; i < size; i++)
         p[i] = (char)(i * 31 + alignment);
     for (usize i = 0; i < size; i++)
         fm_assert(p[i] == (char)(i * 31 + alignment));
     r.deallocate(p, size, alignment);
-    fm_assert(is_unmapped(p - header_bytes) && is_unmapped(p) && is_unmapped(end - 1) && is_unmapped(pages_end));
+    fm_assert(is_unmapped(p - header_bytes) && is_unmapped(p) && is_unmapped(end - 1) && is_unmapped(last_page_end));
 #if fm_ASAN
-    char* const first = p - header_bytes < pages_start ? p - header_bytes : pages_start;
-    fm_assert(!__asan_region_is_poisoned(first, (usize)(pages_end - first)));
+    char* const first = p - header_bytes < first_page_start ? p - header_bytes : first_page_start;
+    fm_assert(!__asan_region_is_poisoned(first, (usize)(last_page_end - first)));
 #endif
 }
 

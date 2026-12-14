@@ -23,7 +23,7 @@ struct tag_json_with_pool_per_type;
 
 constexpr slab::tunables tunables = without_guard_pages(single_threaded);
 
-constinit never_destroyed<slab::memory_resource<tag_containers, tunables>> containers_resource;
+constinit never_destroyed<slab::memory_resource<tag_containers, tunables>> container_resource;
 constinit never_destroyed<slab::memory_resource<tag_json, slab::tunables{.buffer_source = slab::buffer_source::slabs}>>
     json_resource;
 template<typename U> constinit never_destroyed<slab::memory_resource<tag_resource_of_type, tunables>> resource_of_type;
@@ -35,7 +35,7 @@ struct resource_per_type
     template<typename U> static constexpr auto* resource = &resource_of_type<U>.value;
 };
 
-template<typename T> using containers_allocator = slab::global_std_allocator<T, &containers_resource.value>;
+template<typename T> using container_allocator = slab::global_std_allocator<T, &container_resource.value>;
 template<typename T> using json_allocator = slab::global_std_allocator<T, &json_resource.value>;
 template<typename T> using per_type_allocator = slab::global_std_allocator<T, resource_per_type{}>;
 template<typename T>
@@ -90,21 +90,21 @@ void test_never_destroyed()
 
 void test_default_constructed_containers()
 {
-    using u64_allocator = containers_allocator<u64>;
-    static_assert(std::is_same_v<std::allocator_traits<u64_allocator>::rebind_alloc<u32>, containers_allocator<u32>>);
+    using u64_allocator = container_allocator<u64>;
+    static_assert(std::is_same_v<std::allocator_traits<u64_allocator>::rebind_alloc<u32>, container_allocator<u32>>);
     static_assert(std::allocator_traits<u64_allocator>::is_always_equal::value);
     static_assert(std::is_nothrow_default_constructible_v<u64_allocator>);
     static_assert(sizeof(std::vector<u64, u64_allocator>) == sizeof(std::vector<u64>));
 
-    const auto& r = containers_resource.value;
+    const auto& r = container_resource.value;
     {
         std::vector<u64, u64_allocator> v;
         for (u64 i = 0; i < 1000; i++)
             v.push_back(i * 7);
-        std::map<u32, u64, std::less<u32>, containers_allocator<std::pair<const u32, u64>>> m;
+        std::map<u32, u64, std::less<u32>, container_allocator<std::pair<const u32, u64>>> m;
         for (u32 i = 0; i < 300; i++)
             m.emplace(i, u64{i} * 3);
-        std::basic_string<char, std::char_traits<char>, containers_allocator<char>> s(1000, 'x');
+        std::basic_string<char, std::char_traits<char>, container_allocator<char>> s(1000, 'x');
         s += "tail";
         fm_assert(is_in_arena(r, v.data()) && is_in_arena(r, &*m.begin()) && is_in_arena(r, s.data()));
         for (usize i = 0; i < 1000; i++)
@@ -113,21 +113,21 @@ void test_default_constructed_containers()
             fm_assert(m.at(i) == u64{i} * 3);
         fm_assert(s.size() == 1004 && s[999] == 'x' && s.ends_with("tail"));
     }
-    destroy_and_recreate(containers_resource);
+    destroy_and_recreate(container_resource);
 }
 
 void test_rebound_types_sharing_resource()
 {
-    auto& r = containers_resource.value;
-    containers_allocator<test_object<48>> a;
-    std::allocator_traits<containers_allocator<test_object<48>>>::rebind_alloc<u64> b{a};
+    auto& r = container_resource.value;
+    container_allocator<test_object<48>> a;
+    std::allocator_traits<container_allocator<test_object<48>>>::rebind_alloc<u64> b{a};
     fm_assert(a == b);
     test_object<48>* const p = a.allocate(1);
     u64* const q = b.allocate(1);
     fm_assert(num_allocated_objects<test_object<48>>(r) == 1 && num_allocated_objects<u64>(r) == 1);
     a.deallocate(p, 1);
     b.deallocate(q, 1);
-    destroy_and_recreate(containers_resource);
+    destroy_and_recreate(container_resource);
 }
 
 void test_basic_json_on_global_resource()

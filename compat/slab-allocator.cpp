@@ -144,9 +144,9 @@ void create_slab(const pool_constants& P, pool_state& s)
     }
     if (all_slab_indexes_in_use)
     {
-        commit_pages_holding_bitmap(s, P.free_bitmaps_offset, P.free_bitmap_bytes, k);
+        commit_pages_holding_bitmap(s, P.free_bitmap_offset, P.free_bitmap_bytes, k);
         if (P.is_deallocation_lock_free())
-            commit_pages_holding_bitmap(s, P.deallocation_bitmaps_offset, P.deallocation_bitmap_bytes, k);
+            commit_pages_holding_bitmap(s, P.deallocation_bitmap_offset, P.deallocation_bitmap_bytes, k);
     }
     // Buffers get at least the alignment they would have in a slab starting a cache line.
     constexpr u32 line_bytes = (u32)hardware_constructive_interference_size;
@@ -556,9 +556,9 @@ pool* create_pool(const pool_constants& P, arena* arena)
             s.emptied_slab_bitmap[level] = reinterpret_cast<u64*>(base) + P.emptied_slab_bitmap_level_offset[level];
         }
         s.committed_slab_bitmap_pages[0] = 1;
-        s.free_bitmaps = base + P.free_bitmaps_offset;
+        s.free_bitmaps = base + P.free_bitmap_offset;
         if (P.is_deallocation_lock_free())
-            s.deallocation_bitmaps = base + P.deallocation_bitmaps_offset;
+            s.deallocation_bitmaps = base + P.deallocation_bitmap_offset;
         s.header_memory = move(header_memory);
         return pool;
     }
