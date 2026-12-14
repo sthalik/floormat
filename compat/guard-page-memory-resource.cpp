@@ -56,7 +56,9 @@ constexpr u32 max_mapping_attempts = 64;
 #ifdef _WIN32
 constexpr usize allocation_granularity = 64 * 1024;
 #elifdef MAP_FIXED_NOREPLACE
-constexpr int fixed_noreplace_flags = MAP_FIXED_NOREPLACE;
+// Without MAP_FIXED, TSan sets an address outside its application memory to 0, where mmap() fails with EPERM.
+// With it, TSan fails with EINVAL. Since Linux 4.17, MAP_FIXED_NOREPLACE overrides MAP_FIXED.
+constexpr int fixed_noreplace_flags = MAP_FIXED_NOREPLACE | (fm_TSAN ? MAP_FIXED : 0);
 #elifdef MAP_EXCL
 constexpr int fixed_noreplace_flags = MAP_FIXED | MAP_EXCL;
 #else
