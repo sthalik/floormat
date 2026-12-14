@@ -108,10 +108,12 @@ void commit_superpage(arena& a, u32 i)
 #ifdef _WIN32
     constexpr ULONG flags = MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER;
     SetLastError(ERROR_SUCCESS);
-    if (!atomic_load(&large_pages_enabled, memory_order::relaxed) ||
+    const bool is_large_page_commit_tried = atomic_load(&large_pages_enabled, memory_order::relaxed);
+    if (!is_large_page_commit_tried ||
         !find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags | MEM_LARGE_PAGES, PAGE_READWRITE, nullptr, 0))
     {
-        if (atomic_exchange(&large_pages_enabled, u8{0}, memory_order::relaxed))
+        // A call that skipped the large page commit would undo a concurrent reenable_large_pages().
+        if (is_large_page_commit_tried && atomic_exchange(&large_pages_enabled, u8{0}, memory_order::relaxed))
         {
             char buf[128], message[320];
             const auto err = (u32)GetLastError();
