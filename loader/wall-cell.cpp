@@ -5,6 +5,7 @@
 #include "serialize/json-helper.hpp"
 #include "serialize/corrade-string.hpp"
 #include "serialize/corrade-array.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/Array.h>
 
 namespace floormat {

@@ -11,6 +11,7 @@
 #include "compat/equal.hpp"
 #include "compat/zip.hpp"
 #include "loader/loader.hpp"
+#include "compat/slab-allocator.inl"
 #include <string_view>
 #include <cr/ArrayViewStl.h>
 #include <cr/StringStl.h>

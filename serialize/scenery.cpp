@@ -10,6 +10,7 @@
 #include "src/anim-atlas.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/String.h>
 #include <nlohmann/json.hpp>
 

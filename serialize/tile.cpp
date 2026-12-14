@@ -3,6 +3,7 @@
 #include "src/tile.hpp"
 #include "src/global-coords.hpp"
 #include "compat/exception.hpp"
+#include "compat/slab-allocator.inl"
 #include <tuple>
 #include <nlohmann/json.hpp>
 

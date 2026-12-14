@@ -7,6 +7,7 @@
 #include "serialize/anim.hpp"
 #include "serialize/scenery.hpp"
 #include "serialize/json-wrapper.hpp"
+#include "compat/slab-allocator.inl"
 
 namespace floormat {
 

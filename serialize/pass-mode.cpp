@@ -1,6 +1,7 @@
 #include "pass-mode.hpp"
 #include "corrade-string.hpp"
 #include "compat/exception.hpp"
+#include "compat/slab-allocator.inl"
 #include <nlohmann/json.hpp>
 #include <cr/String.h>
 

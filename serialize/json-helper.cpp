@@ -5,6 +5,7 @@
 #include "compat/strerror.hpp"
 #include "compat/thread-id.hpp"
 #include "loader/loader.hpp"
+#include "compat/slab-allocator.inl"
 #include <concepts>
 #include <fstream>
 

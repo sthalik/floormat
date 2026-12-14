@@ -1,6 +1,7 @@
 #include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
 #include "compat/assert.hpp"
+#include "compat/slab-allocator.inl"
 #include <cstdio>
 #include <string>
 #include <type_traits>

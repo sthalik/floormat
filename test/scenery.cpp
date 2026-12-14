@@ -9,6 +9,7 @@
 #include "serialize/magnum-vector.hpp"
 #include "loader/loader.hpp"
 #include "loader/anim-cell.hpp"
+#include "compat/slab-allocator.inl"
 #include <nlohmann/json.hpp>
 
 namespace floormat::Test {

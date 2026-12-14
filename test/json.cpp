@@ -12,6 +12,7 @@
 #include "loader/ground-cell.hpp"
 #include "loader/loader.hpp"
 #include "loader/wall-cell.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/StringView.h>
 #include <cr/Path.h>
 #include <nlohmann/json.hpp>

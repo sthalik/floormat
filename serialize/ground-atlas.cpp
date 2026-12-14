@@ -8,6 +8,7 @@
 #include "src/ground-def.hpp"
 #include "loader/loader.hpp"
 #include "loader/ground-cell.hpp"
+#include "compat/slab-allocator.inl"
 #include <tuple>
 #include <mg/ImageData.h>
 #include <mg/ImageView.h>

@@ -1,6 +1,7 @@
 #include "magnum-vector.hpp"
 #include "corrade-string.hpp"
 #include "compat/exception.hpp"
+#include "compat/slab-allocator.inl"
 #include <mg/Vector.h>
 #include <cstdio>
 #include <string>

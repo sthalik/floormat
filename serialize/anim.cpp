@@ -3,6 +3,7 @@
 #include "corrade-string.hpp"
 #include "corrade-array.hpp"
 #include "compat/exception.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/Array.h>
 #include <nlohmann/json.hpp>
 #include <tuple>

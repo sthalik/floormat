@@ -3,6 +3,7 @@
 #include "serialize/json-helper.hpp"
 #include "serialize/ground-atlas.hpp"
 #include "serialize/corrade-array.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/Array.h>
 
 namespace floormat {

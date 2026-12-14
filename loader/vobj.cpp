@@ -6,6 +6,7 @@
 #include "src/anim.hpp"
 #include "serialize/json-helper.hpp"
 #include "serialize/corrade-string.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/ArrayViewStl.h>
 #include <cr/GrowableArray.h>
 #include <cr/StridedArrayView.h>

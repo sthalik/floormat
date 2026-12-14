@@ -1,6 +1,8 @@
 #pragma once
-#include "slab-allocator.inl"
+#include "defs.hpp"
+#include "integer-types.hpp"
 #include "assert.hpp"
+#include <type_traits>
 
 namespace floormat::slab {
 
@@ -42,13 +44,19 @@ template<typename T, auto Resource> consteval auto* global_resource() noexcept
 
 } // namespace detail
 
+// &Object.value as Resource instantiates Object's type wherever the allocator is named. With this type, only
+// instantiating allocate() or deallocate() does, so headers can use the allocator without slab-allocator.inl.
+template<auto& Object>
+struct never_destroyed_resource
+{
+    template<typename T> static constexpr auto* resource = &Object.value;
+};
+
 // MSVC 19.53 doesn't treat &x.value and a constexpr variable holding &x.value as template-argument-equivalent.
 // Write Resource the same way at every use.
 template<typename T, auto Resource>
 class global_std_allocator
 {
-    using resource_type = std::remove_pointer_t<decltype(detail::global_resource<T, Resource>())>;
-
 public:
     using value_type = T;
     using is_always_equal = std::true_type;
@@ -154,13 +162,15 @@ constexpr global_std_allocator<T, Resource>::global_std_allocator(
 template<typename T, auto Resource>
 [[fm_always_inline]] T* global_std_allocator<T, Resource>::allocate(usize n)
 {
-    return std_allocator<T, resource_type>{detail::global_resource<T, Resource>()}.allocate(n);
+    constexpr auto* resource = detail::global_resource<T, Resource>();
+    return std_allocator<T, std::remove_pointer_t<decltype(resource)>>{resource}.allocate(n);
 }
 
 template<typename T, auto Resource>
 [[fm_always_inline]] void global_std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
 {
-    std_allocator<T, resource_type>{detail::global_resource<T, Resource>()}.deallocate(p, n);
+    constexpr auto* resource = detail::global_resource<T, Resource>();
+    std_allocator<T, std::remove_pointer_t<decltype(resource)>>{resource}.deallocate(p, n);
 }
 
 template<typename T, typename U, auto Resource>

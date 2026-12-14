@@ -12,6 +12,7 @@
 #include "compat/array-size.hpp"
 #include "compat/zip.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/Algorithms.h>
 #include <cr/GrowableArray.h>
 #include <cr/StridedArrayView.h>

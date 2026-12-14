@@ -4,6 +4,7 @@
 #include "serialize/json-helper.hpp"
 #include "loader/loader.hpp"
 #include "compat/exception.inl"
+#include "compat/slab-allocator.inl"
 #include <cr/String.h>
 #include <cr/Path.h>
 

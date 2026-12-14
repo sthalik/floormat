@@ -1,4 +1,5 @@
 #include "corrade-string.hpp"
+#include "compat/slab-allocator.inl"
 #include <cr/StringStlView.h>
 #include <nlohmann/json.hpp>
 
