@@ -364,7 +364,7 @@ void test_one_allocating_thread()
     ChaseLevBufferPool pool;
     Deque q{pool};
 
-    auto release = [&](stamped_buffer* b) {
+    auto check_stamp_and_destroy = [&](stamped_buffer* b) {
         const u32 serial = read_stamp(*b);
         fm_assert(serial < num_buffers);
         fm_assert(atomic_fetch_add(&seen[serial], u8{1}) == 0);
@@ -386,14 +386,14 @@ void test_one_allocating_thread()
             }
             atomic_store(&is_allocating_done, u8{1});
             while (stamped_buffer* const b = q.take())
-                release(b);
+                check_stamp_and_destroy(b);
         }
         else
         {
             for (;;)
             {
                 if (stamped_buffer* const b = q.steal())
-                    release(b);
+                    check_stamp_and_destroy(b);
                 else if (atomic_load(&is_allocating_done))
                     break;
                 else
@@ -423,7 +423,7 @@ void test_multi_threaded()
     Deque q0{pool}, q1{pool}, q2{pool}, q3{pool};
     Deque* const queues[num_threads] = {&q0, &q1, &q2, &q3};
 
-    auto release = [&](stamped_buffer* b, u32 owner) {
+    auto check_stamp_and_destroy = [&](stamped_buffer* b, u32 owner) {
         const u32 serial = read_stamp(*b);
         fm_assert(serial / num_buffers_per_thread == owner);
         fm_assert(atomic_fetch_add(&seen[serial], u8{1}) == 0);
@@ -436,7 +436,7 @@ void test_multi_threaded()
         auto release_from_previous = [&] {
             if (stamped_buffer* const b = queues[previous]->steal())
             {
-                release(b, previous);
+                check_stamp_and_destroy(b, previous);
                 atomic_fetch_sub(&num_buffers_out[previous], 1u);
                 return true;
             }
@@ -453,7 +453,7 @@ void test_multi_threaded()
                 write_stamp(*buffers[i], t * num_buffers_per_thread + k * num_buffers_per_round + i);
             }
             for (u32 i = 0; i < num_buffers_per_round / 2; i++)
-                release(buffers[i], t);
+                check_stamp_and_destroy(buffers[i], t);
             for (u32 i = num_buffers_per_round / 2; i < num_buffers_per_round; i++)
             {
                 atomic_fetch_add(&num_buffers_out[t], 1u);
@@ -469,7 +469,7 @@ void test_multi_threaded()
             std::this_thread::yield();
         while (stamped_buffer* const b = own_queue.take())
         {
-            release(b, t);
+            check_stamp_and_destroy(b, t);
             atomic_fetch_sub(&num_buffers_out[t], 1u);
         }
     });

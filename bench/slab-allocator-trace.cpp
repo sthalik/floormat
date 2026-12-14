@@ -362,7 +362,7 @@ auto make_json_atlas_defs_workload()
     for (String& path : json_paths_in(Path::join(loader.SCENERY_PATH, "furniture"_s), {}))
         arrayAppend(anim_paths, std::move(path));
     Array<String> wall_paths = json_paths_in(loader.WALL_TILESET_PATH, "walls.json"_s);
-    auto run = [anim_paths = std::move(anim_paths), wall_paths = std::move(wall_paths)] {
+    auto run_workload = [anim_paths = std::move(anim_paths), wall_paths = std::move(wall_paths)] {
         for (const String& path : anim_paths)
         {
             auto def = json_helper::from_json<anim_def>(path);
@@ -380,8 +380,8 @@ auto make_json_atlas_defs_workload()
         benchmark::DoNotOptimize(&walls);
         benchmark::DoNotOptimize(&sceneries);
     };
-    run();
-    return run;
+    run_workload();
+    return run_workload;
 }
 
 using trace_start_fn = void (*)(const char*);
@@ -391,20 +391,20 @@ template<typename MakeWorkload>
 void Slab_RecordTrace(benchmark::State& state, const char* workload, MakeWorkload make_workload)
 {
     const char* const dir = std::getenv("FLOORMAT_ALLOC_TRACE_DIR");
-    const auto start = reinterpret_cast<trace_start_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_start"));
-    const auto stop = reinterpret_cast<trace_stop_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_stop"));
-    if (!dir || !*dir || !start || !stop)
+    const auto start_trace = reinterpret_cast<trace_start_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_start"));
+    const auto stop_trace = reinterpret_cast<trace_stop_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_stop"));
+    if (!dir || !*dir || !start_trace || !stop_trace)
         state.SkipWithError("needs FLOORMAT_ALLOC_TRACE_DIR and LD_PRELOAD of the library that the "
                             "floormat-benchmark-alloc-trace-shim target builds");
     else
     {
         const String path = Path::join(StringView{dir}, StringView{workload} + ".trace"_s);
-        auto run = make_workload();
+        auto run_workload = make_workload();
         for (auto _ : state)
         {
-            start(path.data());
-            run();
-            stop();
+            start_trace(path.data());
+            run_workload();
+            stop_trace();
         }
     }
 }

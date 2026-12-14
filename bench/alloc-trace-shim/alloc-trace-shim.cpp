@@ -30,7 +30,7 @@ std::atomic<bool> is_tracing;
 pthread_t traced_thread;
 char trace_path[4096];
 
-inline void record(uint32_t kind, const void* p, const void* old, size_t bytes, size_t align)
+inline void append_record(uint32_t kind, const void* p, const void* old, size_t bytes, size_t align)
 {
     if (!is_tracing.load(std::memory_order_acquire) || !pthread_equal(pthread_self(), traced_thread))
         return;
@@ -45,7 +45,7 @@ void* new_or_throw(size_t bytes, size_t align)
     void* const p = align ? __libc_memalign(align, bytes ? bytes : 1) : __libc_malloc(bytes ? bytes : 1);
     if (!p)
         throw std::bad_alloc{};
-    record(kind_new, p, nullptr, bytes, align);
+    append_record(kind_new, p, nullptr, bytes, align);
     return p;
 }
 
@@ -53,13 +53,13 @@ void* new_or_null(size_t bytes, size_t align) noexcept
 {
     void* const p = align ? __libc_memalign(align, bytes ? bytes : 1) : __libc_malloc(bytes ? bytes : 1);
     if (p)
-        record(kind_new, p, nullptr, bytes, align);
+        append_record(kind_new, p, nullptr, bytes, align);
     return p;
 }
 
 void delete_buffer(void* p, size_t bytes, size_t align) noexcept
 {
-    record(kind_delete, p, nullptr, bytes, align);
+    append_record(kind_delete, p, nullptr, bytes, align);
     __libc_free(p);
 }
 
@@ -108,21 +108,21 @@ extern "C" __attribute__((visibility("default"))) void fm_alloc_trace_stop()
 extern "C" void* malloc(size_t bytes)
 {
     void* const p = __libc_malloc(bytes);
-    record(kind_malloc, p, nullptr, bytes, 0);
+    append_record(kind_malloc, p, nullptr, bytes, 0);
     return p;
 }
 
 extern "C" void* calloc(size_t n, size_t size)
 {
     void* const p = __libc_calloc(n, size);
-    record(kind_calloc, p, nullptr, n * size, 0);
+    append_record(kind_calloc, p, nullptr, n * size, 0);
     return p;
 }
 
 extern "C" void* realloc(void* old, size_t bytes)
 {
     void* const p = __libc_realloc(old, bytes);
-    record(kind_realloc, p, old, bytes, 0);
+    append_record(kind_realloc, p, old, bytes, 0);
     return p;
 }
 
@@ -139,14 +139,14 @@ extern "C" void* reallocarray(void* old, size_t n, size_t size)
 
 extern "C" void free(void* p)
 {
-    record(kind_free, p, nullptr, 0, 0);
+    append_record(kind_free, p, nullptr, 0, 0);
     __libc_free(p);
 }
 
 extern "C" void* memalign(size_t align, size_t bytes)
 {
     void* const p = __libc_memalign(align, bytes);
-    record(kind_malloc, p, nullptr, bytes, align);
+    append_record(kind_malloc, p, nullptr, bytes, align);
     return p;
 }
 
@@ -160,7 +160,7 @@ extern "C" int posix_memalign(void** out, size_t align, size_t bytes)
     void* const p = __libc_memalign(align, bytes);
     if (!p)
         return ENOMEM;
-    record(kind_malloc, p, nullptr, bytes, align);
+    append_record(kind_malloc, p, nullptr, bytes, align);
     *out = p;
     return 0;
 }
