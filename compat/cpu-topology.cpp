@@ -1,5 +1,4 @@
 #include "cpu-topology.hpp"
-#include "erase-if.hpp"
 #include "stl/thread.hpp"
 #include <bit>
 #include <cr/StringView.h>
@@ -207,17 +206,20 @@ thread_pool_cpus pick_thread_pool_cpus(ArrayView<const cpu_core> cores, ArrayVie
     if (allowed_cores.empty())
         for (u64 m = affinity_mask; m; m &= m - 1)
             allowed_cores.push_back({u64{1} << std::countr_zero(m), 0});
-    erase_if(allowed_cores, [=](const cpu_core& c) { return c.efficiency_class < max_efficiency_class; });
-    u64 allowed_cores_mask = 0;
+    u64 allowed_cores_mask = 0, max_efficiency_class_mask = 0;
     for (const cpu_core& c : allowed_cores)
+    {
         allowed_cores_mask |= c.logical_cpu_mask;
+        if (c.efficiency_class == max_efficiency_class)
+            max_efficiency_class_mask |= c.logical_cpu_mask;
+    }
 
     inplace_array<l3_cache, 64> allowed_caches;
     for (const l3_cache& l3 : l3_caches)
-        if (const u64 mask = l3.logical_cpu_mask & allowed_cores_mask)
-            allowed_caches.push_back({mask, l3.size_bytes});
+        if (l3.logical_cpu_mask & max_efficiency_class_mask)
+            allowed_caches.push_back({l3.logical_cpu_mask & allowed_cores_mask, l3.size_bytes});
     if (allowed_caches.empty())
-        allowed_caches.push_back({allowed_cores_mask, 0});
+        allowed_caches.push_back({max_efficiency_class_mask, 0});
 
     u64 picked_caches_mask = 0;
     u32 num_picked_cores = 0;
@@ -238,15 +240,23 @@ thread_pool_cpus pick_thread_pool_cpus(ArrayView<const cpu_core> cores, ArrayVie
             num_picked_cores += (c.logical_cpu_mask & picked_caches_mask) != 0;
     }
 
+    u64 main_core_mask = 0;
+    for (const cpu_core& c : allowed_cores)
+        if (c.logical_cpu_mask & picked_caches_mask && c.efficiency_class == max_efficiency_class &&
+            (!main_core_mask || std::countr_zero(c.logical_cpu_mask) < std::countr_zero(main_core_mask)))
+            main_core_mask = c.logical_cpu_mask;
+
     thread_pool_cpus result{};
     auto& masks = result.core_masks;
+    masks.push_back(main_core_mask);
+    result.logical_cpu_mask = main_core_mask;
     for (const cpu_core& c : allowed_cores)
-        if (c.logical_cpu_mask & picked_caches_mask)
+        if (c.logical_cpu_mask & picked_caches_mask && c.logical_cpu_mask != main_core_mask)
         {
             const int lowest_bit = std::countr_zero(c.logical_cpu_mask);
             u32 i = masks.size();
             masks.push_back(c.logical_cpu_mask);
-            for (; i > 0 && std::countr_zero(masks[i - 1]) > lowest_bit; i--)
+            for (; i > 1 && std::countr_zero(masks[i - 1]) > lowest_bit; i--)
                 masks[i] = masks[i - 1];
             masks[i] = c.logical_cpu_mask;
             result.logical_cpu_mask |= c.logical_cpu_mask;

@@ -113,7 +113,23 @@ void test_pick_thread_pool_cpus()
         i7_14700k.cores.push_back({u64{1} << (16 + i), 0});
         i7_14700k.l3_caches[0].logical_cpu_mask |= u64{1} << (16 + i);
     }
-    check_picked_cpus(pick_cpus(i7_14700k), consecutive_core_masks(0, 8, 2), false, 7);
+    auto i7_14700k_core_masks = consecutive_core_masks(0, 8, 2);
+    for (u32 i = 0; i < 12; i++)
+        i7_14700k_core_masks.push_back(u64{1} << (16 + i));
+    check_picked_cpus(pick_cpus(i7_14700k), i7_14700k_core_masks, false, 19);
+
+    cpu_layout e_cores_numbered_first;
+    for (u32 i = 0; i < 4; i++)
+        e_cores_numbered_first.cores.push_back({u64{1} << i, 0});
+    for (u32 i = 0; i < 6; i++)
+        e_cores_numbered_first.cores.push_back({u64{3} << (4 + 2*i), 1});
+    e_cores_numbered_first.l3_caches.push_back({0xFFFF, 24 * MiB});
+    const u64 p_core_then_by_lowest_bit[] = {0x30, 0x1, 0x2, 0x4, 0x8, 0xC0, 0x300, 0xC00, 0x3000, 0xC000};
+    check_picked_cpus(pick_cpus(e_cores_numbered_first), p_core_then_by_lowest_bit, false, 9);
+
+    const cpu_core p_and_e_cores[] = {{0x3, 1}, {0xC, 1}, {0x10, 0}, {0x20, 0}, {0x40, 0}, {0x80, 0}};
+    const u64 p_core_masks[] = {0x3, 0xC};
+    check_picked_cpus(pick_thread_pool_cpus(p_and_e_cores, {}, all_cpus), p_core_masks, true, 2);
 
     check_picked_cpus(pick_cpus(make_cpu_layout({{6, 1, 32 * MiB, 0}})), consecutive_core_masks(0, 6, 1), true, 5);
 
@@ -152,7 +168,7 @@ void test_query_thread_pool_cpus()
         const u64 m = r.core_masks[i];
         fm_assert(m != 0);
         fm_assert((m & logical_cpu_mask) == 0);
-        fm_assert(i == 0 || std::countr_zero(r.core_masks[i - 1]) < std::countr_zero(m));
+        fm_assert(i < 2 || std::countr_zero(r.core_masks[i - 1]) < std::countr_zero(m));
         logical_cpu_mask |= m;
     }
     fm_assert(r.logical_cpu_mask == logical_cpu_mask);
