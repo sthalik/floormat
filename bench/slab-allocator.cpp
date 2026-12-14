@@ -612,8 +612,7 @@ void Slab_MixedSizes(benchmark::State& state)
     for (u32 i = 0; i < N; i++)
         *objects[i] = i;
     Array<u64*> read_order{NoInit, N};
-    for (u32 i = 0; i < N; i++)
-        read_order[i] = objects[i];
+    std::copy_n(objects.begin(), N, read_order.begin());
     std::shuffle(read_order.begin(), read_order.end(), rng);
     for (auto _ : state)
     {

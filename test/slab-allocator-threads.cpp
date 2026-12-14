@@ -277,8 +277,7 @@ void test_merge_over_shared_words()
         if (is_freed_by_merge_test(i, num_buffers_per_slab))
             freed[num_freed++] = i;
     fm_assert(num_freed == 36);
-    for (u32 k = 0; k < num_freed; k++)
-        order[k] = freed[k];
+    std::copy_n(freed, num_freed, order);
     shuffle({order, num_freed}, 0x14057b7ef767814f);
     for (u32 k = 0; k < num_freed; k++)
         a.deallocate(p[order[k]]);
