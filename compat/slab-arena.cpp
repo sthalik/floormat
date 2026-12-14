@@ -238,12 +238,12 @@ void store_into_free_extent(char* p, const T& x)
 #endif
 }
 
-u32 load_pagemap_entry(const arena& a, usize unit)
+u32 load_pagemap_entry(const arena& a, u32 unit)
 {
     return atomic_load(&a.pagemap[unit], memory_order::relaxed);
 }
 
-void store_pagemap_entry(arena& a, usize unit, u32 entry)
+void store_pagemap_entry(arena& a, u32 unit, u32 entry)
 {
     atomic_store(&a.pagemap[unit], entry, memory_order::relaxed);
 }
@@ -254,7 +254,7 @@ u32 slab_index(u32 entry)
 }
 
 // Keeps the entry's low bits, which write_extent_pagemap_entries() may change meanwhile.
-u32 exchange_slab_index(arena& a, usize unit, u32 slab)
+u32 exchange_slab_index(arena& a, u32 unit, u32 slab)
 {
     u32 entry = load_pagemap_entry(a, unit), new_entry;
     do
@@ -267,13 +267,13 @@ u32 exchange_slab_index(arena& a, usize unit, u32 slab)
 void store_array_extent_size(arena& a, u32 first, u32 bytes)
 {
     fm_assert(bytes > 2 * bytes_per_pagemap_entry && bytes <= 32u << 20);
-    const usize unit = ((usize)first * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    const u32 unit = (u32)(((usize)first * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
     (void)exchange_slab_index(a, unit + 1, bytes - 1);
     if ((bytes - 1) >> (32 - arena::num_extent_start_bits))
         (void)exchange_slab_index(a, unit, arena::array_extent_size_high_bit_marker);
 }
 
-u32 array_extent_bytes(const arena& a, usize unit, u32 first_slab)
+u32 array_extent_bytes(const arena& a, u32 unit, u32 first_slab)
 {
     const u32 high_bit = first_slab == arena::array_extent_size_high_bit_marker;
     return (high_bit << (32 - arena::num_extent_start_bits) | slab_index(load_pagemap_entry(a, unit + 1))) + 1;
@@ -281,10 +281,10 @@ u32 array_extent_bytes(const arena& a, usize unit, u32 first_slab)
 #endif
 
 // Returns where an extent begins inside the unit, in bytes from the arena's base, or 0 when none does.
-usize extent_start_in_unit(u32 entry, usize unit)
+usize extent_start_in_unit(u32 entry, u32 unit)
 {
     const u32 start = entry & extent_start_mask;
-    return start ? unit * bytes_per_pagemap_entry + start * 16 : 0;
+    return start ? (usize)unit * bytes_per_pagemap_entry + start * 16 : 0;
 }
 
 // Writes slab into the entries of units whose first byte lies in [start, end), and marks where the extent begins
@@ -292,15 +292,16 @@ usize extent_start_in_unit(u32 entry, usize unit)
 void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 {
     const u32 entry = slab << arena::num_extent_start_bits;
-    for (usize u = (start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    for (u32 u = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
          u < end / bytes_per_pagemap_entry; u++)
         store_pagemap_entry(a, u, entry);
     if (end % bytes_per_pagemap_entry)
-        store_pagemap_entry(a, end / bytes_per_pagemap_entry, entry | (u32)(end % bytes_per_pagemap_entry / 16));
+        store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
+                            entry | (u32)(end % bytes_per_pagemap_entry / 16));
     if (start % bytes_per_pagemap_entry)
     {
         // Keeps the slab index, which a lock-free push_pending_array_extent() may change meanwhile.
-        const usize u = start / bytes_per_pagemap_entry;
+        const u32 u = (u32)(start / bytes_per_pagemap_entry);
         u32 entry = load_pagemap_entry(a, u), new_entry;
         do
             new_entry = (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16);
@@ -313,13 +314,14 @@ void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 extent_bounds find_extent(const arena& a, usize first, usize bytes)
 {
     const usize bump = (usize)a.bump_offset * 16;
-    const usize u = first / bytes_per_pagemap_entry;
+    const u32 u = (u32)(first / bytes_per_pagemap_entry);
     usize start = extent_start_in_unit(load_pagemap_entry(a, u), u);
     if (!start && u > 0)
         start = extent_start_in_unit(load_pagemap_entry(a, u - 1), u - 1);
     if (!start)
-        start = u * bytes_per_pagemap_entry;
-    const usize last = first + bytes, v = last / bytes_per_pagemap_entry;
+        start = (usize)u * bytes_per_pagemap_entry;
+    const usize last = first + bytes;
+    const u32 v = (u32)(last / bytes_per_pagemap_entry);
     usize end;
     if (last >= bump)
         end = last;
@@ -327,12 +329,12 @@ extent_bounds find_extent(const arena& a, usize first, usize bytes)
         end = x;
     else if (last % bytes_per_pagemap_entry == 0)
         end = last;
-    else if ((v + 1) * bytes_per_pagemap_entry >= bump)
-        end = (v + 1) * bytes_per_pagemap_entry;
+    else if (((usize)v + 1) * bytes_per_pagemap_entry >= bump)
+        end = ((usize)v + 1) * bytes_per_pagemap_entry;
     else if (const usize x = extent_start_in_unit(load_pagemap_entry(a, v + 1), v + 1))
         end = x;
     else
-        end = (v + 1) * bytes_per_pagemap_entry;
+        end = ((usize)v + 1) * bytes_per_pagemap_entry;
     fm_assert(start <= first && first - start < bytes_per_pagemap_entry);
     fm_assert(end >= last && end - last < bytes_per_pagemap_entry && end <= bump);
     return {start, end};
@@ -443,7 +445,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end)
     constexpr u32 free_entry = arena::free_extent_marker << arena::num_extent_start_bits;
     usize merged_start = start, merged_end = end;
     bool has_decommitted_pages = false;
-    if (start > 0 && slab_index(load_pagemap_entry(a, (start - 1) / bytes_per_pagemap_entry))
+    if (start > 0 && slab_index(load_pagemap_entry(a, (u32)((start - 1) / bytes_per_pagemap_entry)))
                      == arena::free_extent_marker)
     {
         merged_start = (usize)load_from_free_extent<u32>(a.base + start - 16) * 16;
@@ -451,7 +453,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end)
         remove_from_free_list(a, (u32)(merged_start / 16));
     }
     if (end < (usize)a.bump_offset * 16 &&
-        slab_index(load_pagemap_entry(a, (end + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry))
+        slab_index(load_pagemap_entry(a, (u32)((end + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry)))
         == arena::free_extent_marker)
     {
         const auto h = load_free_extent_header(a, (u32)(end / 16));
@@ -459,14 +461,14 @@ void put_extent_on_free_list(arena& a, usize start, usize end)
         has_decommitted_pages |= h.has_decommitted_pages != 0;
         remove_from_free_list(a, (u32)(end / 16));
     }
-    for (usize u = (start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+    for (u32 u = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
          u < end / bytes_per_pagemap_entry; u++)
         store_pagemap_entry(a, u, free_entry);
     if (end % bytes_per_pagemap_entry)
-        store_pagemap_entry(a, end / bytes_per_pagemap_entry,
+        store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
                             free_entry | (merged_end == end ? (u32)(end % bytes_per_pagemap_entry / 16) : 0));
     if (start % bytes_per_pagemap_entry && merged_start < start)
-        store_pagemap_entry(a, start / bytes_per_pagemap_entry, free_entry);
+        store_pagemap_entry(a, (u32)(start / bytes_per_pagemap_entry), free_entry);
     insert_into_free_list(a, (u32)(merged_start / 16), (u32)(merged_end / 16), has_decommitted_pages);
 }
 
@@ -520,7 +522,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
 extent_bounds take_last_extent_if_free(arena& a)
 {
     const usize bump = (usize)a.bump_offset * 16;
-    if (!bump || slab_index(load_pagemap_entry(a, (bump - 1) / bytes_per_pagemap_entry))
+    if (!bump || slab_index(load_pagemap_entry(a, (u32)((bump - 1) / bytes_per_pagemap_entry)))
                  != arena::free_extent_marker)
         return {};
     else
@@ -589,7 +591,7 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
             }
             a.num_uncoalesced_array_extents--;
             a.uncoalesced_array_extent_bytes -= end - start;
-            const usize unit = (freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+            const u32 unit = (u32)((freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
             const u32 old_slab = exchange_slab_index(a, unit, arena::array_extent_marker);
             fm_assert(old_slab == arena::freed_array_extent_marker);
 #ifndef FM_NO_DEBUG3
@@ -646,7 +648,7 @@ void free_pending_extents(arena& a)
         {
             const usize first_byte = (usize)first * 16;
             const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
-            const usize unit = (first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry;
+            const u32 unit = (u32)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
             if (h.slab == arena::array_extent_marker)
             {
                 fm_assert(slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker);
