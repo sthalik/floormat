@@ -138,11 +138,17 @@ const json_documents& generated_document()
     return docs;
 }
 
+const char* external_document_dir()
+{
+    const char* const dir = std::getenv("FLOORMAT_JSON_BENCH_DIR");
+    return dir && *dir ? dir : nullptr;
+}
+
 json_documents read_external_documents()
 {
     json_documents docs;
-    const char* const dir = std::getenv("FLOORMAT_JSON_BENCH_DIR");
-    if (!dir || !*dir)
+    const char* const dir = external_document_dir();
+    if (!dir)
         return docs;
     const auto names = Path::list(dir, Path::ListFlag::SkipDirectories | Path::ListFlag::SkipDotAndDotDot |
                                            Path::ListFlag::SortAscending);
@@ -256,7 +262,8 @@ void register_json_cases_on_each_document_set(const std::string& suffix)
 {
     register_json_cases<Json, &floormat_json_files>("floormat_files/" + suffix);
     register_json_cases<Json, &generated_document>("generated/" + suffix);
-    register_json_cases<Json, &external_documents>("external/" + suffix);
+    if (external_document_dir())
+        register_json_cases<Json, &external_documents>("external/" + suffix);
 }
 
 [[maybe_unused]] const int registered = [] {
@@ -264,8 +271,11 @@ void register_json_cases_on_each_document_set(const std::string& suffix)
     register_json_cases<slab_json, &floormat_json_files>("floormat_files/single_threaded");
     register_json_cases<std_json, &generated_document>("generated/std_allocator");
     register_json_cases<slab_json, &generated_document>("generated/single_threaded");
-    register_json_cases<std_json, &external_documents>("external/std_allocator");
-    register_json_cases<slab_json, &external_documents>("external/single_threaded");
+    if (external_document_dir())
+    {
+        register_json_cases<std_json, &external_documents>("external/std_allocator");
+        register_json_cases<slab_json, &external_documents>("external/single_threaded");
+    }
     register_json_cases_on_each_document_set<slab_json_with_superpages_from_arena_base>(
         "single_threaded/superpages:from_arena_base");
     register_json_cases_on_each_document_set<slab_json_without_superpages>("single_threaded/superpages:off");
