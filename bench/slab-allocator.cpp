@@ -230,6 +230,38 @@ void Slab_Pairs(benchmark::State& state)
     state.SetItemsProcessed(state.iterations());
 }
 
+template<typename Resource>
+void Slab_PairsThroughAllocator(benchmark::State& state)
+{
+    Resource r;
+    const slab::allocator<allocated_object, Resource> a{&r};
+    void* const live_object = a.allocate();
+    for (auto _ : state)
+    {
+        void* p = a.allocate();
+        benchmark::DoNotOptimize(p);
+        a.deallocate(p);
+    }
+    a.deallocate(live_object);
+    state.SetItemsProcessed(state.iterations());
+}
+
+template<typename Resource>
+void Slab_PairsThroughStdAllocator(benchmark::State& state)
+{
+    Resource r;
+    slab::std_allocator<allocated_object, Resource> a{&r};
+    allocated_object* const live_object = a.allocate(1);
+    for (auto _ : state)
+    {
+        allocated_object* p = a.allocate(1);
+        benchmark::DoNotOptimize(p);
+        a.deallocate(p, 1);
+    }
+    a.deallocate(live_object, 1);
+    state.SetItemsProcessed(state.iterations());
+}
+
 template<typename Resource, u32 N>
 void Slab_AllocateThenDeallocate(benchmark::State& state)
 {
@@ -756,6 +788,8 @@ template<typename Resource>
 void register_cases(const std::string& name)
 {
     benchmark::RegisterBenchmark("Slab_Pairs/" + name, &Slab_Pairs<Resource>);
+    benchmark::RegisterBenchmark("Slab_PairsThroughAllocator/" + name, &Slab_PairsThroughAllocator<Resource>);
+    benchmark::RegisterBenchmark("Slab_PairsThroughStdAllocator/" + name, &Slab_PairsThroughStdAllocator<Resource>);
     register_vector_push_back_cases<Resource>(name);
     register_short_lived_vector_cases<Resource>(name);
     register_cases_with_n<Resource, 4096>(name);
