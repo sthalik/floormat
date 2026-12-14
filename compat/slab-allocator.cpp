@@ -275,12 +275,11 @@ bool try_lock_pool(pool_state& s) noexcept
     return false;
 }
 
-// TODO: unlock needs only one locked instruction. This CAS fails whenever frees left slabs on the list,
-// and the slow path then does a second one. Its cost is unmeasured.
 [[fm_always_inline]] void unlock_pool(const pool_constants& P, pool_state& s) noexcept
 {
-    u32 word = pool_lock_bit | no_slab_to_merge;
-    if (!atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, no_slab_to_merge,
+    u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
+    if ((word & slab_emptied_while_locked_bit) ||
+        !atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, word & no_slab_to_merge,
                                  memory_order::release)) [[unlikely]]
         unlock_pool_slowpath(P, s, word);
 }
