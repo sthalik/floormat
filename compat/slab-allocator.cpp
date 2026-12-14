@@ -344,7 +344,6 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
             for (u32 k; (k = find_lowest_set_bit(levels, num_levels)) != (u32)-1; )
             {
                 clear_bit_with_summaries(levels, num_levels, k);
-                s.num_slabs_tested_in_empty_slab_checks++;
                 if (F[k].first_buffer_offset != (u32)-1 && is_slab_empty<NumWords>(P, F[k], k))
                     give_back_slab<NumWords>(P, s, k);
             }

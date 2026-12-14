@@ -259,8 +259,6 @@ struct alignas(hardware_destructive_interference_size) pool_state
     // before the first deallocate() and after that slab went back to the arena.
     u32 slab_of_last_deallocation = (u32)-1;
     u32 first_buffer_offset_of_last_deallocation = (u32)-1;
-    // Read only by tests. A check is one visit of give_back_empty_slabs_of_pools() to the pool.
-    u32 num_empty_slab_checks = 0, num_slabs_tested_in_empty_slab_checks = 0;
     // Bit i is set when page i of header_memory is committed. Covers the pages of the slab bitmaps.
     u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
     // With an arena, holds the pool object, the nonfull, given-back and emptied slab bitmaps, and the free and

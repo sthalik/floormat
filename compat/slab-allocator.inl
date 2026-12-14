@@ -327,7 +327,6 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
         detail::pool_state& s = pool->s;
         // Read before the flag clears, since a deallocate() that then finds it clear pushes the pool again.
         i = s.next_pool_needing_empty_slab_check;
-        s.num_empty_slab_checks++;
         if (!pool->mutex.try_lock())
             detail::push_pool_needing_empty_slab_check(s);
         else
