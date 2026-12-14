@@ -316,6 +316,8 @@ void unlock_pool(const pool_constants& P, pool_state& s) noexcept;
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);
 // Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's lock.
 void give_back_empty_slabs(const pool_constants& P, pool_state& s);
+// The caller holds the pool's lock.
+void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s);
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab, u32 unit);
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 unit);
 void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab);
@@ -387,6 +389,8 @@ class memory_resource final
     template<typename F> void for_each_pool(F&& f) const noexcept;
     // Stored in arena::give_back_empty_slabs. Pools whose lock is held keep their empty slabs.
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
+    // Stored in arena::give_back_empty_slabs_of_all_pools.
+    static void give_back_empty_slabs_of_all_pools(void* resource, bool is_held_lock_waited_for) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside

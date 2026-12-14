@@ -858,6 +858,63 @@ void test_release_unused_memory_decommitting_extent_under_64_kib()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+struct tag_release_unused_memory_giving_back_slab_emptied_twice;
+
+// Under multi_threaded, freeing the last buffer of the slab a pool keeps empty doesn't merge its bit.
+template<slab::thread_model Model>
+void test_release_unused_memory_giving_back_slab_emptied_twice()
+{
+    using R = slab::memory_resource<tag_release_unused_memory_giving_back_slab_emptied_twice,
+                                    without_guard_pages_or_superpages(Model)>;
+    constexpr auto P = R::template pool_constants<sizeof(same_size_a), alignof(same_size_a)>;
+    R r;
+    const slab::allocator<same_size_a, R> a{&r};
+    const slab::allocator<same_size_b, R> b{&r};
+    char* const p = allocate_bytes(a);
+    a.deallocate(p);
+    fm_assert(allocate_bytes(a) == p);
+    a.deallocate(p);
+    r.release_unused_memory();
+    fm_assert(!is_page_committed(p + P.first_slab_bytes / 2));
+    char* const q = allocate_bytes(b);
+    fm_assert(q == p);
+    b.deallocate(q);
+}
+
+struct tag_full_reservation_reusing_slab_emptied_twice;
+
+template<slab::thread_model Model>
+void test_full_reservation_reusing_slab_emptied_twice()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 1 << 20,
+                                      .max_first_slab_bytes = 64 << 10,
+                                      .max_array_extent_bytes = 65536,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_full_reservation_reusing_slab_emptied_twice, tunables>;
+    R r;
+    const slab::allocator<same_size_a, R> a{&r};
+    const slab::allocator<same_size_b, R> b{&r};
+    char* const p = allocate_bytes(a);
+    const slab::detail::arena& arena = r.arena();
+    Array<void*> arrays{NoInit, tunables.arena_reservation_bytes / 65536};
+    u32 num_arrays = 0;
+    while ((usize)(arena.max_bump_offset - arena.bump_offset) * 16 >= 65536)
+        arrays[num_arrays++] = r.template allocate_array<16>(65536);
+    // Arrays up to 32 KiB would take a slab.
+    const usize remaining_bytes = (usize)(arena.max_bump_offset - arena.bump_offset) * 16;
+    void* const last_array = remaining_bytes > 32768 ? r.template allocate_array<16>(remaining_bytes) : nullptr;
+    a.deallocate(p);
+    fm_assert(allocate_bytes(a) == p);
+    a.deallocate(p);
+    b.deallocate(allocate_bytes(b));
+    for (u32 i = 0; i < num_arrays; i++)
+        r.template deallocate_array<16>(arrays[i], 65536);
+    if (last_array)
+        r.template deallocate_array<16>(last_array, remaining_bytes);
+}
+
 struct tag_release_unused_memory_keeping_superpages_held_in_part;
 
 void test_release_unused_memory_keeping_superpages_held_in_part()
@@ -1115,6 +1172,10 @@ void run_slab_allocator_virtual_memory_tests()
     test_release_unused_memory<multi_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<single_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<multi_threaded>();
+    test_release_unused_memory_giving_back_slab_emptied_twice<single_threaded>();
+    test_release_unused_memory_giving_back_slab_emptied_twice<multi_threaded>();
+    test_full_reservation_reusing_slab_emptied_twice<single_threaded>();
+    test_full_reservation_reusing_slab_emptied_twice<multi_threaded>();
     test_release_unused_memory_keeping_superpages_held_in_part();
     test_superpages_of_free_extents<false>();
     test_superpages_of_free_extents<true>();

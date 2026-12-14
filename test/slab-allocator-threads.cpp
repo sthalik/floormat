@@ -10,6 +10,15 @@
 #include <utility>
 #include <cr/Array.h>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 namespace floormat {
 
 using namespace floormat::slab_test;
@@ -31,6 +40,7 @@ struct tag_guard_pages_with_deallocating_threads;
 struct tag_slab_given_back_in_merge;
 struct tag_slabs_emptied_while_pool_locked;
 struct tag_kept_slab_and_other_slab_emptied_at_once;
+struct tag_kept_slab_emptied_again_given_back;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
@@ -43,6 +53,7 @@ struct tag_concurrent_reclamation;
 struct tag_array_extent_sizes;
 struct tag_fitting_free_extents_at_capacity;
 struct tag_committed_slab_count_during_creation;
+struct tag_full_reservation_reclaiming_slab_of_locked_pool;
 struct tag_large_array_deallocated_during_first_slab_creation;
 struct tag_concurrent_maintenance;
 struct tag_threads_creating_slabs_past_bytes_until_superpages;
@@ -642,6 +653,20 @@ void test_kept_slab_and_other_slab_emptied_at_once()
     }
 }
 
+// The second free empties the kept slab without merging, then another pool's slab creation finds no free extent.
+void test_kept_slab_emptied_again_given_back()
+{
+    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_kept_slab_emptied_again_given_back, settings>;
+    R r;
+    r.deallocate<16, 16>(r.allocate<16, 16>());
+    r.deallocate<16, 16>(r.allocate<16, 16>());
+    void* const p = r.allocate<32, 16>();
+    const auto& s = *r.template pool_state<16, 16>();
+    fm_assert(s.num_slabs_created - s.num_given_back_slabs == 0);
+    r.deallocate<32, 16>(p);
+}
+
 template<slab::thread_model Model, usize Align>
 void test_array_extent_sizes()
 {
@@ -780,6 +805,117 @@ void test_committed_slab_count_during_creation()
     r.deallocate<64, 16>(other);
     r.release_unused_memory();
     fm_assert((r.num_committed_slabs<16, 16>() == 0));
+}
+
+// Cycles on Windows, nanoseconds elsewhere.
+u64 thread_cpu_time()
+{
+#ifdef _WIN32
+    ULONG64 cycles = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &cycles);
+    return cycles;
+#else
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (u64)ts.tv_sec * 1'000'000'000u + (u64)ts.tv_nsec;
+#endif
+}
+
+// thread_cpu_time() units per second of busy work. Keeps the fastest of several runs, since a run preempted
+// midway reads low.
+double cpu_time_rate()
+{
+    double rate = 0;
+    for (u32 i = 0; i < 3; ++i)
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        const u64 c0 = thread_cpu_time();
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds{10})
+            cpu_relax();
+        const u64 c1 = thread_cpu_time();
+        const auto t1 = std::chrono::steady_clock::now();
+        const double r = (double)(c1 - c0) / std::chrono::duration<double>(t1 - t0).count();
+        if (r > rate)
+            rate = r;
+    }
+    return rate;
+}
+
+void (*original_give_back_empty_slabs_of_all_pools)(void* resource, bool is_held_lock_waited_for) noexcept = nullptr;
+// Calls of arena::give_back_empty_slabs_of_all_pools with is_held_lock_waited_for set.
+u32 num_calls_waiting_for_held_locks = 0;
+// In thread_cpu_time() units.
+u64 cpu_time_of_calls_waiting_for_held_locks = 0;
+
+void count_then_give_back_empty_slabs_of_all_pools(void* resource, bool is_held_lock_waited_for) noexcept
+{
+    if (is_held_lock_waited_for)
+    {
+        atomic_fetch_add(&num_calls_waiting_for_held_locks, 1u, memory_order::release);
+        const u64 cpu_time_at_call = thread_cpu_time();
+        original_give_back_empty_slabs_of_all_pools(resource, true);
+        cpu_time_of_calls_waiting_for_held_locks += thread_cpu_time() - cpu_time_at_call;
+    }
+    else
+        original_give_back_empty_slabs_of_all_pools(resource, false);
+}
+
+// Returns the CPU time in seconds that the call waiting for held locks used.
+double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::milliseconds lock_hold_time,
+                                                           double cpu_time_units_per_second)
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_full_reservation_reclaiming_slab_of_locked_pool, settings>;
+    constexpr auto& P = R::template pool_constants<16, 16>;
+    R r;
+    r.deallocate<16, 16>(r.allocate<16, 16>());
+    fm_assert((r.num_committed_slabs<16, 16>() == 1));
+    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<16, 16>());
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs_of_all_pools = arena.give_back_empty_slabs_of_all_pools;
+    arena.give_back_empty_slabs_of_all_pools = &count_then_give_back_empty_slabs_of_all_pools;
+    num_calls_waiting_for_held_locks = 0;
+    cpu_time_of_calls_waiting_for_held_locks = 0;
+    u8 is_pool_locked = 0, is_array_allocated = 0;
+    std::thread t{[&] {
+        slab::detail::lock_pool(s);
+        atomic_store(&is_pool_locked, u8{1}, memory_order::release);
+        while (!atomic_load(&num_calls_waiting_for_held_locks, memory_order::acquire) &&
+               !atomic_load(&is_array_allocated, memory_order::acquire))
+            std::this_thread::yield();
+        std::this_thread::sleep_for(lock_hold_time);
+        slab::detail::unlock_pool(P, s);
+    }};
+    while (!atomic_load(&is_pool_locked, memory_order::acquire))
+        std::this_thread::yield();
+    void* const p = r.allocate_array<16>(1 << 20);
+    atomic_store(&is_array_allocated, u8{1}, memory_order::release);
+    t.join();
+    arena.give_back_empty_slabs_of_all_pools = original_give_back_empty_slabs_of_all_pools;
+    fm_assert(num_calls_waiting_for_held_locks != 0);
+    fm_assert((r.num_committed_slabs<16, 16>() == 0));
+    r.deallocate_array<16>(p, 1 << 20);
+    return (double)cpu_time_of_calls_waiting_for_held_locks / cpu_time_units_per_second;
+}
+
+// Another thread holds a pool's lock while an array allocation finds the reservation used up.
+void test_full_reservation_reclaiming_slab_of_locked_pool()
+{
+    const double cpu_time_units_per_second = cpu_time_rate();
+    fm_assert(cpu_time_units_per_second > 0);
+    constexpr u32 lock_hold_times_ms[] = {50, 100, 2000};
+    // Besides spinning in lock_pool() while the pool is locked, the call waiting for held locks takes under 1 ms.
+    constexpr double min_cpu_seconds_in_waiting_call = 0.010;
+    double cpu_seconds_in_waiting_call = 0;
+    for (u32 ms : lock_hold_times_ms)
+        if (cpu_seconds_in_waiting_call < min_cpu_seconds_in_waiting_call)
+            cpu_seconds_in_waiting_call = run_full_reservation_reclaiming_slab_of_locked_pool(
+                std::chrono::milliseconds{ms}, cpu_time_units_per_second);
+    if (cpu_seconds_in_waiting_call < min_cpu_seconds_in_waiting_call)
+        fm_abort("the call waiting for held locks used %.2f ms of CPU time", cpu_seconds_in_waiting_call * 1000);
 }
 
 template<typename R>
@@ -1587,6 +1723,7 @@ void Test::test_slab_allocator_threads()
     test_slab_given_back_in_merge<multi_threaded>();
     test_slabs_emptied_while_pool_locked();
     test_kept_slab_and_other_slab_emptied_at_once();
+    test_kept_slab_emptied_again_given_back();
     test_array_extent_sizes<single_threaded, 16>();
     test_array_extent_sizes<multi_threaded, 16>();
     test_array_extent_sizes<single_threaded, 8192>();
@@ -1611,6 +1748,7 @@ void Test::test_slab_allocator_threads()
     test_unused_new_slab_reclaimed<multi_threaded, false, 16>();
     test_unused_new_slab_reclaimed<multi_threaded, true, 16>();
     test_committed_slab_count_during_creation();
+    test_full_reservation_reclaiming_slab_of_locked_pool();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {

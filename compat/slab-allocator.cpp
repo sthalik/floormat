@@ -522,6 +522,16 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
     });
 }
 
+void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s)
+{
+    call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
+        merge_deallocated_bits<decltype(num_words)::value>(P, s);
+    });
+    // Set for every pool holding an emptied slab. A pool that never created a slab has no bitmap page committed.
+    if (s.needs_empty_slab_check)
+        give_back_empty_slabs(P, s);
+}
+
 pool::pool(const pool_constants& P) noexcept: P{P} {}
 
 pool* create_pool(const pool_constants& P, arena* arena)

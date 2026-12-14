@@ -219,6 +219,8 @@ template<typename Tag, tunables Tunables>
 constexpr memory_resource<Tag, Tunables>::memory_resource() noexcept
 {
     _arena.give_back_empty_slabs = &give_back_empty_slabs_of_pools;
+    if constexpr (has_slabs && is_multi_threaded)
+        _arena.give_back_empty_slabs_of_all_pools = &give_back_empty_slabs_of_all_pools;
     _arena.resource = this;
 }
 
@@ -344,12 +346,30 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
             detail::push_pool_needing_empty_slab_check(s);
         else
         {
+            if constexpr (is_multi_threaded)
+                detail::merge_and_give_back_empty_slabs(pool->P, s);
+            else
+                detail::give_back_empty_slabs(pool->P, s);
             s.needs_empty_slab_check = 0;
-            detail::give_back_empty_slabs(pool->P, s);
             if constexpr (is_multi_threaded)
                 detail::unlock_pool(pool->P, s);
         }
     }
+}
+
+template<typename Tag, tunables Tunables>
+void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* resource,
+                                                                        bool is_held_lock_waited_for) noexcept
+{
+    static_cast<memory_resource*>(resource)->for_each_pool([is_held_lock_waited_for](pool_type* pool) {
+        if (is_held_lock_waited_for)
+            detail::lock_pool(pool->s);
+        if (is_held_lock_waited_for || detail::try_lock_pool(pool->s))
+        {
+            detail::merge_and_give_back_empty_slabs(pool->P, pool->s);
+            detail::unlock_pool(pool->P, pool->s);
+        }
+    });
 }
 
 template<typename Tag, tunables Tunables>
@@ -684,7 +704,16 @@ void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
 {
     [[maybe_unused]] const auto collision_check = check_thread_collision();
     if constexpr (has_slabs)
+    {
+        // Freeing the last buffer of the slab a pool keeps empty neither merges nor lists the pool.
+        if constexpr (is_multi_threaded)
+            for_each_pool([](pool_type* pool) {
+                detail::lock_pool(pool->s);
+                detail::merge_and_give_back_empty_slabs(pool->P, pool->s);
+                detail::unlock_pool(pool->P, pool->s);
+            });
         detail::release_unused_memory(_arena);
+    }
 }
 
 template<typename Tag, tunables Tunables>
