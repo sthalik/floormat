@@ -701,10 +701,12 @@ void test_decommitted_free_extents()
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
                                       .bytes_until_superpages = HasSuperpages ? 1 << 20 : slab::tunables::no_superpages,
-                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .min_bytes_freed_before_decommitting = 56 << 20};
     using R = slab::memory_resource<tag_decommitted_free_extents, tunables>;
-    // freed_later's extent is larger than freed's, so the allocations below take freed's decommitted pages.
-    constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20, later_free_bytes = 25 << 20;
+    // freed_later's extent is on a higher free list than freed's, so the allocations below take freed's
+    // decommitted pages. Freeing all of either one's arrays starts a decommit pass.
+    constexpr u32 live_bytes = 1 << 20, free_bytes = 20 << 20, later_free_bytes = 25 << 20;
     R r;
     char* const before = static_cast<char*>(r.template allocate_array<16>(live_bytes));
     char* const freed[] = {
@@ -747,15 +749,12 @@ void test_decommitted_free_extents()
     write_pattern(small, 65536, 211);
     r.template deallocate_array<16>(small, 65536);
     char* const reused = static_cast<char*>(r.template allocate_array<8192>(free_bytes));
-    fm_assert((uptr)reused % 8192 == 0);
+    fm_assert((uptr)reused % 8192 == 0 && reused >= freed[0] && reused + free_bytes <= freed[2] + free_bytes);
     write_pattern(reused, free_bytes, 223);
     fm_assert(has_pattern(reused, free_bytes, 223));
 #ifdef _WIN32
     if (r.arena().bytes_until_superpages != slab::tunables::no_superpages)
-    {
-        check_large_page_backing(reused + (2 << 20));
-        check_large_page_backing(reused + free_bytes - 1);
-    }
+        fm_assert(!is_large_page(reused + (2 << 20)) && !is_large_page(reused + free_bytes - 1));
 #endif
     fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
     r.template deallocate_array<8192>(reused, free_bytes);
@@ -857,6 +856,98 @@ void test_release_unused_memory_decommitting_extent_under_64_kib()
             a.deallocate(p[i]);
         }
     fm_assert(a.num_allocated_buffers() == 0);
+}
+
+struct tag_release_unused_memory_keeping_superpages_held_in_part;
+
+void test_release_unused_memory_keeping_superpages_held_in_part()
+{
+    constexpr u32 superpage_bytes = 2 << 20, boundary = 1 << 20;
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 16 << 20,
+                                      .bytes_until_superpages = boundary,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_release_unused_memory_keeping_superpages_held_in_part, tunables>;
+    // freed takes part of the 2 MiB pages starting 1 and 5 MiB past the base, and all of the one at 3 MiB.
+    constexpr u32 before_bytes = 2 << 20, freed_bytes = 7 << 19, after_bytes = 1 << 20;
+    R r;
+    char* const before = static_cast<char*>(r.allocate_array<16>(before_bytes));
+    char* const freed = static_cast<char*>(r.allocate_array<16>(freed_bytes));
+    char* const after = static_cast<char*>(r.allocate_array<16>(after_bytes));
+    const slab::detail::arena& arena = r.arena();
+    const bool has_superpages = arena.bytes_until_superpages != slab::tunables::no_superpages;
+    fm_assert(before == arena.base && freed == before + before_bytes && after == freed + freed_bytes);
+    write_pattern(before, before_bytes, 193);
+    write_pattern(freed, freed_bytes, 197);
+    write_pattern(after, after_bytes, 199);
+    r.deallocate_array<16>(freed, freed_bytes);
+    r.release_unused_memory();
+    char* const superpages = arena.base + boundary;
+    fm_assert(!is_page_committed(superpages + superpage_bytes));
+    fm_assert(!is_page_committed(superpages + 2 * superpage_bytes - 1));
+    fm_assert(is_page_committed(freed + 65536) == has_superpages);
+    fm_assert(is_page_committed(after - 65536) == has_superpages);
+    fm_assert(has_pattern(before, before_bytes, 193) && has_pattern(after, after_bytes, 199));
+    r.deallocate_array<16>(before, before_bytes);
+    r.deallocate_array<16>(after, after_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
+struct tag_superpages_of_free_extents;
+
+template<bool IsFreeSuperpageKeptCommitted>
+void test_superpages_of_free_extents()
+{
+    constexpr u32 superpage_bytes = 2 << 20, boundary = 1 << 20;
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 16 << 20,
+                                      .bytes_until_superpages = boundary,
+                                      .buffer_source = slab::buffer_source::slabs,
+                                      .min_bytes_freed_before_decommitting = 2 << 20,
+                                      .is_free_superpage_kept_committed = IsFreeSuperpageKeptCommitted};
+    using R = slab::memory_resource<tag_superpages_of_free_extents, tunables>;
+    // freed holds the 2 MiB pages starting 3, 5 and 7 MiB past the base.
+    constexpr u32 before_bytes = 2 << 20, freed_bytes = 8 << 20, live_bytes = 1 << 20;
+    R r;
+    char* const before = static_cast<char*>(r.template allocate_array<16>(before_bytes));
+    char* const freed = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+    char* const after = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* const freed_later = static_cast<char*>(r.template allocate_array<16>(superpage_bytes));
+    char* const last = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    const slab::detail::arena& arena = r.arena();
+    const bool has_superpages = arena.bytes_until_superpages != slab::tunables::no_superpages;
+    const bool is_kept_committed = has_superpages && IsFreeSuperpageKeptCommitted;
+    char* const superpage = arena.base + boundary + superpage_bytes;
+    fm_assert(before == arena.base && freed == before + before_bytes);
+    write_pattern(freed, freed_bytes, 197);
+    r.template deallocate_array<16>(freed, freed_bytes);
+    r.template deallocate_array<16>(freed_later, superpage_bytes);
+    fm_assert(is_page_committed(superpage) == is_kept_committed);
+    fm_assert(arena.num_extents_decommitted == (is_kept_committed ? 0 : 1));
+#ifdef _WIN32
+    if (is_kept_committed)
+        check_large_page_backing(superpage);
+#endif
+    r.release_unused_memory();
+    fm_assert(!is_page_committed(superpage) && arena.num_extents_decommitted > 0);
+    char* const reused = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+    fm_assert(reused == freed);
+    write_pattern(reused, freed_bytes, 211);
+#ifdef _WIN32
+    if (has_superpages)
+    {
+        if constexpr (IsFreeSuperpageKeptCommitted)
+            check_large_page_backing(superpage);
+        else
+            fm_assert(!is_large_page(superpage));
+    }
+#endif
+    fm_assert(has_pattern(reused, freed_bytes, 211));
+    r.template deallocate_array<16>(reused, freed_bytes);
+    r.template deallocate_array<16>(before, before_bytes);
+    r.template deallocate_array<16>(after, live_bytes);
+    r.template deallocate_array<16>(last, live_bytes);
+    fm_assert(arena.num_allocated_array_extents == 0);
 }
 
 struct tag_reused_free_memory_postpones_decommitting;
@@ -1024,6 +1115,9 @@ void run_slab_allocator_virtual_memory_tests()
     test_release_unused_memory<multi_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<single_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<multi_threaded>();
+    test_release_unused_memory_keeping_superpages_held_in_part();
+    test_superpages_of_free_extents<false>();
+    test_superpages_of_free_extents<true>();
     test_decommitted_free_extents<single_threaded, false>();
     test_decommitted_free_extents<single_threaded, true>();
     test_decommitted_free_extents<multi_threaded, false>();

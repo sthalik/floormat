@@ -467,8 +467,8 @@ public:
     template<usize Align> void deallocate_array(void* p, usize bytes) noexcept
         requires (std::has_single_bit(Align) && Align <= max_alignment);
 
-    // Gives back empty slabs and decommits free extents except their end pages and, on Windows, large pages they
-    // hold in part.
+    // Gives back empty slabs and decommits free extents except their end pages and the 2 MiB pages they hold in
+    // part.
     void release_unused_memory() noexcept;
 
     // Each is exact only while no deallocate() is running.

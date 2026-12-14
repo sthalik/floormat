@@ -80,13 +80,14 @@ bool superpages_enabled()
 #endif
 }
 
-void commit_superpage(arena& a, u32 i)
+void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_requested)
 {
     char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
 #ifdef _WIN32
     constexpr ULONG flags = MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER;
     SetLastError(ERROR_SUCCESS);
-    const bool is_large_page_commit_tried = atomic_load(&large_pages_enabled, memory_order::relaxed);
+    const bool is_large_page_commit_tried =
+        is_large_page_requested && atomic_load(&large_pages_enabled, memory_order::relaxed);
     if (!is_large_page_commit_tried ||
         !find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags | MEM_LARGE_PAGES, PAGE_READWRITE, nullptr, 0))
     {
@@ -123,25 +124,12 @@ void recommit_arena_bytes(arena& a, usize begin, usize end)
     {
         if (begin < a.bytes_until_superpages)
             a.memory.commit(base_offset + begin, a.bytes_until_superpages - begin);
-#ifdef _WIN32
         const u32 first = begin < a.bytes_until_superpages ? 0
                           : (u32)((begin - a.bytes_until_superpages) / superpage_bytes);
         const u32 last = (u32)(round_up(end - a.bytes_until_superpages, superpage_bytes) / superpage_bytes);
         for (u32 i = first; i < last; i++)
             if (!(a.committed_superpage_bitmap[i / 64] & u64{1} << (i % 64)))
-                commit_superpage(a, i);
-#else
-        const usize start = begin < a.bytes_until_superpages ? a.bytes_until_superpages : begin;
-        a.memory.commit(base_offset + start, end - start);
-#if defined __linux__ && defined MADV_HUGEPAGE
-        if (linux_superpage_mode() == superpage_mode::madvise)
-        {
-            const usize page = virtual_memory::page_size();
-            const usize advice_begin = start / page * page, advice_end = round_up(end, page);
-            (void)madvise(a.base + advice_begin, advice_end - advice_begin, MADV_HUGEPAGE);
-        }
-#endif
-#endif
+                commit_superpage(a, i, a.is_free_superpage_kept_committed);
     }
 }
 
@@ -157,7 +145,7 @@ void commit_arena_bytes(arena& a, usize begin, usize end, u32 first_superpage, u
         if (begin < a.bytes_until_superpages)
             a.memory.commit(base_offset + begin, a.bytes_until_superpages - begin);
         for (u32 i = first_superpage; i < num_superpages; i++)
-            commit_superpage(a, i);
+            commit_superpage(a, i, true);
         if (first_superpage < num_superpages)
             atomic_store(&a.num_committed_superpages, num_superpages, memory_order::release);
     }
@@ -659,13 +647,19 @@ void free_pending_extents(arena& a)
 void decommit_free_extent_pages(arena& a, usize begin, usize end)
 {
     const usize base_offset = (usize)(a.base - a.memory.data());
-#ifdef _WIN32
-    if (a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages)
-        a.memory.decommit(base_offset + begin, end - begin);
-    else
+    const usize end_below_superpages =
+        a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages ? end : a.bytes_until_superpages;
+    if (begin < end_below_superpages)
     {
-        if (begin < a.bytes_until_superpages)
-            a.memory.decommit(base_offset + begin, a.bytes_until_superpages - begin);
+        a.memory.decommit(base_offset + begin, end_below_superpages - begin);
+#if defined __linux__ && defined MADV_NOHUGEPAGE
+        if (virtual_memory::is_mapping_replaced_by_decommit())
+            (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
+#endif
+    }
+    // Under Linux THP, decommitting part of a 2 MiB page would split it.
+    if (end > end_below_superpages)
+    {
         const usize start = begin < a.bytes_until_superpages ? a.bytes_until_superpages : begin;
         const u32 first = (u32)(round_up(start - a.bytes_until_superpages, superpage_bytes)
                                  / superpage_bytes);
@@ -674,22 +668,17 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
             if (a.committed_superpage_bitmap[i / 64] & u64{1} << (i % 64))
             {
                 char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
+#ifdef _WIN32
                 if (!VirtualFree(p, superpage_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
                     abort_with_win32_error("decommit superpage", superpage_bytes);
+#else
+                a.memory.decommit((usize)(p - a.memory.data()), superpage_bytes);
+#endif
                 a.committed_superpage_bitmap[i / 64] &= ~(u64{1} << (i % 64));
             }
     }
-#else
-    a.memory.decommit(base_offset + begin, end - begin);
-#if defined __linux__ && defined MADV_NOHUGEPAGE
-    const usize end_below_superpages =
-        a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages ? end : a.bytes_until_superpages;
-    if (begin < end_below_superpages && virtual_memory::is_mapping_replaced_by_decommit())
-        (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
-#endif
-#if fm_ASAN
+#if !defined _WIN32 && fm_ASAN
     __asan_poison_memory_region(a.base + begin, end - begin);
-#endif
 #endif
 }
 
@@ -707,15 +696,18 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
             while (first != no_free_extent)
             {
                 auto h = load_free_extent_header(a, first);
+                const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
+                const bool is_kept_committed = a.is_free_superpage_kept_committed &&
+                                               a.bytes_until_superpages != no_superpages &&
+                                               end > a.bytes_until_superpages;
                 if (h.state.is_freed_since_decommitting && !is_forced)
                 {
                     h.state.is_freed_since_decommitting = false;
                     store_free_extent_header(a, first, h);
                 }
                 else if (h.state.has_committed_pages &&
-                         (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes))
+                         (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes && !is_kept_committed))
                 {
-                    const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
                     const usize begin = round_up(start + 16, page);
                     const usize last = (end - 16) / page * page;
                     if (begin < last)
