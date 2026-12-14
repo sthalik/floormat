@@ -267,14 +267,17 @@ void Slab_AllocateThenDeallocate(benchmark::State& state)
 {
     Resource r;
     Array<allocated_object*> objects{NoInit, N};
-    for (auto _ : state)
-    {
+    const auto allocate_then_deallocate = [&] [[fm_always_inline]] () {
         for (u32 i = 0; i < N; i++)
             objects[i] = allocate_object(r);
         benchmark::ClobberMemory();
         for (u32 i = 0; i < N; i++)
             deallocate_object(r, objects[i]);
-    }
+    };
+    // Keeps arena reservation, pool creation and first slab commits out of the timed loop.
+    allocate_then_deallocate();
+    for (auto _ : state)
+        allocate_then_deallocate();
     state.SetItemsProcessed(state.iterations() * N);
 }
 
@@ -667,8 +670,7 @@ void Slab_TwoPoolsFilledInTurn(benchmark::State& state)
 {
     Resource r;
     Array<void*> buffers{NoInit, N};
-    for (auto _ : state)
-    {
+    const auto fill_both_pools_in_turn = [&] [[fm_always_inline]] () {
         for (u32 i = 0; i < N; i++)
             buffers[i] = r.template allocate<object_bytes, object_align>();
         benchmark::ClobberMemory();
@@ -679,7 +681,10 @@ void Slab_TwoPoolsFilledInTurn(benchmark::State& state)
         benchmark::ClobberMemory();
         for (u32 i = 0; i < N; i++)
             r.template deallocate<larger_object_bytes, larger_object_align>(buffers[i]);
-    }
+    };
+    fill_both_pools_in_turn();
+    for (auto _ : state)
+        fill_both_pools_in_turn();
     state.SetItemsProcessed(state.iterations() * 2 * N);
 }
 
@@ -688,13 +693,15 @@ void Slab_VectorPushBack(benchmark::State& state)
 {
     using allocator = slab::std_allocator<u64, Resource>;
     Resource r;
-    for (auto _ : state)
-    {
+    const auto push_back_n_elements = [&] [[fm_always_inline]] () {
         std::vector<u64, allocator> v{allocator{&r}};
         for (u32 i = 0; i < N; i++)
             v.push_back(i);
         benchmark::DoNotOptimize(v.data());
-    }
+    };
+    push_back_n_elements();
+    for (auto _ : state)
+        push_back_n_elements();
     state.SetItemsProcessed(state.iterations() * N);
 }
 
@@ -703,6 +710,7 @@ void Slab_ShortLivedVector(benchmark::State& state)
 {
     using allocator = slab::std_allocator<u64, Resource>;
     Resource r;
+    std::vector<u64, allocator>(N, allocator{&r});
     for (auto _ : state)
     {
         std::vector<u64, allocator> v(N, allocator{&r});
