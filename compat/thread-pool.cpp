@@ -9,7 +9,7 @@
 #include "timer.hpp"
 #include "stl/thread.hpp"
 #include <mutex>
-#include <vector>
+#include <cr/GrowableArray.h>
 
 namespace floormat {
 
@@ -28,11 +28,10 @@ struct ThreadPool::state
     alignas(64) volatile u32 num_shared_queue_jobs = 0;
     volatile u8 is_stop_requested = 0;
     std::mutex shared_queue_mutex;
-    // Corrade's Array asserts through CorradeUtility, which floormat-test-atomic doesn't link.
-    std::vector<inplace_function<void(u32 worker_index) noexcept, 48>> shared_queue;
+    Array<inplace_function<void(u32 worker_index) noexcept, 48>> shared_queue;
     u32 shared_queue_head = 0;
-    std::vector<job> parallel_for_jobs;
-    std::vector<std::thread> threads;
+    Array<job> parallel_for_jobs;
+    Array<std::thread> threads;
     std::thread::id constructing_thread_id;
     inplace_function<void(u32 worker_index) noexcept, 48> start_handler;
     Ns idle_spin_duration;
@@ -67,7 +66,7 @@ void ThreadPool::run_worker(state& s, u32 worker_index) noexcept
                 ++s.shared_queue_head;
                 if (s.shared_queue_head == s.shared_queue.size())
                 {
-                    s.shared_queue.clear();
+                    arrayClear(s.shared_queue);
                     s.shared_queue_head = 0;
                 }
                 atomic_store(&s.num_shared_queue_jobs, (u32)s.shared_queue.size() - s.shared_queue_head, memory_order::relaxed);
@@ -127,10 +126,10 @@ ThreadPool::ThreadPool(thread_pool_options options) noexcept:
     s.idle_spin_duration = options.idle_spin_usec * Microsecond;
     s.num_threads = options.num_threads;
     s.is_caller_running_jobs = options.is_caller_running_jobs;
-    s.shared_queue.reserve(16);
-    s.threads.reserve(options.num_threads - 1);
+    arrayReserve(s.shared_queue, 16);
+    arrayReserve(s.threads, options.num_threads - 1);
     for (u32 i = 1; i < options.num_threads; ++i)
-        s.threads.emplace_back([&s, i] { run_worker(s, i); });
+        arrayAppend(s.threads, InPlaceInit, [&s, i] { run_worker(s, i); });
 }
 
 ThreadPool::ThreadPool(u32 num_threads, bool is_caller_running_jobs) noexcept:
@@ -192,8 +191,9 @@ void ThreadPool::parallel_for_impl(u32 count, u32 grain_size,
     }
     else
     {
-        if (num_jobs > s.parallel_for_jobs.size())
-            s.parallel_for_jobs = std::vector<state::job>(num_jobs + num_jobs / 2);
+        if (arrayCapacity(s.parallel_for_jobs) < num_jobs)
+            arrayReserve(s.parallel_for_jobs, num_jobs + num_jobs / 2);
+        arrayResize(s.parallel_for_jobs, NoInit, num_jobs);
         for (u32 i = 0; i < num_jobs; ++i)
         {
             const u32 begin = i * grain_size;
@@ -227,7 +227,7 @@ void ThreadPool::submit(inplace_function<void(u32 worker_index) noexcept, 48> jo
     fm_assert(s.num_threads >= 2);
     fm_assert(job);
     s.shared_queue_mutex.lock();
-    s.shared_queue.push_back(move(job));
+    arrayAppend(s.shared_queue, move(job));
     atomic_store(&s.num_shared_queue_jobs, (u32)s.shared_queue.size() - s.shared_queue_head, memory_order::relaxed);
     s.shared_queue_mutex.unlock();
     s.idle_workers.notify_one();
