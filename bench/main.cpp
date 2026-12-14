@@ -6,6 +6,9 @@
 #include <cstring>
 #include <hwy/targets.h>
 #include <benchmark/benchmark.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace floormat {
 
@@ -61,6 +64,12 @@ int bench_app::exec()
         hwy::SetSupportedTargetsForTest(supported);
         vqsort_refresh_targets();
     }
+#ifdef __GLIBC__
+    // glibc raises its mmap threshold after freeing an mmapped chunk, which carries over between benchmark cases.
+    // Pinned at DEFAULT_MMAP_THRESHOLD_MAX, the most allocations come from the heap.
+    constexpr int mmap_threshold = sizeof(long) == 8 ? (int)(4 * 1024 * 1024 * sizeof(long)) : 512 * 1024;
+    fm_assert(mallopt(M_MMAP_THRESHOLD, mmap_threshold) && mallopt(M_TRIM_THRESHOLD, 2 * mmap_threshold));
+#endif
     // Lower bits are preferred targets, so dispatch picks the lowest one compiled and supported.
     const auto avail = hwy::SupportedTargets() & HWY_TARGETS;
 #ifdef __clang__
@@ -68,6 +77,9 @@ int bench_app::exec()
 #pragma clang diagnostic ignored "-Wused-but-marked-unused"
 #endif
     benchmark::AddCustomContext("hwy_target", hwy::TargetName(avail & -avail));
+#ifdef __GLIBC__
+    benchmark::AddCustomContext("glibc_mmap_threshold", std::to_string(mmap_threshold));
+#endif
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif
