@@ -1119,21 +1119,29 @@ void test_pool_per_type_indexes_assigned_by_racing_threads()
 }
 
 template<slab::thread_model Model>
-[[maybe_unused]] void test_two_threads_allocating_at_once()
+void test_two_threads_allocating_at_once()
 {
     using R = slab::memory_resource<tag_two_threads_allocating_at_once, without_guard_pages(Model)>;
-    constexpr u32 per_thread = 1 << 16;
     R r;
-    Array<void*> p{NoInit, 2 * per_thread};
-    run_threads<2>([&](u32 t) {
-        for (u32 i = 0; i < per_thread; i++)
-            p[t * per_thread + i] = r.template allocate<16, 16>();
+    // A fixed number of allocations can all end before the other thread starts.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    run_threads<2>([&](u32) {
+        while (std::chrono::steady_clock::now() < deadline)
+            r.template deallocate<16, 16>(r.template allocate<16, 16>());
     });
-    for (void* x : p)
-        r.template deallocate<16, 16>(x);
 }
 
 } // namespace
+
+void Test::test_slab_two_threads_allocating_single_threaded()
+{
+    test_two_threads_allocating_at_once<single_threaded>();
+}
+
+void Test::test_slab_two_threads_allocating_single_allocating_thread()
+{
+    test_two_threads_allocating_at_once<single_allocating_thread>();
+}
 
 void Test::test_slab_allocator_threads()
 {
@@ -1192,8 +1200,6 @@ void Test::test_slab_allocator_threads()
     test_sparse_pool_pointers<multi_threaded, slab::buffer_source::slabs>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<single_threaded, slab::buffer_source::operator_new>(std::make_integer_sequence<u32, 6>{});
     test_sparse_pool_pointers<multi_threaded, slab::buffer_source::operator_new>(std::make_integer_sequence<u32, 6>{});
-    //test_two_threads_allocating_at_once<single_threaded>(); // expected to abort in Debug
-    //test_two_threads_allocating_at_once<single_allocating_thread>(); // expected to abort in Debug
 }
 
 } // namespace floormat

@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "xfail-test.hpp"
 #include "loader/loader.hpp"
 #include "src/log.hpp"
 #include "compat/any-of.hpp"
@@ -30,13 +31,16 @@ struct test_entry
     StringView name;
     void(*function)();
     gl_use gl;
+    bool is_xfail_test;
 };
 
 constexpr auto SV_flags = StringViewFlag::Global|StringViewFlag::NullTerminated;
 
-#define FM_TEST_(name, gl) { ( StringView{#name, array_size(#name)-1, SV_flags} ), ( &(name) ), (gl), }
-#define FM_TEST(name) FM_TEST_(name, gl_use::none)
-#define FM_TEST_GL(name) FM_TEST_(name, gl_use::required)
+#define FM_TEST_(name, gl, is_xfail_test) \
+    { ( StringView{#name, array_size(#name)-1, SV_flags} ), ( &(name) ), (gl), (is_xfail_test), }
+#define FM_TEST(name) FM_TEST_(name, gl_use::none, false)
+#define FM_TEST_GL(name) FM_TEST_(name, gl_use::required, false)
+#define FM_XFAIL_TEST(name) FM_TEST_(name, gl_use::none, true)
 
 constexpr test_entry test_list[] = {
     FM_TEST(test_local),
@@ -62,7 +66,10 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_math),
     FM_TEST(test_virtual_memory),
     FM_TEST(test_guard_page_memory_resource),
+    FM_XFAIL_TEST(test_guard_page_writing_past_buffer_end),
     FM_TEST(test_slab_allocator),
+    FM_XFAIL_TEST(test_slab_array_extent_freed_twice_single_threaded),
+    FM_XFAIL_TEST(test_slab_array_extent_freed_twice_multi_threaded),
     FM_TEST(test_alloc_trace_replay),
     FM_TEST(test_rtree_pool),
     FM_TEST(test_rtree_upstream),
@@ -118,6 +125,10 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_atomic_wait),
     FM_TEST(test_chase_lev_deque),
     FM_TEST(test_slab_allocator_threads),
+#ifndef FM_NO_DEBUG3
+    FM_XFAIL_TEST(test_slab_two_threads_allocating_single_threaded),
+    FM_XFAIL_TEST(test_slab_two_threads_allocating_single_allocating_thread),
+#endif
     FM_TEST(test_event_count),
     FM_TEST(test_thread_pool),
     FM_TEST(test_search_result_threads),
@@ -143,6 +154,7 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_multi_level_table),
 };
 
+#undef FM_XFAIL_TEST
 #undef FM_TEST_GL
 #undef FM_TEST
 #undef FM_TEST_
@@ -151,6 +163,7 @@ struct options
 {
     u32 repeat;
     bool no_gl;
+    bool is_xfail_test_run_in_process;
     Array<test_entry> tests;
 };
 
@@ -186,12 +199,14 @@ struct App final : private FM_APPLICATION
 private:
     Array<test_entry> tests;
     u32 repeat;
+    bool is_xfail_test_run_in_process;
 };
 
 App::App(const Arguments& arguments, options&& opts):
       Application{arguments, NoCreate},
       tests{move(opts.tests)},
-      repeat{opts.repeat}
+      repeat{opts.repeat},
+      is_xfail_test_run_in_process{opts.is_xfail_test_run_in_process}
 {
     if (!opts.no_gl)
     {
@@ -215,20 +230,33 @@ App::~App()
 
 namespace {
 
-void run_tests(ArrayView<const test_entry> list, bool quiet)
+void run_test(const test_entry& e, bool is_xfail_test_run_in_process)
+{
+    if (!e.is_xfail_test)
+        (*e.function)();
+    else if (is_xfail_test_run_in_process)
+    {
+        prepare_process_for_xfail_test();
+        (*e.function)();
+    }
+    else
+        run_xfail_test(e.name);
+}
+
+void run_tests(ArrayView<const test_entry> list, bool quiet, bool is_xfail_test_run_in_process)
 {
     if (quiet)
     {
-        for (const auto [_, fun, gl] : list)
-            if (gl != gl_use::required || has_gl_context())
-                (*fun)();
+        for (const auto& e : list)
+            if (e.gl != gl_use::required || has_gl_context())
+                run_test(e, is_xfail_test_run_in_process);
         return;
     }
 
     FILE* const s = stdout;
     constexpr auto get_time = [](auto&& fn) {
         Time t;
-        (*fn)();
+        fn();
         return Time::to_milliseconds(t.update());
     };
 
@@ -238,9 +266,9 @@ void run_tests(ArrayView<const test_entry> list, bool quiet)
 
     std::fflush(s);
 
-    for (auto [name, fun, gl] : list)
+    for (const auto& e : list)
     {
-        name = name.exceptPrefix("test_"_s);
+        const auto name = e.name.exceptPrefix("test_"_s);
         std::fwrite(name.data(), name.size(), 1, s);
 
         const auto padding = longest_name + 1 - (unsigned)name.size();
@@ -248,8 +276,8 @@ void run_tests(ArrayView<const test_entry> list, bool quiet)
             std::fputc(' ', s);
         std::fflush(s);
 
-        const bool skip = gl == gl_use::required && !has_gl_context();
-        auto ms = skip ? 0.f : get_time(fun);
+        const bool skip = e.gl == gl_use::required && !has_gl_context();
+        auto ms = skip ? 0.f : get_time([&] { run_test(e, is_xfail_test_run_in_process); });
         if (skip)
             std::fprintf(s, "%12s\n", "-");
         else
@@ -271,7 +299,7 @@ int App::exec()
             std::printf("=== iteration %u/%u\n", i+1, repeat);
             std::fflush(stdout);
         }
-        run_tests(tests, quiet);
+        run_tests(tests, quiet, is_xfail_test_run_in_process);
     }
 
     return 0;
@@ -330,6 +358,27 @@ Array<test_entry> select_tests(const Corrade::Utility::Arguments& args)
     return tests;
 }
 
+Array<test_entry> select_xfail_test(const Corrade::Utility::Arguments& args, StringView name)
+{
+    if (args.arrayValueCount("tests") != 0)
+    {
+        ERR << "--run-xfail can't be used with test names";
+        std::exit(EX_USAGE);
+    }
+    constexpr auto list_size = (u32)array_size(test_list);
+    auto i = 0u;
+    while (i < list_size && !(test_list[i].is_xfail_test && name_matches(test_list[i].name, name)))
+        i++;
+    if (i == list_size)
+    {
+        ERR << "unknown xfail test" << quoted(name);
+        std::exit(EX_USAGE);
+    }
+    Array<test_entry> tests;
+    arrayAppend(tests, test_list[i]);
+    return tests;
+}
+
 options parse_cmdline(int argc, char** argv)
 {
     using Corrade::Utility::Arguments;
@@ -339,6 +388,7 @@ options parse_cmdline(int argc, char** argv)
         .addOption("repeat", "1").setHelp("repeat", "run the tests N times", "N")
         .addBooleanOption("no-gl").setHelp("no-gl", "don't create a GL context, skip the tests that need one")
         .addBooleanOption("gl-only").setHelp("gl-only", "run only the tests that need a GL context")
+        .addOption("run-xfail").setHelp("run-xfail", "run only xfail test NAME, in this process", "NAME")
         .addBooleanOption('l', "list-tests").setHelp("list-tests", "print the tests that would run, then exit")
         // addArrayArgument() requires at least one value. Zero names runs every test.
         .setParseErrorCallback([](const Arguments&, Arguments::ParseError error, const std::string& key) {
@@ -361,7 +411,9 @@ options parse_cmdline(int argc, char** argv)
         ERR << "--gl-only and --no-gl can't be used together";
         std::exit(EX_USAGE);
     }
-    auto tests = select_tests(args);
+    const auto xfail_test_name = args.value<StringView>("run-xfail");
+    const bool is_xfail_test_run_in_process = !xfail_test_name.isEmpty();
+    auto tests = is_xfail_test_run_in_process ? select_xfail_test(args, xfail_test_name) : select_tests(args);
     if (args.isSet("gl-only"))
         erase_if(tests, [](const test_entry& e) { return e.gl != gl_use::required; });
     if (args.isSet("list-tests"))
@@ -371,7 +423,7 @@ options parse_cmdline(int argc, char** argv)
         std::exit(0);
     }
     const bool uses_gl = any_of(tests, [](const test_entry& e) { return e.gl != gl_use::none; });
-    return { value, no_gl || !uses_gl, move(tests) };
+    return { value, no_gl || !uses_gl, is_xfail_test_run_in_process, move(tests) };
 }
 
 } // namespace

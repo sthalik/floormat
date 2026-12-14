@@ -14,6 +14,10 @@ vector_bytes=$((vector_bits / 8))
 gdb_port=$((10000 + vector_bits))
 cd "$build_dir"
 unset DISPLAY WAYLAND_DISPLAY
+# The xfail tests' child runs under a second qemu, which reads these instead of -cpu, -L and -E.
+export FLOORMAT_EXECUTABLE_WRAPPER=qemu-aarch64_be QEMU_LD_PREFIX="$sysroot" \
+    QEMU_CPU="max,sve$vector_bits=on,sve-default-vector-length=$vector_bytes" \
+    QEMU_SET_ENV="LD_LIBRARY_PATH=$sysroot/usr/lib:$sysroot/usr/lib64:$sysroot/lib64"
 export MAGNUM_LOG=verbose
 timeout -k 30 -s QUIT 3540 qemu-aarch64_be \
     -cpu "max,sve$vector_bits=on,sve-default-vector-length=$vector_bytes" -L "$sysroot" \

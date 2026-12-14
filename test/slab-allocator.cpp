@@ -2890,7 +2890,7 @@ void test_buffer_index_from_multiplier()
 }
 
 template<slab::thread_model Model>
-[[maybe_unused]] void test_array_extent_freed_twice()
+void test_array_extent_freed_twice()
 {
     using R = slab::memory_resource<tag_array_extent_freed_twice, without_guard_pages(Model)>;
     R r;
@@ -2900,6 +2900,16 @@ template<slab::thread_model Model>
 }
 
 } // namespace
+
+void Test::test_slab_array_extent_freed_twice_single_threaded()
+{
+    test_array_extent_freed_twice<single_threaded>();
+}
+
+void Test::test_slab_array_extent_freed_twice_multi_threaded()
+{
+    test_array_extent_freed_twice<multi_threaded>();
+}
 
 void Test::test_slab_allocator()
 {
@@ -3059,8 +3069,6 @@ void Test::test_slab_allocator()
     test_buffer_index_from_multiplier<slab::tunables{}>();
     test_buffer_index_from_multiplier<slab::tunables{.max_slab_bytes = 2 << 20}>();
     test_slab_global_std_allocator();
-    //test_array_extent_freed_twice<single_threaded>(); // expected to abort
-    //test_array_extent_freed_twice<multi_threaded>(); // expected to abort
 }
 
 } // namespace floormat

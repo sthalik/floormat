@@ -461,7 +461,7 @@ jobs:
     - name: Test without a GL context
       run: |
         cd "$GITHUB_WORKSPACE/build/install"
-        export MAGNUM_LOG=verbose
+        export MAGNUM_LOG=verbose FLOORMAT_EXECUTABLE_WRAPPER=qemu-s390x QEMU_SET_ENV="LD_LIBRARY_PATH=$PWD/lib"
         # qemu-user's gdb stub doesn't read gdb's interrupt while the guest runs, and a SIGINT kills qemu outright.
         # qemu passes SIGQUIT to the guest, so gdb stops and prints every thread's backtrace.
         LD_LIBRARY_PATH="$PWD/lib" timeout -k 30 -s QUIT 1140 qemu-s390x -g 1234 "$PWD/bin/floormat-test" --no-gl &

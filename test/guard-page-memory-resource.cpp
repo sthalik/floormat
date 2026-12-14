@@ -255,14 +255,14 @@ void test_allocating_threads()
     r.deallocate(p, 4196, 16);
 }
 
-[[maybe_unused]] void test_writing_past_buffer_end()
+} // namespace
+
+void Test::test_guard_page_writing_past_buffer_end()
 {
     guard_page_memory_resource r;
     auto* const p = static_cast<volatile char*>(r.allocate(100, 4));
     p[100] = 1;
 }
-
-} // namespace
 
 void Test::test_guard_page_memory_resource()
 {
@@ -273,7 +273,6 @@ void Test::test_guard_page_memory_resource()
     test_allocating_threads();
     //test_deallocating_twice_after_address_reuse(); // expected to abort
     //test_deallocating_with_wrong_size(); // expected to abort
-    //test_writing_past_buffer_end(); // expected to abort
 }
 
 } // namespace floormat
