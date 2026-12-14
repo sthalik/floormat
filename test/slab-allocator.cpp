@@ -194,6 +194,8 @@ struct tag_free_extent_ending_at_bump_offset_extended;
 struct tag_slabs_of_pool_that_stopped_allocating_reused;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_array_extent_freed_twice;
+struct tag_buffer_freed_twice;
+struct tag_buffer_freed_again_after_merge;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 struct tag_pool_pointer_pages_committed_as_size_classes_get_used;
 struct tag_pools_without_slabs_reserving_no_memory;
@@ -2899,7 +2901,59 @@ void test_array_extent_freed_twice()
     r.template deallocate_array<16>(p, 65536);
 }
 
+template<slab::thread_model Model>
+void test_buffer_freed_twice()
+{
+    using R = slab::memory_resource<tag_buffer_freed_twice, without_guard_pages(Model)>;
+    R r;
+    void* const p = r.template allocate<16, 16>();
+    [[maybe_unused]] void* const q = r.template allocate<16, 16>();
+    r.template deallocate<16, 16>(p);
+    r.template deallocate<16, 16>(p);
+    // Frees q only where needed to leave no allocated buffer, so destroy_pool() can't abort in place of the
+    // double-free check. multi_threaded counts p's two frees as one.
+    if constexpr (Model == multi_threaded)
+        r.template deallocate<16, 16>(q);
+}
+
+template<u32 Size>
+void test_buffer_freed_again_after_merge()
+{
+    using R = slab::memory_resource<tag_buffer_freed_again_after_merge, without_guard_pages(multi_threaded)>;
+    // Each size takes its own branch of merge_deallocated_bits().
+    static_assert(R::template pool_constants<16, 16>.num_bitmap_words_per_slab > 1);
+    static_assert(R::template pool_constants<1024, 16>.num_bitmap_words_per_slab == 1);
+    R r;
+    void* const p = r.template allocate<Size, 16>();
+    [[maybe_unused]] void* const q = r.template allocate<Size, 16>();
+    r.template deallocate<Size, 16>(p);
+    // num_allocated_buffers() merges the deallocation bitmap into the free bitmap.
+    fm_assert((r.template num_allocated_buffers<Size, 16>() == 1));
+    r.template deallocate<Size, 16>(p);
+    (void)r.template num_allocated_buffers<Size, 16>();
+}
+
 } // namespace
+
+void Test::test_slab_buffer_freed_twice_single_threaded()
+{
+    test_buffer_freed_twice<single_threaded>();
+}
+
+void Test::test_slab_buffer_freed_twice_multi_threaded()
+{
+    test_buffer_freed_twice<multi_threaded>();
+}
+
+void Test::test_slab_16_byte_buffer_freed_again_after_merge()
+{
+    test_buffer_freed_again_after_merge<16>();
+}
+
+void Test::test_slab_1024_byte_buffer_freed_again_after_merge()
+{
+    test_buffer_freed_again_after_merge<1024>();
+}
 
 void Test::test_slab_array_extent_freed_twice_single_threaded()
 {

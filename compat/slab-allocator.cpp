@@ -234,7 +234,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
         {
             auto& f = F[k];
             auto& d = D[k];
-            fm_debug3_assert(f.first_buffer_offset != (u32)-1);
+            fm_assert(f.first_buffer_offset != (u32)-1);
             // Read before the exchange, since a deallocate() that then finds it zero pushes the slab again.
             const u32 next = d.next_slab_to_merge;
             u32 num_bits = 0;
@@ -248,7 +248,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
                     const u32 w = (u32)std::countr_zero(summary);
                     summary &= summary - 1;
                     const u64 bits = atomic_exchange(&d.words[w], u64{0}, memory_order::acq_rel);
-                    fm_debug3_assert(!(f.words[w] & bits));
+                    fm_assert(!(f.words[w] & bits));
                     if (bits)
                     {
                         f.words[w] |= bits;
@@ -261,7 +261,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
             {
                 had_free_buffer = f.words[0] != 0;
                 const u64 bits = atomic_exchange(&d.words[0], u64{0}, memory_order::acq_rel);
-                fm_debug3_assert(!(f.words[0] & bits));
+                fm_assert(!(f.words[0] & bits));
                 f.words[0] |= bits;
                 num_bits = (u32)std::popcount(bits);
             }
