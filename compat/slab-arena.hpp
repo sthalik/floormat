@@ -81,13 +81,15 @@ struct arena
     // begins, in 16-byte units, or 0 when no extent begins inside the unit.
     static constexpr u32 num_extent_start_bits = 8;
     // A marker is a value pagemap entries hold in place of a slab index. These mark units whose first byte lies
-    // in a free extent, in an array, or in the free bytes before an extent that allocate_extent() is committing.
+    // in a free extent, in an array, or in free bytes beside an extent that allocate_extent() is committing.
     static constexpr u32 free_extent_marker = (1u << (32 - num_extent_start_bits)) - 1;
     static constexpr u32 array_extent_marker = free_extent_marker - 1;
     static constexpr u32 extent_commit_marker = free_extent_marker - 2;
+    // The first and last unit starting inside a free extent whose pages a thread is decommitting.
+    static constexpr u32 extent_decommit_marker = free_extent_marker - 3;
     // The slab index of the first unit starting inside a freed array, until its extent is reused or coalesced.
-    static constexpr u32 freed_array_extent_marker = free_extent_marker - 3;
-    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 4;
+    static constexpr u32 freed_array_extent_marker = free_extent_marker - 4;
+    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 5;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
@@ -117,6 +119,8 @@ struct arena
     u64 net_bytes_freed_since_decommitting = 0;
     // Times a free extent's pages got decommitted.
     u64 num_extents_decommitted = 0;
+    // Free extents on no list while a thread commits or decommits pages without the lock.
+    u32 num_unlisted_free_extents = 0;
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
@@ -132,6 +136,10 @@ struct arena
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     void* resource = nullptr;
+#ifndef FM_NO_DEBUG3
+    // Called with resource between releasing the lock and decommitting free extents' pages.
+    void (*decommit_test_hook)(void* resource) noexcept = nullptr;
+#endif
     // Under multi_threaded, bit 32 is set while a thread holds the arena's lock. Before unlocking, it frees the
     // extents on the list at the low 32 bits, in 16-byte units from base. The list is empty at (u32)-1.
     alignas(hardware_destructive_interference_size) u64 lock_and_first_pending_extent = (u32)-1;

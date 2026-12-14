@@ -5,6 +5,7 @@
 #include "compat/chase-lev-deque.inl"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <tuple>
 #include <utility>
 #include <cr/Array.h>
@@ -33,6 +34,8 @@ struct tag_kept_slab_and_other_slab_emptied_at_once;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
+struct tag_arrays_freed_and_allocated_during_decommit;
+struct tag_adjacent_extents_decommitted_concurrently;
 struct tag_slab_emptied_after_give_back;
 struct tag_unused_new_slab_reclaimed;
 struct tag_two_threads_allocating_at_once;
@@ -812,6 +815,112 @@ void test_array_freed_during_give_back()
     r.template deallocate_array<16>(p, bytes);
 }
 
+#ifndef FM_NO_DEBUG3
+constexpr u32 array_bytes_during_decommit = 64 << 10;
+char* arrays_during_decommit[3] = {};
+char* array_allocated_during_decommit = nullptr;
+bool is_decommit_test_hook_called = false;
+
+template<typename R>
+void free_and_allocate_arrays_during_decommit(void* resource) noexcept
+{
+    if (is_decommit_test_hook_called)
+        return;
+    is_decommit_test_hook_called = true;
+    constexpr u32 bytes = array_bytes_during_decommit;
+    u8 is_done = 0;
+    std::thread t{[resource, &is_done] {
+        auto& r = *static_cast<R*>(resource);
+        r.template deallocate_array<16>(arrays_during_decommit[0], bytes);
+        r.template deallocate_array<16>(arrays_during_decommit[2], bytes);
+        array_allocated_during_decommit = static_cast<char*>(r.template allocate_array<16>(2 * bytes));
+        atomic_store(&is_done, u8{1}, memory_order::release);
+    }};
+    // The thread can't allocate while the decommit pass holds the arena's lock.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    while (!atomic_load(&is_done, memory_order::acquire) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::yield();
+    fm_assert(atomic_load(&is_done, memory_order::acquire));
+    t.join();
+}
+
+// Another thread frees the arrays on either side of the one a decommit pass holds, then allocates.
+void test_arrays_freed_and_allocated_during_decommit()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_arrays_freed_and_allocated_during_decommit, settings>;
+    constexpr u32 bytes = array_bytes_during_decommit;
+    R r;
+    char** const a = arrays_during_decommit;
+    for (u32 i = 0; i < 3; i++)
+        a[i] = static_cast<char*>(r.allocate_array<16>(bytes));
+    // Keeps allocate_extent() from extending the third array's extent once it's free.
+    void* const last = r.allocate_array<16>(bytes);
+    fm_assert(a[1] == a[0] + bytes && a[2] == a[1] + bytes);
+    r.deallocate_array<16>(a[1], bytes);
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    arena.decommit_test_hook = &free_and_allocate_arrays_during_decommit<R>;
+    is_decommit_test_hook_called = false;
+    r.release_unused_memory();
+    arena.decommit_test_hook = nullptr;
+    fm_assert(is_decommit_test_hook_called);
+    char* const p = array_allocated_during_decommit;
+    fm_assert(p + 2 * bytes <= a[1] || p >= a[1] + bytes);
+    char* const q = static_cast<char*>(r.allocate_array<16>(3 * bytes));
+    fm_assert(q == a[0]);
+    write_pattern(q, 3 * bytes, 1);
+    write_pattern(p, 2 * bytes, 2);
+    fm_assert(has_pattern(q, 3 * bytes, 1));
+    fm_assert(has_pattern(p, 2 * bytes, 2));
+    r.deallocate_array<16>(q, 3 * bytes);
+    r.deallocate_array<16>(p, 2 * bytes);
+    r.deallocate_array<16>(last, bytes);
+    r.release_unused_memory();
+}
+
+char* array_freed_during_decommit = nullptr;
+
+template<typename R>
+void free_array_and_release_memory_during_decommit(void* resource) noexcept
+{
+    if (is_decommit_test_hook_called)
+        return;
+    is_decommit_test_hook_called = true;
+    auto& r = *static_cast<R*>(resource);
+    r.template deallocate_array<16>(array_freed_during_decommit, array_bytes_during_decommit);
+    r.release_unused_memory();
+}
+
+// Another release_unused_memory() decommits the free extent next to the one a decommit pass holds.
+void test_adjacent_extents_decommitted_concurrently()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_adjacent_extents_decommitted_concurrently, settings>;
+    constexpr u32 bytes = array_bytes_during_decommit;
+    R r;
+    char* const p = static_cast<char*>(r.allocate_array<16>(bytes));
+    array_freed_during_decommit = static_cast<char*>(r.allocate_array<16>(bytes));
+    fm_assert(array_freed_during_decommit == p + bytes);
+    r.deallocate_array<16>(p, bytes);
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    arena.decommit_test_hook = &free_array_and_release_memory_during_decommit<R>;
+    is_decommit_test_hook_called = false;
+    r.release_unused_memory();
+    arena.decommit_test_hook = nullptr;
+    fm_assert(is_decommit_test_hook_called);
+    // The pages at the old boundary between the two extents are still committed.
+    const u64 num_extents_decommitted = arena.num_extents_decommitted;
+    r.release_unused_memory();
+    fm_assert(arena.num_extents_decommitted == num_extents_decommitted + 1);
+}
+#endif
+
 void* buffer_freed_after_give_back = nullptr;
 
 template<typename R>
@@ -1492,6 +1601,10 @@ void Test::test_slab_allocator_threads()
     test_fitting_free_extents_at_capacity<multi_threaded, 8192, true>();
     test_array_extents_freed_by_other_thread<multi_threaded>();
     test_array_freed_during_give_back<multi_threaded>();
+#ifndef FM_NO_DEBUG3
+    test_arrays_freed_and_allocated_during_decommit();
+    test_adjacent_extents_decommitted_concurrently();
+#endif
     test_slab_emptied_after_give_back<multi_threaded>();
     test_unused_new_slab_reclaimed<multi_threaded, false, 1024>();
     test_unused_new_slab_reclaimed<multi_threaded, true, 1024>();
