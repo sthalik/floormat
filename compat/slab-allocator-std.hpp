@@ -9,6 +9,7 @@ class std_allocator
 {
     Resource* _resource;
 
+    T* allocate_slow(usize n);
     static void deallocate_buffer(Resource* resource, T* p) noexcept;
 
 public:
@@ -83,9 +84,23 @@ template<typename T, typename Resource>
     resource->template deallocate<sizeof(T), alignof(T), T>(p);
 }
 
+// The object path is inlined only for a constant n of 1. MSVC has no __builtin_constant_p.
+template<typename T, typename Resource>
+[[fm_always_inline]] T* std_allocator<T, Resource>::allocate(usize n)
+{
+#ifdef _MSC_VER
+    return allocate_slow(n);
+#else
+    if (__builtin_constant_p(n) && n == 1)
+        return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
+    else
+        return allocate_slow(n);
+#endif
+}
+
 // Keep allocation out of line so libc++ can inline its vector growth lambda.
 template<typename T, typename Resource>
-[[fm_noinline]] T* std_allocator<T, Resource>::allocate(usize n)
+[[fm_noinline]] T* std_allocator<T, Resource>::allocate_slow(usize n)
 {
     static_assert(alignof(T) <= Resource::max_alignment);
     if (n == 1)
@@ -98,8 +113,13 @@ template<typename T, typename Resource>
 }
 
 template<typename T, typename Resource>
-void std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
+[[fm_always_inline]] void std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
 {
+#ifndef _MSC_VER
+    if (__builtin_constant_p(n) && n == 1)
+        _resource->template deallocate<sizeof(T), alignof(T), T>(p);
+    else
+#endif
     if (n == 1)
         deallocate_buffer(_resource, p);
     else
@@ -132,13 +152,13 @@ constexpr global_std_allocator<T, Resource>::global_std_allocator(
 }
 
 template<typename T, auto Resource>
-T* global_std_allocator<T, Resource>::allocate(usize n)
+[[fm_always_inline]] T* global_std_allocator<T, Resource>::allocate(usize n)
 {
     return std_allocator<T, resource_type>{detail::global_resource<T, Resource>()}.allocate(n);
 }
 
 template<typename T, auto Resource>
-void global_std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
+[[fm_always_inline]] void global_std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
 {
     std_allocator<T, resource_type>{detail::global_resource<T, Resource>()}.deallocate(p, n);
 }
