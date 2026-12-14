@@ -44,7 +44,7 @@ template<u32 NumWords>
     if (is_deallocation_lock_free)
     {
         auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[k];
-        atomic_store(&d.num_allocations, d.num_allocations + 1, memory_order::relaxed);
+        atomic_store(&d.num_allocations, ++f.num_allocations, memory_order::relaxed);
     }
     u32 w = 0;
     if constexpr (NumWords > 1)

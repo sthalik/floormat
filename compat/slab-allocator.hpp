@@ -131,13 +131,14 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     fm_assert(offset <= max_emptied_slab_bitmap_end);
 
     constexpr u64 page_bytes = 4096;
-    free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 16 + num_bitmap_words_per_slab * 8;
+    free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 24 + num_bitmap_words_per_slab * 8;
     free_bitmaps_offset = to_u32(round_up(offset, page_bytes));
     offset = free_bitmaps_offset + round_up(u64{max_slabs} * free_bitmap_bytes, page_bytes);
     if (is_deallocation_lock_free())
     {
-        // slab_deallocation_bitmap holds 16 bytes more than slab_free_bitmap.
-        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + 16, hardware_destructive_interference_size));
+        // slab_deallocation_bitmap holds 8 bytes more than slab_free_bitmap, or 16 with one word.
+        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + (num_bitmap_words_per_slab == 1 ? 16 : 8),
+                                                    hardware_destructive_interference_size));
         deallocation_bitmaps_offset = to_u32(offset);
         offset += round_up(u64{max_slabs} * deallocation_bitmap_bytes, page_bytes);
     }
@@ -184,7 +185,10 @@ struct slab_free_bitmap
     // In 16-byte units from the arena's base, or (u32)-1 after the slab went back to the arena.
     u32 first_buffer_offset;
     u32 num_allocated_buffers;
-    u64 summary;
+    // allocate() increments this copy of slab_deallocation_bitmap::num_allocations. Loading that one misses the
+    // cache while deallocate() calls on other threads write its line.
+    u32 num_allocations;
+    alignas(8) u64 summary;
     u64 words[NumWords];
 };
 
@@ -192,8 +196,12 @@ template<>
 struct slab_free_bitmap<1>
 {
     u32 first_buffer_offset;
+    u32 num_allocations;
     u64 words[1];
 };
+
+// pool_constants computes free_bitmap_bytes as these sizes.
+static_assert(sizeof(slab_free_bitmap<1>) == 16 && sizeof(slab_free_bitmap<2>) == 24 + 2 * 8);
 
 // Bits of the buffers that lock-free deallocate() freed since their slab's last merge.
 template<u32 NumWords>

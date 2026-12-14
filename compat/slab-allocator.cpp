@@ -165,6 +165,7 @@ void create_slab(const pool_constants& P, pool_state& s)
         lock_pool(s);
 
     auto* const f = construct_at(static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k);
+    fm_debug3_assert(P.free_bitmap_bytes == sizeof(*f));
     f->first_buffer_offset = first;
     const u32 b = k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
     for (u32 w = 0; w < NumWords; w++)
@@ -177,6 +178,7 @@ void create_slab(const pool_constants& P, pool_state& s)
     if (P.is_deallocation_lock_free())
     {
         auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
+        fm_debug3_assert(P.deallocation_bitmap_bytes == sizeof(*D));
         if (all_slab_indexes_in_use)
         {
             construct_at(D + k);
@@ -192,6 +194,7 @@ void create_slab(const pool_constants& P, pool_state& s)
                 fm_debug3_assert(!atomic_load(&D[k].words[0], memory_order::relaxed));
         }
         D[k].first_buffer_offset = first;
+        f->num_allocations = D[k].num_allocations;
     }
     else if (all_slab_indexes_in_use)
         s.num_slabs_created = k + 1;
