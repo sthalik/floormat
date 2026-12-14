@@ -159,10 +159,12 @@ template<u32 NumWords>
         auto& d = D[k];
         const u64 old = atomic_fetch_or(&d.words[w], mask, memory_order::acq_rel);
         fm_assert(!(old & mask));
-        bool needs_push = !old;
+        // A free that set an earlier bit of the word may not have set the summary bit or listed the slab yet.
         if constexpr (NumWords > 1)
-            if (!old)
-                needs_push = !atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
+            if (!(atomic_load(&d.summary, memory_order::relaxed) & u64{1} << w))
+                atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
+        // Acquire, so the count find_or_create_nonfull_slab() loads includes the call that set the flag.
+        const bool needs_push = !atomic_load(&d.needs_merge, memory_order::acquire);
         // The kept empty slab needs no merge to stay. Both seq_cst, so either maybe_give_back_empty_slab() sees
         // this count, or this load sees the slab it keeps instead.
         const u32 num_deallocations = atomic_fetch_add(&d.num_deallocations, 1u, memory_order::seq_cst) + 1;

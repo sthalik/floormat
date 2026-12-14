@@ -217,6 +217,7 @@ struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap
     // 1 from when the slab joins the list at pool_state::lock_and_first_slab_to_merge until the merge that took it
     // off clears it. Changed only by exchanges.
     u8 needs_merge;
+    // A deallocate() may set bit w after a merge took the bits of words[w].
     alignas(8) u64 summary;
     u64 words[NumWords];
 };
@@ -255,6 +256,9 @@ struct alignas(hardware_destructive_interference_size) pool_state
     // Under multi_threaded, pool_lock_bit is set while a thread holds the pool's lock. The low bits start the list
     // of slabs with deallocated bits, which unlock_pool() merges when slab_emptied_while_locked_bit is set.
     alignas(hardware_destructive_interference_size) u32 lock_and_first_slab_to_merge = no_slab_to_merge;
+    // push_slab_to_merge() calls in progress. A deallocate() that found needs_merge set relies on such a call to
+    // list the slab, so while the count is nonzero, the list may lack slabs holding deallocated bits.
+    u32 num_slab_pushes_in_progress = 0;
     // 1 from when the pool joins the list at arena::first_pool_needing_empty_slab_check until the empty slab check
     // that took it off clears it. Under multi_threaded, read and written only with the pool locked.
     u8 needs_empty_slab_check = 0;

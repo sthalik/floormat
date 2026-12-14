@@ -188,10 +188,8 @@ void create_slab(const pool_constants& P, pool_state& s)
         {
             // A reused index keeps both counts, needs_merge and next_slab_to_merge, since a deallocate() into the
             // slab before it went back may not have counted or pushed it yet.
-            if constexpr (NumWords > 1)
-                fm_debug3_assert(!atomic_load(&D[k].summary, memory_order::relaxed));
-            else
-                fm_debug3_assert(!atomic_load(&D[k].words[0], memory_order::relaxed));
+            for (u32 w = 0; w < NumWords; w++)
+                fm_debug3_assert(!atomic_load(&D[k].words[w], memory_order::relaxed));
         }
         D[k].first_buffer_offset = first;
         f->num_allocations = D[k].num_allocations;
@@ -292,8 +290,8 @@ template<u32 NumWords>
                                         bool is_slab_emptied) noexcept
 {
     auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[slab];
-    // When needs_merge was set, slab is on the list, or the thread holding the pool's lock took it and hasn't
-    // cleared the flag yet. That thread then sees the caller's bit.
+    atomic_fetch_add(&s.num_slab_pushes_in_progress, 1u, memory_order::relaxed);
+    // When needs_merge was set, the merge that next clears it takes the caller's bit, if none took it earlier.
     const bool is_slab_on_list = atomic_exchange(&d.needs_merge, u8{1}, memory_order::acq_rel);
     if (!is_slab_on_list || is_slab_emptied)
     {
@@ -311,12 +309,15 @@ template<u32 NumWords>
         }
         while (!atomic_compare_exchange_weak(&s.lock_and_first_slab_to_merge, word, new_word,
                                              memory_order::acq_rel));
+        atomic_fetch_sub(&s.num_slab_pushes_in_progress, 1u, memory_order::release);
         if (is_slab_emptied && !(word & pool_lock_bit))
         {
             merge_deallocated_bits<NumWords>(P, s);
             unlock_pool(P, s);
         }
     }
+    else
+        atomic_fetch_sub(&s.num_slab_pushes_in_progress, 1u, memory_order::release);
 }
 
 // The caller set s.needs_empty_slab_check while it was clear, or took s off the arena's list with it still set.
@@ -338,13 +339,87 @@ void set_needs_empty_slab_check(pool_state& s) noexcept
     }
 }
 
+// The slab must not have gone back to the arena.
+template<u32 NumWords>
+void merge_deallocated_bits_of_slab(const pool_constants& P, pool_state& s, u32 slab)
+{
+    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
+    auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[slab];
+    u32 num_bits = 0;
+    bool had_free_buffer;
+    if constexpr (NumWords > 1)
+    {
+        had_free_buffer = f.summary != 0;
+        u64 summary = atomic_exchange(&d.summary, u64{0}, memory_order::acq_rel);
+        while (summary)
+        {
+            const u32 w = (u32)std::countr_zero(summary);
+            summary &= summary - 1;
+            const u64 bits = atomic_exchange(&d.words[w], u64{0}, memory_order::acq_rel);
+            fm_assert(!(f.words[w] & bits));
+            if (bits)
+            {
+                f.words[w] |= bits;
+                f.summary |= u64{1} << w;
+                num_bits += (u32)std::popcount(bits);
+            }
+        }
+    }
+    else
+    {
+        had_free_buffer = f.words[0] != 0;
+        const u64 bits = atomic_exchange(&d.words[0], u64{0}, memory_order::acq_rel);
+        fm_assert(!(f.words[0] & bits));
+        f.words[0] |= bits;
+        num_bits = (u32)std::popcount(bits);
+    }
+    s.num_allocated_buffers -= num_bits;
+    if constexpr (NumWords > 1)
+        f.num_allocated_buffers -= num_bits;
+    if (!had_free_buffer && num_bits)
+        add_to_nonfull_slab_bitmap(P, s, slab, nonfull_slab_bitmap_index(f.first_buffer_offset));
+    if (num_bits && is_slab_empty<NumWords>(P, f, slab))
+    {
+        if (P.is_empty_slab_given_back)
+            maybe_give_back_empty_slab<NumWords>(P, s, slab);
+        else if (!(s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64)))
+            add_to_emptied_slab_bitmap(P, s, slab);
+    }
+}
+
+// Merges the bits of every deallocate() that happened before the call, whether or not its slab is listed.
+// Costs one load per created slab.
+template<u32 NumWords>
+void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state& s)
+{
+    const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
+    const auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
+    const u32 num_slabs = atomic_load(&s.num_slabs_created, memory_order::relaxed);
+    for (u32 k = 0; k < num_slabs; k++)
+    {
+        bool has_deallocated_bits;
+        if constexpr (NumWords > 1)
+            has_deallocated_bits = atomic_load(&D[k].summary, memory_order::relaxed) != 0;
+        else
+            has_deallocated_bits = atomic_load(&D[k].words[0], memory_order::relaxed) != 0;
+        if (F[k].first_buffer_offset != (u32)-1 && has_deallocated_bits)
+            merge_deallocated_bits_of_slab<NumWords>(P, s, k);
+    }
+}
+
 template<u32 NumWords>
 u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s)
 {
     while (s.lowest_nonfull_slab == (u32)-1)
     {
         if (P.is_deallocation_lock_free())
+        {
+            // Loaded before the merge, since a push that ends after it can list a slab the merge missed.
+            const bool is_slab_push_in_progress = atomic_load(&s.num_slab_pushes_in_progress, memory_order::acquire);
             merge_deallocated_bits<NumWords>(P, s);
+            if (s.lowest_nonfull_slab == (u32)-1 && is_slab_push_in_progress)
+                merge_deallocated_bits_of_every_slab<NumWords>(P, s);
+        }
         if (s.lowest_nonfull_slab != (u32)-1)
             break;
         else if (P.is_deallocation_lock_free() &&
@@ -374,62 +449,19 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
         k &= no_slab_to_merge;
         while (k != no_slab_to_merge)
         {
-            auto& f = F[k];
             auto& d = D[k];
             // Read before the flag clears, since a deallocate() that then finds it clear pushes the slab again.
             const u32 next = d.next_slab_to_merge;
             // Cleared before the bits are taken, so a deallocate() setting a bit after that pushes the slab again.
             (void)atomic_exchange(&d.needs_merge, u8{0}, memory_order::acq_rel);
-            if (f.first_buffer_offset == (u32)-1)
+            if (F[k].first_buffer_offset == (u32)-1)
             {
                 // Pushed by a deallocate() that freed into the slab before it went back to the arena.
-                if constexpr (NumWords > 1)
-                    fm_debug3_assert(!atomic_load(&d.summary, memory_order::relaxed));
-                else
-                    fm_debug3_assert(!atomic_load(&d.words[0], memory_order::relaxed));
-                k = next;
-                continue;
-            }
-            u32 num_bits = 0;
-            bool had_free_buffer;
-            if constexpr (NumWords > 1)
-            {
-                had_free_buffer = f.summary != 0;
-                u64 summary = atomic_exchange(&d.summary, u64{0}, memory_order::acq_rel);
-                while (summary)
-                {
-                    const u32 w = (u32)std::countr_zero(summary);
-                    summary &= summary - 1;
-                    const u64 bits = atomic_exchange(&d.words[w], u64{0}, memory_order::acq_rel);
-                    fm_assert(!(f.words[w] & bits));
-                    if (bits)
-                    {
-                        f.words[w] |= bits;
-                        f.summary |= u64{1} << w;
-                        num_bits += (u32)std::popcount(bits);
-                    }
-                }
+                for (u32 w = 0; w < NumWords; w++)
+                    fm_debug3_assert(!atomic_load(&d.words[w], memory_order::relaxed));
             }
             else
-            {
-                had_free_buffer = f.words[0] != 0;
-                const u64 bits = atomic_exchange(&d.words[0], u64{0}, memory_order::acq_rel);
-                fm_assert(!(f.words[0] & bits));
-                f.words[0] |= bits;
-                num_bits = (u32)std::popcount(bits);
-            }
-            s.num_allocated_buffers -= num_bits;
-            if constexpr (NumWords > 1)
-                f.num_allocated_buffers -= num_bits;
-            if (!had_free_buffer && num_bits)
-                add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
-            if (num_bits && is_slab_empty<NumWords>(P, f, k))
-            {
-                if (P.is_empty_slab_given_back)
-                    maybe_give_back_empty_slab<NumWords>(P, s, k);
-                else if (!(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64)))
-                    add_to_emptied_slab_bitmap(P, s, k);
-            }
+                merge_deallocated_bits_of_slab<NumWords>(P, s, k);
             k = next;
         }
     }
@@ -525,7 +557,11 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
 void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s)
 {
     call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
-        merge_deallocated_bits<decltype(num_words)::value>(P, s);
+        constexpr u32 NumWords = decltype(num_words)::value;
+        const bool is_slab_push_in_progress = atomic_load(&s.num_slab_pushes_in_progress, memory_order::acquire);
+        merge_deallocated_bits<NumWords>(P, s);
+        if (is_slab_push_in_progress)
+            merge_deallocated_bits_of_every_slab<NumWords>(P, s);
     });
     // Set for every pool holding an emptied slab. A pool that never created a slab has no bitmap page committed.
     if (s.needs_empty_slab_check)

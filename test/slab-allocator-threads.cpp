@@ -54,6 +54,9 @@ struct tag_array_extent_sizes;
 struct tag_fitting_free_extents_at_capacity;
 struct tag_committed_slab_count_during_creation;
 struct tag_full_reservation_reclaiming_slab_of_locked_pool;
+struct tag_free_into_slab_with_unfinished_free;
+struct tag_free_into_slab_with_unfinished_push;
+struct tag_full_reservation_reclaiming_slab_with_unfinished_push;
 struct tag_large_array_deallocated_during_first_slab_creation;
 struct tag_concurrent_maintenance;
 struct tag_threads_creating_slabs_past_bytes_until_superpages;
@@ -918,6 +921,91 @@ void test_full_reservation_reclaiming_slab_of_locked_pool()
         fm_abort("the call waiting for held locks used %.2f ms of CPU time", cpu_seconds_in_waiting_call * 1000);
 }
 
+// The reservation holds one slab of the pool of 512 KiB buffers, which has two of them.
+constexpr slab::tunables one_slab_tunables{.arena_reservation_bytes = 1 << 20, .max_slab_bytes = 1 << 20,
+                                           .max_first_slab_bytes = 1 << 20, .max_array_extent_bytes = 1 << 20,
+                                           .bytes_until_superpages = slab::tunables::no_superpages,
+                                           .thread_model = multi_threaded,
+                                           .buffer_source = slab::buffer_source::slabs};
+
+// Frees p, a buffer of slab 0 while the slab is off the list, as deallocate() does. Calls f after setting
+// needs_merge, before listing the slab.
+template<typename F>
+void free_calling_before_listing_slab_0(slab::detail::pool_state& s, char* p, u32 bytes, F&& f)
+{
+    auto& d = static_cast<slab::detail::slab_deallocation_bitmap<1>*>(s.deallocation_bitmaps)[0];
+    const u32 i = (u32)(((usize)(p - s.arena_base) - (usize)d.first_buffer_offset * 16) / bytes);
+    slab::detail::poison_memory_region(p, bytes);
+    atomic_fetch_or(&d.words[0], u64{1} << i, memory_order::acq_rel);
+    atomic_fetch_add(&d.num_deallocations, 1u, memory_order::seq_cst);
+    atomic_fetch_add(&s.num_slab_pushes_in_progress, 1u, memory_order::relaxed);
+    fm_assert(!atomic_exchange(&d.needs_merge, u8{1}, memory_order::acq_rel));
+    f();
+    u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
+    do
+        d.next_slab_to_merge = word & slab::detail::no_slab_to_merge;
+    while (!atomic_compare_exchange_weak(&s.lock_and_first_slab_to_merge, word,
+                                         word & ~slab::detail::no_slab_to_merge, memory_order::acq_rel));
+    atomic_fetch_sub(&s.num_slab_pushes_in_progress, 1u, memory_order::release);
+}
+
+// Another thread's free of p[0] has set its bit and not yet counted, when p[1]'s free sees a nonzero word.
+void test_free_into_slab_with_unfinished_free()
+{
+    using R = slab::memory_resource<tag_free_into_slab_with_unfinished_free, one_slab_tunables>;
+    constexpr u32 bytes = 512 << 10;
+    constexpr auto& P = R::template pool_constants<bytes, 16>;
+    static_assert(P.max_slabs == 1 && P.num_buffers_in_first_slab == 2);
+    R r;
+    char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
+    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<bytes, 16>());
+    auto& d = static_cast<slab::detail::slab_deallocation_bitmap<1>*>(s.deallocation_bitmaps)[0];
+    const u32 i = (u32)(((usize)(p[0] - s.arena_base) - (usize)d.first_buffer_offset * 16) / bytes);
+    slab::detail::poison_memory_region(p[0], bytes);
+    atomic_fetch_or(&d.words[0], u64{1} << i, memory_order::acq_rel);
+    r.deallocate<bytes, 16>(p[1]);
+    void* const q = r.allocate<bytes, 16>();
+    atomic_fetch_add(&d.num_deallocations, 1u, memory_order::seq_cst);
+    slab::detail::push_slab_to_merge<1>(P, s, 0, false);
+    r.deallocate<bytes, 16>(q);
+    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
+}
+
+// A free of p[0] has set needs_merge and not yet listed the slab, when p[1]'s free finds it set.
+void test_free_into_slab_with_unfinished_push()
+{
+    using R = slab::memory_resource<tag_free_into_slab_with_unfinished_push, one_slab_tunables>;
+    constexpr u32 bytes = 512 << 10;
+    R r;
+    char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
+    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<bytes, 16>());
+    void* q = nullptr;
+    free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
+        r.deallocate<bytes, 16>(p[1]);
+        q = r.allocate<bytes, 16>();
+    });
+    r.deallocate<bytes, 16>(q);
+    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
+}
+
+// A free of p[0] has set needs_merge and not yet listed the slab, when an array allocation finds the reservation
+// used up.
+void test_full_reservation_reclaiming_slab_with_unfinished_push()
+{
+    using R = slab::memory_resource<tag_full_reservation_reclaiming_slab_with_unfinished_push, one_slab_tunables>;
+    constexpr u32 bytes = 512 << 10;
+    R r;
+    char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
+    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<bytes, 16>());
+    void* q = nullptr;
+    free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
+        r.deallocate<bytes, 16>(p[1]);
+        q = r.allocate_array<16>(1 << 20);
+    });
+    fm_assert((r.num_committed_slabs<bytes, 16>() == 0));
+    r.deallocate_array<16>(q, 1 << 20);
+}
+
 template<typename R>
 void free_array_then_give_back_empty_slabs(void* resource) noexcept
 {
@@ -1749,6 +1837,9 @@ void Test::test_slab_allocator_threads()
     test_unused_new_slab_reclaimed<multi_threaded, true, 16>();
     test_committed_slab_count_during_creation();
     test_full_reservation_reclaiming_slab_of_locked_pool();
+    test_free_into_slab_with_unfinished_free();
+    test_free_into_slab_with_unfinished_push();
+    test_full_reservation_reclaiming_slab_with_unfinished_push();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
