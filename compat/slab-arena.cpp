@@ -10,6 +10,9 @@
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
 #endif
+#if fm_LSAN
+#include <sanitizer/lsan_interface.h>
+#endif
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -866,6 +869,10 @@ arena::~arena() noexcept
     if (base)
         __asan_unpoison_memory_region(base, (usize)bump_offset * 16);
 #endif
+#if fm_LSAN
+    if (base)
+        __lsan_unregister_root_region(memory.data(), memory.size());
+#endif
 #ifdef _WIN32
     // memory releases only the allocation at its start.
     if (base && bytes_until_superpages != no_superpages)
@@ -927,6 +934,10 @@ void reserve_arena_addr_range(arena& a)
         const u64 data = (uptr)a.memory.data();
         a.base = a.memory.data()
                  + (superpage_bytes - (data + boundary_offset) % superpage_bytes) % superpage_bytes;
+#if fm_LSAN
+        // LeakSanitizer doesn't scan mmap'd memory, which may hold the only pointer to a heap block.
+        __lsan_register_root_region(a.memory.data(), a.memory.size());
+#endif
 #if defined __linux__ && defined MADV_NOHUGEPAGE
         const usize bytes_below_superpages = a.bytes_until_superpages == no_superpages
                                              ? reservation_bytes

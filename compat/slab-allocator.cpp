@@ -590,11 +590,17 @@ void* allocate_large_buffer(usize bytes, usize alignment) noexcept
 {
     char* const p = virtual_memory::map_pages(bytes, alignment);
     poison_memory_region(p + bytes, round_up(bytes, virtual_memory::page_size()) - bytes);
+#if fm_LSAN
+    __lsan_register_root_region(p, bytes);
+#endif
     return p;
 }
 
 void deallocate_large_buffer(void* p, usize bytes) noexcept
 {
+#if fm_LSAN
+    __lsan_unregister_root_region(p, bytes);
+#endif
     // ASan on Windows doesn't intercept VirtualFree, so the pages would stay poisoned after the release.
     unpoison_memory_region(p, round_up(bytes, virtual_memory::page_size()));
     virtual_memory::unmap_pages(static_cast<char*>(p), bytes);

@@ -1,6 +1,9 @@
 #include "slab-allocator-tests.hpp"
 #include <cr/Algorithms.h>
 #include <cr/Array.h>
+#if fm_LSAN
+#include <sanitizer/lsan_interface.h>
+#endif
 
 namespace floormat {
 
@@ -28,6 +31,8 @@ struct tag_merge_of_several_slabs;
 struct tag_far_below_lowest_nonfull_slab;
 struct tag_one_word_and_4096_buffers;
 struct tag_given_back_slabs_reused;
+struct tag_leak_sanitizer_scans_slab_buffers;
+struct tag_leak_sanitizer_scans_guard_page_buffers;
 
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
@@ -684,6 +689,34 @@ void test_buffer_index_from_multiplier()
     }
 }
 
+void test_leak_sanitizer_scans_buffers()
+{
+#if fm_LSAN
+    using R = slab::memory_resource<tag_leak_sanitizer_scans_slab_buffers, with_arrays_mapped_above_largest_slab>;
+    using G = slab::memory_resource<tag_leak_sanitizer_scans_guard_page_buffers,
+                                    without_pool_per_type(single_threaded, slab::buffer_source::guard_pages)>;
+    constexpr usize large_buffer_bytes = with_arrays_mapped_above_largest_slab.max_array_extent_bytes + 16;
+    R r;
+    G g;
+    void** const buffers[] = {
+        static_cast<void**>(r.allocate<16, 16>()),
+        static_cast<void**>(r.allocate_array<16>(large_buffer_bytes)),
+        static_cast<void**>(g.allocate<16, 16>()),
+    };
+    // A copy of a heap block's address in this thread's stack or registers would hide its leak.
+    run_threads<1>([&](u32) {
+        for (void** buffer : buffers)
+            *buffer = ::operator new(48);
+    });
+    fm_assert(__lsan_do_recoverable_leak_check() == 0);
+    for (void** buffer : buffers)
+        ::operator delete(*buffer);
+    r.deallocate<16, 16>(buffers[0]);
+    r.deallocate_array<16>(buffers[1], large_buffer_bytes);
+    g.deallocate<16, 16>(buffers[2]);
+#endif
+}
+
 } // namespace
 
 void run_slab_allocator_buffer_tests()
@@ -714,6 +747,7 @@ void run_slab_allocator_buffer_tests()
     test_slabs_of_one_word_and_of_4096_buffers<multi_threaded>();
     test_buffer_index_from_multiplier<slab::tunables{}>();
     test_buffer_index_from_multiplier<slab::tunables{.max_slab_bytes = 2 << 20}>();
+    test_leak_sanitizer_scans_buffers();
 }
 
 } // namespace floormat

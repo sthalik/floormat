@@ -22,6 +22,9 @@
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
 #endif
+#if fm_LSAN
+#include <sanitizer/lsan_interface.h>
+#endif
 
 namespace floormat {
 
@@ -242,6 +245,9 @@ void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcep
     __asan_poison_memory_region(start, L.read_write_bytes);
     __asan_unpoison_memory_region(p, bytes);
 #endif
+#if fm_LSAN
+    __lsan_register_root_region(start, L.read_write_bytes);
+#endif
     _lock.lock();
     _num_allocated_buffers++;
     _lock.unlock();
@@ -266,6 +272,9 @@ void guard_page_memory_resource::deallocate(void* p, usize bytes, usize alignmen
     _lock.unlock();
     const mapping_layout L{bytes, alignment};
     char* const start = static_cast<char*>(p) - L.buffer_offset;
+#if fm_LSAN
+    __lsan_unregister_root_region(start, L.read_write_bytes);
+#endif
 #ifdef _WIN32
 #if fm_ASAN
     // ASan on Windows doesn't intercept VirtualFree, so the pages would stay poisoned after their release.
