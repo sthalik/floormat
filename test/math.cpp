@@ -1,8 +1,8 @@
 #include "app.hpp"
+#include "compat/limits.hpp"
 #include "compat/nanosecond.inl"
 #include <mg/Functions.h>
 #include <mg/BatchFunctions.h>
-#include <limits>
 
 namespace floormat {
 
@@ -105,7 +105,7 @@ constexpr bool test_minmax()
 
 constexpr bool test_minmax_nan()
 {
-    constexpr auto nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr auto nan = limits<float>::quiet_nan;
     fm_assert(Math::min({nan, 1.f, -3.f}) == -3.f);
     fm_assert(Math::max({nan, 1.f, -3.f}) == 1.f);
     // cl's constant evaluator treats both nan < x and x < nan as true

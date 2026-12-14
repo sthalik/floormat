@@ -11,6 +11,8 @@ static_assert(limits<i32>::max == 2147483647);
 static_assert(limits<float>::max == (1 << FLT_MANT_DIG) && limits<float>::min == (-1 << FLT_MANT_DIG));
 static_assert(limits<double>::max == (1LL << DBL_MANT_DIG) && limits<double>::min == (-1LL << DBL_MANT_DIG));
 static_assert(limits<u64>::min == 0 && limits<u64>::max == (u64)-1);
+static_assert(limits<i16>::highest == INT16_MAX && limits<i16>::lowest == INT16_MIN);
+static_assert(limits<u16>::highest == UINT16_MAX && limits<u16>::lowest == 0);
 
 static_assert(limits<i8 >::max == INT8_MAX);
 static_assert(limits<i16>::max == INT16_MAX);

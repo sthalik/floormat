@@ -1,10 +1,10 @@
 #include "app.hpp"
 #include "compat/enumerate.hpp"
+#include "compat/limits.hpp"
 #include "compat/zip.hpp"
 #include "src/hwy.hpp"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <random>
 #include <type_traits>
 #include <cr/Algorithms.h>
@@ -47,14 +47,14 @@ template<typename T> T make_key(std::mt19937& rng, u32)
 {
     const auto r = rng() % 61;
     if (r == 0)
-        return std::numeric_limits<T>::max();
+        return limits<T>::highest;
     if (r == 1)
-        return std::numeric_limits<T>::lowest();
+        return limits<T>::lowest;
     const auto x = i32(rng() % 401) - 200;
     if constexpr (std::is_floating_point_v<T>)
     {
         if (r == 2)
-            return std::numeric_limits<T>::quiet_NaN();
+            return limits<T>::quiet_nan;
         return T(x) * T(0.25);
     }
     else if constexpr (std::is_signed_v<T>)
