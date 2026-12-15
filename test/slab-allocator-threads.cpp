@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "slab-allocator-common.hpp"
+#include "thread-cpu-time.hpp"
 #include "compat/slab-allocator.inl"
 #include "compat/slab-allocator-std.hpp"
 #include "compat/chase-lev-deque.inl"
@@ -9,15 +10,6 @@
 #include <tuple>
 #include <utility>
 #include <cr/Array.h>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <time.h>
-#endif
 
 namespace floormat {
 
@@ -810,40 +802,6 @@ void test_committed_slab_count_during_creation()
     fm_assert((r.num_committed_slabs<16, 16>() == 0));
 }
 
-// Cycles on Windows, nanoseconds elsewhere.
-u64 thread_cpu_time()
-{
-#ifdef _WIN32
-    ULONG64 cycles = 0;
-    QueryThreadCycleTime(GetCurrentThread(), &cycles);
-    return cycles;
-#else
-    timespec ts{};
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-    return (u64)ts.tv_sec * 1'000'000'000u + (u64)ts.tv_nsec;
-#endif
-}
-
-// thread_cpu_time() units per second of busy work. Keeps the fastest of several runs, since a run preempted
-// midway reads low.
-double cpu_time_rate()
-{
-    double rate = 0;
-    for (u32 i = 0; i < 3; ++i)
-    {
-        const auto t0 = std::chrono::steady_clock::now();
-        const u64 c0 = thread_cpu_time();
-        while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds{10})
-            cpu_relax();
-        const u64 c1 = thread_cpu_time();
-        const auto t1 = std::chrono::steady_clock::now();
-        const double r = (double)(c1 - c0) / std::chrono::duration<double>(t1 - t0).count();
-        if (r > rate)
-            rate = r;
-    }
-    return rate;
-}
-
 void (*original_give_back_empty_slabs_of_all_pools)(void* resource, bool is_held_lock_waited_for) noexcept = nullptr;
 // Calls of arena::give_back_empty_slabs_of_all_pools with is_held_lock_waited_for set.
 u32 num_calls_waiting_for_held_locks = 0;
@@ -855,9 +813,9 @@ void count_then_give_back_empty_slabs_of_all_pools(void* resource, bool is_held_
     if (is_held_lock_waited_for)
     {
         atomic_fetch_add(&num_calls_waiting_for_held_locks, 1u, memory_order::release);
-        const u64 cpu_time_at_call = thread_cpu_time();
+        const u64 cpu_time_at_call = Test::thread_cpu_time();
         original_give_back_empty_slabs_of_all_pools(resource, true);
-        cpu_time_of_calls_waiting_for_held_locks += thread_cpu_time() - cpu_time_at_call;
+        cpu_time_of_calls_waiting_for_held_locks += Test::thread_cpu_time() - cpu_time_at_call;
     }
     else
         original_give_back_empty_slabs_of_all_pools(resource, false);
@@ -907,7 +865,7 @@ double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::millisec
 // Another thread holds a pool's lock while an array allocation finds the reservation used up.
 void test_full_reservation_reclaiming_slab_of_locked_pool()
 {
-    const double cpu_time_units_per_second = cpu_time_rate();
+    const double cpu_time_units_per_second = Test::cpu_time_rate();
     fm_assert(cpu_time_units_per_second > 0);
     constexpr u32 lock_hold_times_ms[] = {50, 100, 2000};
     // Besides spinning in lock_pool() while the pool is locked, the call waiting for held locks takes under 1 ms.
