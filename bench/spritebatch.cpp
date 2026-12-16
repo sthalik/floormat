@@ -3,10 +3,9 @@
 #include "src/quads.hpp"
 #include "compat/heap-array.inl"
 #include "compat/stl/algorithm/ranges_sort.hpp"
+#include <deque>
 #include <vector>
 #include <random>
-#include <map>
-#include <tuple>
 #include <cr/ArrayView.h>
 #include <benchmark/benchmark.h>
 
@@ -179,12 +178,23 @@ std::vector<std::vector<u32>> make_chunks(u32 k, u32 m, u32 seed)
 // Random interleaving alternates between argument sets, so all of them stay cached.
 const std::vector<std::vector<std::vector<u32>>>& get_chunk_fixtures(benchmark::State& state)
 {
-    static std::map<std::pair<u32, u32>, std::vector<std::vector<std::vector<u32>>>> cache;
+    struct entry
+    {
+        u32 k, m;
+        std::vector<std::vector<std::vector<u32>>> fixtures;
+    };
+    // std::deque keeps the returned references valid when it grows.
+    static std::deque<entry> cache;
     const auto k = (u32)state.range(0), m = (u32)state.range(1), count = (u32)state.range(2);
-    const auto key = std::pair{k, m};
-    for (auto i = (u32)cache[key].size(); i < count; i++)
-        cache[key].push_back(make_chunks(k, m, 0x9e3779b9u + i));
-    return cache[key];
+    entry* e = nullptr;
+    for (entry& x : cache)
+        if (x.k == k && x.m == m)
+            e = &x;
+    if (!e)
+        e = &cache.emplace_back(entry{k, m, {}});
+    for (auto i = (u32)e->fixtures.size(); i < count; i++)
+        e->fixtures.push_back(make_chunks(k, m, 0x9e3779b9u + i));
+    return e->fixtures;
 }
 
 void fill_chunks(SpriteBatch& sb, const std::vector<std::vector<u32>>& runs, bool do_sort, bool merge)
@@ -282,13 +292,24 @@ mixed_fixture make_mixed_fixture(u32 g, u32 s, u32 d, u32 seed)
 
 const std::vector<mixed_fixture>& get_mixed_fixtures(benchmark::State& state)
 {
-    static std::map<std::tuple<u32, u32, u32>, std::vector<mixed_fixture>> cache;
+    struct entry
+    {
+        u32 g, s, d;
+        std::vector<mixed_fixture> fixtures;
+    };
+    // std::deque keeps the returned references valid when it grows.
+    static std::deque<entry> cache;
     const auto g = (u32)state.range(0), s = (u32)state.range(1), d = (u32)state.range(2);
     const auto count = (u32)state.range(3);
-    const auto key = std::tuple{g, s, d};
-    for (auto i = (u32)cache[key].size(); i < count; i++)
-        cache[key].push_back(make_mixed_fixture(g, s, d, 0x9e3779b9u + i));
-    return cache[key];
+    entry* e = nullptr;
+    for (entry& x : cache)
+        if (x.g == g && x.s == s && x.d == d)
+            e = &x;
+    if (!e)
+        e = &cache.emplace_back(entry{g, s, d, {}});
+    for (auto i = (u32)e->fixtures.size(); i < count; i++)
+        e->fixtures.push_back(make_mixed_fixture(g, s, d, 0x9e3779b9u + i));
+    return e->fixtures;
 }
 
 void fill_mixed(SpriteBatch& sb, const std::vector<std::vector<u32>>& runs, bool merge)

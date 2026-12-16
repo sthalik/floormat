@@ -4,7 +4,7 @@
 #include "compat/defs.hpp"
 #include "compat/range-access.hpp"
 #include "compat/sorted-string-map.inl"
-#include <map>
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -141,7 +141,63 @@ bool has_keys_in_order(const sorted_string_map<T>& m, std::initializer_list<Stri
     return ret;
 }
 
-void check_same(const int_map& m, const std::map<std::string, int>& expected)
+struct sorted_vector_map
+{
+    using iterator = std::vector<std::pair<std::string, int>>::iterator;
+    using const_iterator = std::vector<std::pair<std::string, int>>::const_iterator;
+
+    std::vector<std::pair<std::string, int>> pairs;
+
+    usize size() const { return pairs.size(); }
+    bool empty() const { return pairs.empty(); }
+    const_iterator begin() const { return pairs.begin(); }
+    const_iterator end() const { return pairs.end(); }
+    iterator end() { return pairs.end(); }
+
+    iterator lower_bound(const std::string& key)
+    {
+        return std::lower_bound(pairs.begin(), pairs.end(), key,
+                                [](const std::pair<std::string, int>& a, const std::string& b) { return a.first < b; });
+    }
+
+    iterator find(const std::string& key)
+    {
+        auto it = lower_bound(key);
+        return it != pairs.end() && it->first == key ? it : pairs.end();
+    }
+
+    std::pair<iterator, bool> try_emplace(const std::string& key, int value)
+    {
+        auto it = lower_bound(key);
+        if (it != pairs.end() && it->first == key)
+            return { it, false };
+        else
+            return { pairs.emplace(it, key, value), true };
+    }
+
+    std::pair<iterator, bool> insert_or_assign(const std::string& key, int value)
+    {
+        auto [it, inserted] = try_emplace(key, value);
+        it->second = value;
+        return { it, inserted };
+    }
+
+    int& operator[](const std::string& key) { return try_emplace(key, 0).first->second; }
+    iterator erase(iterator it) { return pairs.erase(it); }
+
+    usize erase(const std::string& key)
+    {
+        if (auto it = find(key); it != pairs.end())
+        {
+            pairs.erase(it);
+            return 1;
+        }
+        else
+            return 0;
+    }
+};
+
+void check_same(const int_map& m, const sorted_vector_map& expected)
 {
     fm_assert(m.size() == expected.size());
     fm_assert(m.empty() == expected.empty());
@@ -159,7 +215,7 @@ void check_same(const int_map& m, const std::map<std::string, int>& expected)
     fm_assert(it == m.end());
 }
 
-void test_against_std_map()
+void test_against_sorted_vector_map()
 {
     std::vector<std::string> keys = {
         "", "a", "aa", "aaa", "ab", "abc", "b", "ba", "bab",
@@ -169,7 +225,7 @@ void test_against_std_map()
         keys.push_back(number_key(i * 7919 % 1009) + std::string((usize)(i % 13), '#'));
 
     int_map m;
-    std::map<std::string, int> expected;
+    sorted_vector_map expected;
     u32 state = 1;
     auto next = [&](u32 n) {
         state = state * 1664525u + 1013904223u;
@@ -441,7 +497,7 @@ void test_keys_viewing_key_buffer()
     const auto n = (int)ascending.size();
 
     int_map at_end, at_start, in_middle;
-    std::map<std::string, int> expected_at_end, expected_at_start, expected_in_middle;
+    sorted_vector_map expected_at_end, expected_at_start, expected_in_middle;
     at_end.try_emplace(view(ascending), 0);
     expected_at_end.try_emplace(ascending, 0);
     at_start.try_emplace(view(ascending), 0);
@@ -470,7 +526,7 @@ void test_keys_viewing_key_buffer()
     }
 
     int_map spanning_offset;
-    std::map<std::string, int> expected_spanning_offset;
+    sorted_vector_map expected_spanning_offset;
     for (char c = 'a'; c <= 'y'; c += 2)
     {
         spanning_offset.try_emplace(StringView{&c, 1}, 0);
@@ -740,7 +796,7 @@ void test_live_count()
 
 void test_sorted_string_map()
 {
-    test_against_std_map();
+    test_against_sorted_vector_map();
     test_iterators();
     test_lookup();
     test_insert();

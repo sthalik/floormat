@@ -4,6 +4,8 @@
 #include "compat/never-destroyed.hpp"
 #include "compat/construct-at.hpp"
 #include "compat/assert.hpp"
+#include <iterator>
+#include <list>
 #include <map>
 #include <memory>
 #include <string>
@@ -101,16 +103,21 @@ void test_default_constructed_containers()
         std::vector<u64, u64_allocator> v;
         for (u64 i = 0; i < 1000; i++)
             v.push_back(i * 7);
-        std::map<u32, u64, std::less<u32>, container_allocator<std::pair<const u32, u64>>> m;
+        std::list<std::pair<const u32, u64>, container_allocator<std::pair<const u32, u64>>> pairs;
         for (u32 i = 0; i < 300; i++)
-            m.emplace(i, u64{i} * 3);
+            pairs.emplace_back(i, u64{i} * 3);
         std::basic_string<char, std::char_traits<char>, container_allocator<char>> s(1000, 'x');
         s += "tail";
-        fm_assert(is_in_arena(r, v.data()) && is_in_arena(r, &*m.begin()) && is_in_arena(r, s.data()));
+        fm_assert(is_in_arena(r, v.data()) && is_in_arena(r, &*pairs.begin()) && is_in_arena(r, s.data()));
         for (usize i = 0; i < 1000; i++)
             fm_assert(v[i] == i * 7);
-        for (u32 i = 0; i < 300; i++)
-            fm_assert(m.at(i) == u64{i} * 3);
+        u32 i = 0;
+        for (const auto& [k, x] : pairs)
+        {
+            fm_assert(k == i && x == u64{i} * 3);
+            i++;
+        }
+        fm_assert(i == 300);
         fm_assert(s.size() == 1004 && s[999] == 'x' && s.ends_with("tail"));
     }
     destroy_and_recreate(container_resource);
@@ -173,10 +180,10 @@ void test_resource_per_type_through_rebind()
     b.deallocate(q, 1);
     a.deallocate(p, 1);
     {
-        std::map<int, int, std::less<int>, per_type_allocator<std::pair<const int, int>>> m;
+        std::list<std::pair<const int, int>, per_type_allocator<std::pair<const int, int>>> pairs;
         for (int i = 0; i < 307; i++)
-            m.emplace(i, i * 7);
-        fm_assert(m.size() == 307 && m.at(293) == 2051);
+            pairs.emplace_back(i, i * 7);
+        fm_assert(pairs.size() == 307 && std::next(pairs.begin(), 293)->second == 2051);
         fm_assert(!resource_of_type<std::pair<const int, int>>.value.arena().base);
     }
     destroy_and_recreate(resource_of_type<u64>);
