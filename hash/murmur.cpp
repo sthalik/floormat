@@ -92,7 +92,7 @@ void MurmurHash3_x86_32 ( const void * __restrict key, usize len, void * __restr
   //----------
   // finalization
 
-  h1 ^= len;
+  h1 ^= (u32)len;
 
   h1 = fmix32(h1);
 

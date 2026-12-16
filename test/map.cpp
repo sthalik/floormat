@@ -49,7 +49,7 @@ constexpr bool test3()
     static_assert(std::is_same_v<decltype(same), Vector3i>);
     fm_assert(same == Vector3i{6, 22, 58});
 
-    auto flt = map([](int x) constexpr { return x * .5f; }, vec);
+    auto flt = map([](int x) constexpr { return (float)x * .5f; }, vec);
     static_assert(std::is_same_v<decltype(flt), Vector3>);
     fm_assert(flt == Vector3{1.5f, 5.5f, 14.5f});
 

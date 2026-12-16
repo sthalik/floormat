@@ -50,7 +50,7 @@ namespace {
 constexpr collision_data make_id_(collision_type type, pass_mode p, object_id id)
 {
     fm_debug_assert(id < object_id{1} << collision_data_BITS);
-    return collision_data { (object_id)type, (object_id)p, id };
+    return collision_data { (object_id)type & 3, (object_id)p & 3, id & collision_data_id_mask };
 }
 
 constexpr object_id make_id(collision_type type, pass_mode p, object_id id)
@@ -125,7 +125,7 @@ start:
         if (hole_pass != pass_mode::pass)
         {
             auto xʹ = x;
-            xʹ.pass = (u64)hole_pass;
+            xʹ.pass = (u64)hole_pass & 3;
             filter_bbox_through_holes(rtree, holes, std::bit_cast<object_id>(xʹ), Math::intersect(bbox, hole),
                                       pass_mode((unsigned)hole_pass + 1), has_holes);
         }

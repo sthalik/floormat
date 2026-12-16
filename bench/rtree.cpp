@@ -60,7 +60,7 @@ constexpr u64 first_critter_id = ~u64{} - critter_count;
 constexpr i32 pass_grid_bbox_sizes[] = { 16, 32, 64 };
 constexpr u32 missing_chunk_index = ~0u;
 
-static_assert(cmp::less<>{}(1, 2) && !cmp::less<>{}(2, 2) && cmp::less<>{}(1, 1.5f) && cmp::less<int>{}(1, 2));
+static_assert(cmp::less<>{}(1, 2) && !cmp::less<>{}(2, 2) && cmp::less<>{}(1, 1.5) && cmp::less<int>{}(1, 2));
 static_assert(cmp::less_equal<>{}(2, 2) && !cmp::less_equal<>{}(3, 2) && cmp::less_equal<int>{}(2, 2));
 
 template<u32 M> using Chunk_RTree_Fanout = ::old_rtree<object_id, float, 2, float, (int)M, (int)M/2>;

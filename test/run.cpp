@@ -53,7 +53,7 @@ bool run(world& w, const function_view<Ns() const>& make_dt,
     fm_assert(start.name);
     fm_assert(start.instance);
     fm_assert(start.rotation < rotation_COUNT);
-    expected.time.stamp = u64(expected.time.stamp / start.accel);
+    expected.time.stamp = u64((double)expected.time.stamp / start.accel);
     fm_assert(expected.time <= max_time);
     if (grace.distance_L1 != (u32)-1) [[unlikely]]
         fm_assert(grace.distance_L1 <= (u32)chunk_size<Vector2>.length());

@@ -41,7 +41,7 @@ template <typename S, typename Obj> Script<S, Obj>::~Script() noexcept
     {
     case script_lifecycle::no_init:
     case script_lifecycle::torn_down:
-        _state = (script_lifecycle)-1;
+        _state = (script_lifecycle)(u8)-1;
         break;
     case script_lifecycle::COUNT:
         std::unreachable();

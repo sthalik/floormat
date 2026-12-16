@@ -201,7 +201,7 @@ void test_batches_after_deallocation()
         for (u32 i = 0; i < std::size(p); i++)
         {
             p[i] = a.construct();
-            write_stamp(*p[i], round * std::size(p) + i);
+            write_stamp(*p[i], round * (u32)std::size(p) + i);
         }
         for (u32 i = 0; i < std::size(p); i++)
         {

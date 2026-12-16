@@ -17,7 +17,7 @@ void app::draw_fps()
     const ImVec2 size = ImGui::CalcTextSize(buf);
     ImDrawList& draw = *ImGui::GetForegroundDrawList();
     draw.AddText(nullptr, ImGui::GetCurrentContext()->FontSize,
-                 {M->window_size()[0] - size.x - 3.5f*dpi[0], 3*dpi[1]}, 0x00ff00ff_imcol, buf);
+                 {(float)M->window_size()[0] - size.x - 3.5f*dpi[0], 3*dpi[1]}, 0x00ff00ff_imcol, buf);
 #if 0
     static auto timer = Time::now();
     if (const auto now = Time::now(); now - timer >= 2*Second)
@@ -49,7 +49,7 @@ void app::draw_tile_under_cursor()
 
     ImDrawList& draw = *ImGui::GetForegroundDrawList();
     draw.AddText(nullptr, ImGui::GetCurrentContext()->FontSize,
-                 {window_size[0]*.5f - size.x/2, 3*dpi[1]}, (unsigned)-1, buf);
+                 {(float)window_size[0]*.5f - size.x/2, 3*dpi[1]}, (unsigned)-1, buf);
 }
 
 void app::draw_z_level()

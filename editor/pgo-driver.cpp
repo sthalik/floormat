@@ -1235,7 +1235,7 @@ task app::scene_walk()
     fm_assert_equal(to, goal);
     float route_len = 0;
     for (const auto& [a, b] : pairwise(D.route))
-        route_len += point::distance(a, b);
+        route_len += (float)point::distance(a, b);
 
     // The script moves the critter from update() and reports no completion, so watch for the
     // position going quiet instead.
@@ -1450,7 +1450,7 @@ task app::scene_raycast()
             const auto to = point::normalize_coords(from, wp[i * n/num_sampled]);
             const auto r = raycast(w, from, to, C->id, pool, Search::never_continue);
             sampled_hits += !r.success;
-            mean_dist += point::distance(from, r.success ? to : r.collision);
+            mean_dist += (float)point::distance(from, r.success ? to : r.collision);
         }
         mean_dist /= (float)num_sampled;
         fm_assert(sampled_hits >= num_sampled/8);

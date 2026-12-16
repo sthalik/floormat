@@ -140,8 +140,8 @@ bool load_file(anim_group& group, options& opts, anim_atlas_& atlas, StringView 
     resizedf.convertTo(resized, CV_8UC4, 255.); // saturate_cast clamps Lanczos overshoot
 
     const Vector2i ground = {
-        (int)Math::round(((int)group.ground[0] - start[0]) * factor),
-        (int)Math::round(((int)group.ground[1] - start[1]) * factor),
+        (int)Math::round((float)((int)group.ground[0] - start[0]) * factor),
+        (int)Math::round((float)((int)group.ground[1] - start[1]) * factor),
     };
 
     const Vector2ui dest_size_ = { (unsigned)dest_size.width, (unsigned)dest_size.height };

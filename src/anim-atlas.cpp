@@ -98,7 +98,7 @@ auto anim_atlas::frame(rotation r, usize frame) const -> const anim_frame&
 auto anim_atlas::frame_quad(const Vector3& center, rotation r, usize i) const noexcept -> quad
 {
     const auto f = frame(r, i);
-    const auto gx = f.ground.x()*.5f, gy = f.ground.y()*.5f;
+    const auto gx = (float)f.ground.x()*.5f, gy = (float)f.ground.y()*.5f;
     const auto size = Vector2(f.size);
     const auto sx = size.x()*.5f, sy = size.y()*.5f;
     const auto bottom_right = tile_shader::unproject({ sx - gx, sy - gy }),

@@ -238,7 +238,8 @@ void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcep
         return value;
     });
     char* const p = start + L.buffer_offset;
-    const buffer_header h{(u64)(uptr)this ^ _impl->cookie, bytes, (u64)std::countr_zero(alignment)};
+    const buffer_header h{(u64)(uptr)this ^ _impl->cookie, bytes & ((u64{1} << 58) - 1),
+                          (u64)std::countr_zero(alignment) & 63};
 #if fm_ASAN
     __asan_unpoison_memory_region(p - sizeof h, sizeof h);
 #endif

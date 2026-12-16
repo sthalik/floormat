@@ -23,7 +23,7 @@ struct local_coords final {
     template<typename T> requires requires (const Math::Vector2<T>& vec) { local_coords{vec.x(), vec.y()}; }
     constexpr local_coords(Math::Vector2<T> vec) noexcept : local_coords{vec.x(), vec.y()} {}
 
-    constexpr u8 to_index() const noexcept { return y*TILE_MAX_DIM + x; }
+    constexpr u8 to_index() const noexcept { return (u8)(y*TILE_MAX_DIM + x); }
     constexpr bool operator==(const local_coords&) const noexcept = default;
 
     template<typename T> explicit constexpr operator Math::Vector2<T>() const noexcept { return Math::Vector2<T>(T(x), T(y)); }
@@ -37,7 +37,7 @@ constexpr local_coords::local_coords(usize index) noexcept :
 template<typename T, typename U>
 requires (std::is_integral_v<T> && std::is_integral_v<U> && sizeof(T) <= sizeof(usize) && sizeof(U) <= sizeof(usize))
 constexpr local_coords::local_coords(T x, U y) noexcept
-    : x{(u8)x}, y{(u8)y}
+    : x{(u8)(x & 0xf)}, y{(u8)(y & 0xf)}
 {
     fm_assert((usize)x < TILE_MAX_DIM && (usize)y < TILE_MAX_DIM);
 }

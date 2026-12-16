@@ -340,7 +340,7 @@ void app::draw_editor_pane(float main_menu_height)
         ImGui::SetNextWindowPos({0, main_menu_height+style.WindowPadding.y});
         if (_editor->mode() != editor_mode::tests)
             ImGui::SetNextFrameWantCaptureKeyboard(false);
-        ImGui::SetNextWindowSize({width, window_size.y()-main_menu_height - style.WindowPadding.y});
+        ImGui::SetNextWindowSize({width, (float)window_size.y()-main_menu_height - style.WindowPadding.y});
         if (auto b2 = begin_window({}, nullptr, igwf))
         {
             const auto b3 = push_id("editor-pane");

@@ -25,7 +25,7 @@ Vector2 anim_scale::scale_to_(Vector2ui image_size) const
         break;
     case anim_scale_type::ratio:
         fm_soft_assert(r.f > 0 && r.f <= 1);
-        ret = { image_size.x() * r.f, image_size.y() * r.f };
+        ret = { (float)image_size.x() * r.f, (float)image_size.y() * r.f };
         break;
     }
     fm_soft_assert(ret.product() > 0);

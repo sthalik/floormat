@@ -260,7 +260,7 @@ std::array<char, 64> read_text_file(const char* path)
     {
         const auto n = read(fd, buf.data(), buf.size() - 1);
         close(fd);
-        buf[n > 0 ? n : 0] = '\0';
+        buf[n > 0 ? (size_t)n : 0] = '\0';
     }
     return buf;
 }

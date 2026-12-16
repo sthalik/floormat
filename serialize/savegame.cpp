@@ -76,7 +76,7 @@ Vector2ub fix_stupid_bbox(Vector2ub bbox_size)
         if (val == 1)
             val = 2;
         else
-            bbox_size[i] &= ~1u;
+            bbox_size[i] &= (u8)~1u;
     }
     return bbox_size;
 }
@@ -312,7 +312,7 @@ struct visitor_ : visitor_base<IsNewest>
         if constexpr(IsWriter)
         {
             for (const auto& x : fields)
-                flags |= x.bits * x.getter(s);
+                flags |= (u8)(x.bits * x.getter(s));
             visit(flags, f);
         }
         else

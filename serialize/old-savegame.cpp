@@ -84,7 +84,7 @@ Vector2ub fix_stupid_bbox(Vector2ub bbox_size)
         if (val == 1)
             val = 2;
         else
-            bbox_size[i] &= ~1u;
+            bbox_size[i] &= (u8)~1u;
     }
     return bbox_size;
 }

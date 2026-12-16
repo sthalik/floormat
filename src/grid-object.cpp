@@ -197,7 +197,7 @@ void ObjectGrid::build_impl(chunk* self)
                 const auto r = cells_of((float)min.x(), (float)min.y(), (float)max.x(), (float)max.y());
                 if (r.is_empty())
                     continue;
-                arrayAppend(entry_data, collision_data{(u64)collision_type::object, (u64)o.pass, o.id});
+                arrayAppend(entry_data, collision_data{(u64)collision_type::object, (u64)o.pass & 3, o.id & collision_data_id_mask});
                 arrayAppend(entry_chunks, (u8)n);
                 arrayAppend(entry_ranges, r);
             }
