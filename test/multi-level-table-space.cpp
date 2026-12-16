@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "multi-level-table-common.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/contains.hpp"
 #include "compat/count-if.hpp"
 #include "compat/zip.hpp"
 #include "src/chunk-table.hpp"
@@ -110,11 +111,10 @@ void check_world_random_ids()
     world w;
     object_id ids[count];
     bool dead[count] = {};
-    gtl::flat_hash_set<object_id> seen;
     for (u32 i = 0; i < count; )
     {
         const object_id id = i % 2 ? 1025 + Random::next(rng) % (max_id - 1024) : cluster + Random::next(rng) % 4096;
-        if (!seen.insert(id).second)
+        if (contains(ArrayView<const object_id>{ids, i}, id))
             continue;
         ids[i] = id;
         (void)w.make_object<light>(id, {ch, local_coords{i}}, light_proto{});
@@ -137,7 +137,7 @@ void check_world_random_ids()
             fm_assert(o && o->id == ids[i]);
     }
     for (u32 i = 0; i < 256; i++)
-        if (const object_id id = 1 + Random::next(rng) % max_id; !seen.contains(id))
+        if (const object_id id = 1 + Random::next(rng) % max_id; !contains(ids, id))
             fm_assert(!w.find_object(id));
 }
 
@@ -223,7 +223,7 @@ void check_chunk_table_random()
 {
     Random::xoshiro256starstar rng;
     Random::seed(rng, 18);
-    gtl::flat_hash_map<u64, chunk*> ref;
+    sorted_array_map<u64, chunk*> ref;
     detail::chunk_table t;
     const auto& mlt = t.raw_table();
     u32 serial = 0;

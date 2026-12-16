@@ -4,12 +4,12 @@
 #include "compat/enumerate.hpp"
 #include "compat/multi-level-table.inl"
 #include "compat/limits.hpp"
+#include "compat/lower-bound.hpp"
 #include "random/random.hpp"
 #include <array>
 #include <cmath>
 #include <type_traits>
 #include <utility>
-#include <gtl/phmap.hpp>
 #include <mg/Functions.h>
 #if fm_ASAN
 #include <cstring>
@@ -27,6 +27,69 @@ struct mlt_coord_traits<std::array<u32, 3>, P>
 } // namespace floormat
 
 namespace floormat::mlt_test {
+
+template<typename K, typename V>
+struct sorted_array_map
+{
+    struct value_type
+    {
+        K first;
+        V second;
+    };
+
+    sorted_array_map() { arrayReserve(_items, 16); }
+
+    usize size() const { return _items.size(); }
+    bool empty() const { return _items.isEmpty(); }
+    value_type* begin() { return _items.begin(); }
+    value_type* end() { return _items.end(); }
+    const value_type* begin() const { return _items.begin(); }
+    const value_type* end() const { return _items.end(); }
+
+    value_type* find(K k)
+    {
+        const u32 i = lower_bound_index(k);
+        return i < _items.size() && _items[i].first == k ? &_items[i] : end();
+    }
+
+    const value_type* find(K k) const
+    {
+        const u32 i = lower_bound_index(k);
+        return i < _items.size() && _items[i].first == k ? &_items[i] : end();
+    }
+
+    bool contains(K k) const { return find(k) != end(); }
+
+    std::pair<value_type*, bool> try_emplace(K k, V v)
+    {
+        const u32 i = lower_bound_index(k);
+        if (i < _items.size() && _items[i].first == k)
+            return {&_items[i], false};
+        else
+            return {&arrayInsert(_items, i, value_type{k, move(v)}), true};
+    }
+
+    V& operator[](K k) { return try_emplace(k, V{}).first->second; }
+
+    void erase(value_type* it) { arrayRemove(_items, usize(it - _items.begin())); }
+
+    void erase(K k)
+    {
+        if (value_type* it = find(k); it != end())
+            erase(it);
+    }
+
+    void clear() { arrayClear(_items); }
+
+private:
+    u32 lower_bound_index(K k) const
+    {
+        const auto it = lower_bound(_items, k, [](const value_type& a, K b) { return a.first < b; });
+        return u32(it - _items.begin());
+    }
+
+    Array<value_type> _items;
+};
 
 struct tracked
 {
@@ -681,17 +744,17 @@ class random_run
     const random_params& p;
     Random::xoshiro256starstar rng;
     u64 serial = 0;
-    gtl::flat_hash_map<u64, entry> ref;
+    sorted_array_map<u64, entry> ref;
     Array<u64> keys;
-    gtl::flat_hash_map<u64, u32> buckets;
-    gtl::flat_hash_map<u64, u32> sides;
+    sorted_array_map<u64, u32> buckets;
+    sorted_array_map<u64, u32> sides;
     bool spare = false;
     // clear() destroys each value as its scan reaches it, so a hook sees the values
     // not reached yet still present. The table stays a subset of ref.
     u32 clearing = 0;
     // value -> key of each tracked value in the table. Destructors update it, so it stays exact
     // while ref is stale during clear().
-    gtl::flat_hash_map<u64, u64> where;
+    sorted_array_map<u64, u64> where;
     u32 destroyed = 0;
     Array<u64> bases;
     u32 walk_pos = 0;
@@ -700,7 +763,7 @@ class random_run
     bool returning = false;
     Array<u8> steps;
     Array<u64> path, perimeter;
-    gtl::flat_hash_map<u64, u32> per_site;
+    sorted_array_map<u64, u32> per_site;
     Array<walker> walkers;
     // one bit per key: set while some walker owns the key, so the table must hold it
     Array<u64> shadow, seen;
@@ -1842,7 +1905,7 @@ void check_pack(u64 seed)
     constexpr u32 block_bits = Table::has_pages ? Table::page_bits : Table::key_bits;
     constexpr u64 block_mask = (u64{1} << block_bits) - 1;
     constexpr u64 key_mask = ~u64{0} >> (64 - Table::key_bits);
-    gtl::flat_hash_map<u64, coord3> block_high;
+    sorted_array_map<u64, coord3> block_high;
     const auto check_key = [&](u64 k) {
         const coord3 c = test_unpack<params_of<Table>>(k);
         coord3 high = {};

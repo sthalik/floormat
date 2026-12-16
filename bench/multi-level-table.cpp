@@ -2,7 +2,6 @@
 #include "compat/multi-level-table.inl"
 #include "random/random.hpp"
 #include <cr/Array.h>
-#include <gtl/phmap.hpp>
 #include <benchmark/benchmark.h>
 #include <string>
 #include <utility>
@@ -39,7 +38,6 @@ namespace {
 
 using object_like = multi_level_table<u64, object_like_params>;
 using chunk_like = multi_level_table<u64, chunk_like_params>;
-using hash_map = gtl::flat_hash_map<u64, u64>;
 
 constexpr u64 first_key = 1025;
 constexpr u32 page_keys = 1u << 18;
@@ -67,12 +65,6 @@ CORRADE_ALWAYS_INLINE u64 lookup(const multi_level_table<u64, P>& t, u64 key)
     return s ? *s : 0;
 }
 
-CORRADE_ALWAYS_INLINE u64 lookup(const hash_map& m, u64 key)
-{
-    const auto it = m.find(key);
-    return it != m.end() ? it->second : 0;
-}
-
 template<mlt_params P>
 CORRADE_ALWAYS_INLINE void put(multi_level_table<u64, P>& t, u64 key)
 {
@@ -80,21 +72,10 @@ CORRADE_ALWAYS_INLINE void put(multi_level_table<u64, P>& t, u64 key)
     fm_assert(ok);
 }
 
-CORRADE_ALWAYS_INLINE void put(hash_map& m, u64 key)
-{
-    const bool ok = m.emplace(key, key).second;
-    fm_assert(ok);
-}
-
 template<mlt_params P>
 CORRADE_ALWAYS_INLINE u64 take(multi_level_table<u64, P>& t, u64 key)
 {
     return t.erase(key);
-}
-
-CORRADE_ALWAYS_INLINE u64 take(hash_map& m, u64 key)
-{
-    return m.erase(key);
 }
 
 template<typename Table>
@@ -215,10 +196,7 @@ void register_table(const std::string& name)
 [[maybe_unused]] const int registered = [] {
     register_table<object_like>("object_like");
     register_table<chunk_like>("chunk_like");
-    register_table<hash_map>("gtl_flat_hash_map");
     benchmark::RegisterBenchmark("MLT_Window/object_like", &MLT_Window<object_like>)
-        ->ArgName("w")->Arg(64)->Arg(65536)->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark("MLT_Window/gtl_flat_hash_map", &MLT_Window<hash_map>)
         ->ArgName("w")->Arg(64)->Arg(65536)->Unit(benchmark::kMicrosecond);
     return 0;
 }();

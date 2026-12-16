@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "compat/debug.hpp"
+#include "compat/lower-bound.hpp"
 #include "loader/loader.hpp"
 #include "src/sprite-atlas-impl.hpp"
 #include "src/sprite-atlas.hpp"
@@ -10,7 +11,7 @@
 #include <cr/Path.h>
 #include <mg/ImageData.h>
 #include <mg/ImageView.h>
-#include <gtl/phmap.hpp>
+#include <compare>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -26,18 +27,12 @@ namespace {
 // as "no usable identifier" and fall through to the depth limit instead of
 // deduping unrelated directories that all happen to map to (0,0).
 
-struct file_id { u64 dev, ino; };
-struct file_id_hash {
-    usize operator()(const file_id& id) const noexcept {
-        return usize(id.dev * 0x9E3779B97F4A7C15ull ^ id.ino);
-    }
+struct file_id
+{
+    u64 dev, ino;
+
+    std::strong_ordering operator<=>(const file_id&) const noexcept = default;
 };
-struct file_id_eq {
-    bool operator()(const file_id& a, const file_id& b) const noexcept {
-        return a.dev == b.dev && a.ino == b.ino;
-    }
-};
-using visited_set = gtl::flat_hash_set<file_id, file_id_hash, file_id_eq>;
 
 constexpr u32 max_depth = 64;
 
@@ -82,7 +77,7 @@ Optional<file_id> get_file_id(const String& path)
 #endif
 
 void walk_impl(const String& dir, Array<String>& results,
-               visited_set& visited, u32 depth)
+               Array<file_id>& visited, u32 depth)
 {
     if (depth > max_depth)
         return;
@@ -95,8 +90,13 @@ void walk_impl(const String& dir, Array<String>& results,
     {
         const auto& id = *idʹ;
         if (id.dev != 0 || id.ino != 0)
-            if (!visited.insert(id).second)
+        {
+            const file_id* it = lower_bound(visited, id, [](const file_id& a, const file_id& b) { return a < b; });
+            if (it != visited.end() && *it == id)
                 return;
+            else
+                arrayInsert(visited, usize(it - visited.begin()), id);
+        }
     }
 
     auto entries = Utility::Path::list(dir, Utility::Path::ListFlag::SkipDotAndDotDot);
@@ -118,8 +118,8 @@ Array<String> walk_directory_tree(StringView root)
     Array<String> results;
     arrayReserve(results, 256);
 
-    visited_set visited;
-    visited.reserve(64);
+    Array<file_id> visited;
+    arrayReserve(visited, 64);
 
     walk_impl(String{root}, results, visited, 0);
     return results;
