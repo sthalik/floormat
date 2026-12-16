@@ -35,9 +35,6 @@ constexpr int construct_inactive_union_member()
 
 static_assert(construct_inactive_union_member() == 7);
 
-// MSVC 19.53 can't construct a destroyed aggregate again in constant evaluation.
-// std::construct_at and std::destroy_at fail there too.
-#if !defined _MSC_VER || defined __clang__
 constexpr int construct_after_destroy_at()
 {
     union { char c; S s; } u{.c = 0};
@@ -48,7 +45,6 @@ constexpr int construct_after_destroy_at()
 }
 
 static_assert(construct_after_destroy_at() == 11);
-#endif
 
 } // namespace
 

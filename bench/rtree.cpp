@@ -746,8 +746,7 @@ int search_blocks_4_at_a_time(ArrayView<const entry_block<i16>> blocks, const Ra
 #if HWY_MAX_BYTES <= 64
     const auto rect = SearchRect<Compare>(query);
     int num_found = 0;
-    // MSVC 19.53 rejects an implicit capture of a constexpr local of empty class type without an initializer.
-    constexpr hn::CappedTag<i16, max_lanes> d{};
+    constexpr hn::CappedTag<i16, max_lanes> d;
     constexpr auto N = (u32)hn::MaxLanes(d);
     const auto q_min_x = hn::Set(d, rect.min().x()), q_min_y = hn::Set(d, rect.min().y());
     const auto q_max_x = hn::Set(d, rect.max().x()), q_max_y = hn::Set(d, rect.max().y());

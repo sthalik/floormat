@@ -51,12 +51,7 @@ constexpr bool random_access =
     (random_access_iterator<iterator_t<Vs>> && ...);
 
 // GCC 16 drops the C++26 zero-fill of a std::array returned by value only when the loop subscripts the array itself.
-// On MSVC, indexing through the view made is_passable_() call detail::is_passable out of line.
-#if defined _MSC_VER && !defined __clang__
-template<bool Index, typename V> constexpr bool by_range = false;
-#else
 template<bool Index, typename V> constexpr bool by_range = Index && detail::range::static_extent<std::remove_cv_t<V>> != 0;
-#endif
 template<bool Index, typename V> using current_t = std::conditional_t<by_range<Index, V>, V*, iterator_t<V>>;
 
 template<typename V>

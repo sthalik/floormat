@@ -29,13 +29,7 @@ using Rect = RTree::Rect;
 
 Vector2 dir_inverse(Vector2 dir)
 {
-#if !defined _MSC_VER || defined __clang__
     return Vector2{1} / dir;
-#else
-    // Under cl's -fp:fast, min/max don't keep the argument order that makes ray_aabb_intersection drop a NaN.
-    // 1/1e-20 times a distance is still a finite float in the slab test.
-    return Vector2{1} / Math::copysign(Math::max(Math::abs(dir), Vector2{1e-20f}), dir);
-#endif
 }
 
 std::array<u8, 2> ray_aabb_signs(Vector2 ray_dir_inv_norm)

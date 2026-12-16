@@ -2,9 +2,6 @@
 #include "RTree.h"
 #include "rtree-pool.inl"
 #include "compat/assert.hpp"
-#ifdef _MSC_VER
-#include "compat/unroll.hpp"
-#endif
 #include <mg/Functions.h>
 
 #ifdef __GNUC__
@@ -646,15 +643,6 @@ auto OverlappingBranches(const typename RTree<ELEMTYPE, MAXNODES>::Node& node,
     const auto min_x = hn::Set(d, rect.min().x()), min_y = hn::Set(d, rect.min().y());
     const auto max_x = hn::Set(d, rect.max().x()), max_y = hn::Set(d, rect.max().y());
     branch_mask disjoint_bits = 0;
-#ifdef _MSC_VER
-    unroll<MAXNODES / N>([&](auto i) HWY_ATTR {
-        const auto disjoint = hn::Or(hn::Or(hn::Gt(hn::LoadU(d, node.min_x + i * N), max_x),
-                                            hn::Gt(hn::LoadU(d, node.min_y + i * N), max_y)),
-                                     hn::Or(hn::Lt(hn::LoadU(d, node.max_x + i * N), min_x),
-                                            hn::Lt(hn::LoadU(d, node.max_y + i * N), min_y)));
-        disjoint_bits |= (branch_mask)((branch_mask)hn::BitsFromMask(d, disjoint) << (i * N));
-    });
-#else
     for (u32 i = 0; i < MAXNODES; i += N)
     {
         const auto disjoint = hn::Or(hn::Or(hn::Gt(hn::LoadU(d, node.min_x + i), max_x),
@@ -663,7 +651,6 @@ auto OverlappingBranches(const typename RTree<ELEMTYPE, MAXNODES>::Node& node,
                                             hn::Lt(hn::LoadU(d, node.max_y + i), min_y)));
         disjoint_bits |= (branch_mask)((branch_mask)hn::BitsFromMask(d, disjoint) << i);
     }
-#endif
     return (branch_mask)(~disjoint_bits & (branch_mask)(~u64{} >> (64 - MAXNODES)));
 #else
     branch_mask bits = 0;
@@ -689,15 +676,6 @@ auto ContainingBranches(const typename RTree<ELEMTYPE, MAXNODES>::Node& node,
     const auto min_x = hn::Set(d, rect.min().x()), min_y = hn::Set(d, rect.min().y());
     const auto max_x = hn::Set(d, rect.max().x()), max_y = hn::Set(d, rect.max().y());
     branch_mask outside_bits = 0;
-#ifdef _MSC_VER
-    unroll<MAXNODES / N>([&](auto i) HWY_ATTR {
-        const auto outside = hn::Or(hn::Or(hn::Gt(hn::LoadU(d, node.min_x + i * N), min_x),
-                                           hn::Gt(hn::LoadU(d, node.min_y + i * N), min_y)),
-                                    hn::Or(hn::Lt(hn::LoadU(d, node.max_x + i * N), max_x),
-                                           hn::Lt(hn::LoadU(d, node.max_y + i * N), max_y)));
-        outside_bits |= (branch_mask)((branch_mask)hn::BitsFromMask(d, outside) << (i * N));
-    });
-#else
     for (u32 i = 0; i < MAXNODES; i += N)
     {
         const auto outside = hn::Or(hn::Or(hn::Gt(hn::LoadU(d, node.min_x + i), min_x),
@@ -706,7 +684,6 @@ auto ContainingBranches(const typename RTree<ELEMTYPE, MAXNODES>::Node& node,
                                            hn::Lt(hn::LoadU(d, node.max_y + i), max_y)));
         outside_bits |= (branch_mask)((branch_mask)hn::BitsFromMask(d, outside) << i);
     }
-#endif
     return (branch_mask)(~outside_bits & (branch_mask)(~u64{} >> (64 - MAXNODES)));
 #else
     branch_mask bits = 0;

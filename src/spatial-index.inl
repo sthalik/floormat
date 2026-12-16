@@ -1,9 +1,6 @@
 #pragma once
 #include "spatial-index.h"
 #include "compat/assert.hpp"
-#ifdef _MSC_VER
-#include "compat/unroll.hpp"
-#endif
 #include <type_traits>
 #include <utility>
 #include <cr/Algorithms.h>
@@ -36,15 +33,6 @@ u32 OverlappingEntries(const entry_block<ELEMTYPE>& block, const Math::Range2D<E
     const auto min_x = hn::Set(d, rect.min().x()), min_y = hn::Set(d, rect.min().y());
     const auto max_x = hn::Set(d, rect.max().x()), max_y = hn::Set(d, rect.max().y());
     u32 disjoint_bits = 0;
-#ifdef _MSC_VER
-    unroll<capacity / N>([&](auto i) HWY_ATTR {
-        const auto disjoint = hn::Or(hn::Or(hn::Gt(hn::Load(d, block.min_x + i * N), max_x),
-                                            hn::Gt(hn::Load(d, block.min_y + i * N), max_y)),
-                                     hn::Or(hn::Lt(hn::Load(d, block.max_x + i * N), min_x),
-                                            hn::Lt(hn::Load(d, block.max_y + i * N), min_y)));
-        disjoint_bits |= (u32)hn::BitsFromMask(d, disjoint) << (i * N);
-    });
-#else
     for (u32 i = 0; i < capacity; i += N)
     {
         const auto disjoint = hn::Or(hn::Or(hn::Gt(hn::Load(d, block.min_x + i), max_x),
@@ -53,7 +41,6 @@ u32 OverlappingEntries(const entry_block<ELEMTYPE>& block, const Math::Range2D<E
                                             hn::Lt(hn::Load(d, block.max_y + i), min_y)));
         disjoint_bits |= (u32)hn::BitsFromMask(d, disjoint) << i;
     }
-#endif
     return ~disjoint_bits & ((1u << capacity) - 1);
 #else
     u32 bits = 0;

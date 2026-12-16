@@ -816,20 +816,15 @@ const detail::pool_state* memory_resource<Tag, Tunables>::pool_state() const noe
     return pool ? &pool->s : nullptr;
 }
 
-// Left to the compiler on MSVC, where forcing it wasn't benchmarked.
 template<typename T, typename Resource>
-#ifndef _MSC_VER
 [[fm_always_inline]]
-#endif
 void* allocator<T, Resource>::allocate() const noexcept requires (alignof(T) <= Resource::max_alignment)
 {
     return _resource->template allocate<sizeof(T), alignof(T), T>();
 }
 
 template<typename T, typename Resource>
-#ifndef _MSC_VER
 [[fm_always_inline]]
-#endif
 void allocator<T, Resource>::deallocate(void* p) const noexcept requires (alignof(T) <= Resource::max_alignment)
 {
     _resource->template deallocate<sizeof(T), alignof(T), T>(p);

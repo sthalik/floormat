@@ -91,7 +91,6 @@ constexpr slab::tunables without_guard_pages_or_superpages(slab::thread_model th
             .buffer_source = slab::buffer_source::slabs};
 }
 
-// MSVC 19.53 rejects a designated initializer naming a template parameter in an alias template's argument.
 template<slab::thread_model ThreadModel>
 using slab_resource = slab::memory_resource<bench_tag, without_guard_pages(ThreadModel)>;
 template<slab::thread_model ThreadModel>

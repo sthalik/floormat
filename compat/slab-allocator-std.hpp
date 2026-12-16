@@ -52,8 +52,6 @@ struct never_destroyed_resource
     template<typename T> static constexpr auto* resource = &Object.value;
 };
 
-// MSVC 19.53 doesn't treat &x.value and a constexpr variable holding &x.value as template-argument-equivalent.
-// Write Resource the same way at every use.
 template<typename T, auto Resource>
 class global_std_allocator
 {
@@ -92,11 +90,11 @@ template<typename T, typename Resource>
     resource->template deallocate<sizeof(T), alignof(T), T>(p);
 }
 
-// The object path is inlined only for a constant n of 1. MSVC has no __builtin_constant_p.
+// The object path is inlined only for a constant n of 1. cl has no __builtin_constant_p.
 template<typename T, typename Resource>
 [[fm_always_inline]] T* std_allocator<T, Resource>::allocate(usize n)
 {
-#ifdef _MSC_VER
+#if defined _MSC_VER && !defined __clang__
     return allocate_slow(n);
 #else
     if (__builtin_constant_p(n) && n == 1)
@@ -123,7 +121,7 @@ template<typename T, typename Resource>
 template<typename T, typename Resource>
 [[fm_always_inline]] void std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
 {
-#ifndef _MSC_VER
+#if !defined _MSC_VER || defined __clang__
     if (__builtin_constant_p(n) && n == 1)
         _resource->template deallocate<sizeof(T), alignof(T), T>(p);
     else

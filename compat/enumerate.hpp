@@ -5,7 +5,7 @@
 namespace floormat::detail::enumerate {
 
 // A sized range with operator[] ends its loop when the index reaches the size. Comparing an iterator with end
-// would keep a second induction variable, which MSVC never merges with the index and Clang sometimes doesn't.
+// would keep a second induction variable, which Clang doesn't always merge with the index.
 template<typename V>
 concept indexed = sized_range<V> && random_access_range<V>;
 
@@ -190,7 +190,6 @@ constexpr auto iterator<V>::operator++() noexcept -> iterator&
 template<typename V>
 constexpr bool iterator<V>::operator==(const end_type<V>& end) const noexcept
 {
-    // With ==, MSVC compares a copy of the index from before ++ with size - 1, which costs a mov at each step.
     if constexpr (ends_on_index<V>)
         return _e._index >= end.size;
     else

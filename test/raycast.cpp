@@ -761,14 +761,8 @@ void Test::test_raycast()
     {   // A ray along a box side makes the slab test compute 0 * inf = NaN, which
         // ray_aabb_intersection passes as min/max's second argument for Magnum to drop, so the
         // side counts as a hit. If only the on-side rays fail, the min/max arguments were swapped
-        // back, or raycast-loop.cpp lost -fno-finite-math-only. cl clamps 1/0 to 1e20, tilting
-        // the ray toward +x/+y, so its max sides miss.
+        // back, or raycast-loop.cpp lost -fno-finite-math-only.
         using namespace Raycast::detail;
-#if defined _MSC_VER && !defined __clang__
-        constexpr bool max_side = false;
-#else
-        constexpr bool max_side = true;
-#endif
         constexpr auto box = std::array<Vector2, 2>{{{-7, -13}, {11, 19}}};
         const auto check = [&](Vector2 origin, Vector2 dir, bool hit, float tmin) {
             auto inv = dir_inverse(dir);
@@ -783,12 +777,12 @@ void Test::test_raycast()
 
         fm_assert(check({-53, -13}, { 1,  0}, true,     46));
         fm_assert(check({ 41, -13}, {-1,  0}, true,     30));
-        fm_assert(check({-53,  19}, { 1,  0}, max_side, 46));
-        fm_assert(check({ 41,  19}, {-1,  0}, max_side, 30));
+        fm_assert(check({-53,  19}, { 1,  0}, true,     46));
+        fm_assert(check({ 41,  19}, {-1,  0}, true,     30));
         fm_assert(check({ -7, -54}, { 0,  1}, true,     41));
         fm_assert(check({ -7,  67}, { 0, -1}, true,     48));
-        fm_assert(check({ 11, -54}, { 0,  1}, max_side, 41));
-        fm_assert(check({ 11,  67}, { 0, -1}, max_side, 48));
+        fm_assert(check({ 11, -54}, { 0,  1}, true,     41));
+        fm_assert(check({ 11,  67}, { 0, -1}, true,     48));
     }
     {
         using namespace Raycast::detail;

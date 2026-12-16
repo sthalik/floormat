@@ -70,8 +70,6 @@ struct holder final : holder_base
 {
     F value;
     template<typename G> constexpr explicit holder(G&& g): value(std::forward<G>(g)) {}
-    // MSVC 19.52 can't constant-evaluate a defaulted one.
-    constexpr ~holder() noexcept {}
 };
 
 // Independent of the capacity, so that a target moves between capacities.

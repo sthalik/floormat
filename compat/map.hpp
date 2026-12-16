@@ -19,13 +19,6 @@ concept Tuple = requires {
 template<typename T> constexpr inline bool is_std_array = false;
 template<typename T, usize N> constexpr inline bool is_std_array<std::array<T, N>> = true;
 
-// MSVC keeps the stores that zero transform's default-constructed elements, though the loop overwrites each one.
-#if defined _MSC_VER && !defined __clang__
-constexpr inline bool transform_needs_trivial_ctor = true;
-#else
-constexpr inline bool transform_needs_trivial_ctor = false;
-#endif
-
 template<usize I, typename T>
 CORRADE_ALWAYS_INLINE
 constexpr decltype(auto) get_tuple_element(const T& tuple)
@@ -96,8 +89,7 @@ constexpr auto map(const F& fun, const A& array)
     static_assert(sizeof(result));
     static_assert(static_array_size<out> == traits::size, "output container has the wrong size");
     if constexpr (detail::map::is_std_array<out> && traits::size > 0 && std::is_default_constructible_v<out> &&
-                  std::is_move_assignable_v<out> &&
-                  (!detail::map::transform_needs_trivial_ctor || std::is_trivially_default_constructible_v<out>))
+                  std::is_move_assignable_v<out>)
         return detail::map::transform<out>(fun, array);
     else
         return detail::map::map0<out>(fun, array, std::make_index_sequence<traits::size>{});

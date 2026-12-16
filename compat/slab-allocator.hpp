@@ -437,7 +437,7 @@ public:
                   "include compat/slab-allocator.inl before instantiating slab::memory_resource");
 
     static constexpr slab::tunables tunables = Tunables;
-    // MSVC 19.53 rejects alignments above 8192 in alignas and __builtin_assume_aligned() (C2345).
+    // Clang and MSVC reject alignas above 8192 on Windows.
     static constexpr usize max_alignment = 8192;
     // Arrays of at most two pagemap entries then go to slabs. Each entry records only one extent start, so extents
     // must be at least an entry long. In Debug, store_array_extent_size() needs arrays over two entries.

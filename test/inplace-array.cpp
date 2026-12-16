@@ -205,16 +205,8 @@ constexpr bool test_members()
         })) == 11);
         fm_assert(has_values(a, {2, 3, 5, 7, 11}) && make.has_live_count(6));
 
-#ifdef _MSC_VER
-        // MSVC 19.53 destroys make(13)'s temporary at the end of the block in constant evaluation.
-        // Declaring p and then assigning to it avoids that too.
-        {
-#endif
         const Optional<T&> p = a.try_push_back(make(13));
         fm_assert(p && &*p == a.end() - 1 && value_of(*p) == 13 && a.size() == 6);
-#ifdef _MSC_VER
-        }
-#endif
         fm_assert(!a.try_push_back(make(17)) && !a.try_push_back(two));
         fm_assert(!make.call_with_ctor_args(19, [&](auto&&... args) { return a.try_emplace_back(args...); }));
         fm_assert(has_values(a, {2, 3, 5, 7, 11, 13}) && make.has_live_count(7));

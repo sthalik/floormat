@@ -108,11 +108,8 @@ constexpr bool test_minmax_nan()
     constexpr auto nan = limits<float>::quiet_nan;
     fm_assert(Math::min({nan, 1.f, -3.f}) == -3.f);
     fm_assert(Math::max({nan, 1.f, -3.f}) == 1.f);
-    // cl's constant evaluator treats both nan < x and x < nan as true
-#if !defined CORRADE_TARGET_MSVC || defined CORRADE_TARGET_CLANG_CL
     fm_assert(Math::min({1.f, nan, -3.f}) == -3.f);
     fm_assert(Math::max({1.f, nan, -3.f}) == 1.f);
-#endif
     fm_assert(Math::isNan(Math::min({nan, nan})));
 
     return true;

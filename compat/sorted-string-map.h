@@ -136,7 +136,6 @@ public:
         iterator& operator+=(difference_type n) noexcept;
         iterator& operator-=(difference_type n) noexcept;
         iterator operator+(difference_type n) const noexcept;
-        // MSVC 19.53 ignores [namespace.udecl]/11 when the hiding member is declared before the using-declaration.
         using const_iterator::operator-;
         iterator operator-(difference_type n) const noexcept;
     };

@@ -20,8 +20,6 @@ private:
     static constexpr CORRADE_ALWAYS_INLINE decltype(auto) invoke_member(M C::* f, T&& t, Args&&... args);
 };
 
-// MSVC 19.52 can't constant-evaluate a write through `call().*f`, so the object comes in as a
-// parameter.
 template<typename M, typename C, typename O, typename... Args>
 constexpr decltype(auto) invoke_fn::invoke_member_of(M C::* f, O&& object, Args&&... args)
 {

@@ -43,7 +43,7 @@ struct aabb_result
 };
 
 // Defined in raycast-loop.cpp, which GCC and Clang compile without -ffinite-math-only, so a zero component gives
-// ±inf there. Under cl it gives ±1e20.
+// ±inf there.
 Vector2 dir_inverse(Vector2 dir);
 std::array<u8, 2> ray_aabb_signs(Vector2 ray_dir_inv_norm);
 aabb_result ray_aabb_intersection(Vector2 ray_origin, Vector2 ray_dir_inv_norm,
