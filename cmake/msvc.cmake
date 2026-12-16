@@ -107,8 +107,7 @@ if(CMAKE_C_COMPILER MATCHES "clang-cl(\\.exe)?$" OR CMAKE_CXX_COMPILER MATCHES "
 else()
     add_link_options(-cgthreads:$ENV{NUMBER_OF_PROCESSORS})
     set(_CFLAGS "-diagnostics:caret -Zc:static_assert- -Zc:checkGwOdr -Zc:referenceBinding -Zc:strictStrings -Zc:rvalueCast -wd4117 -Zf -Zo -bigobj -cgthreads1 -vd0")
-    # constexpr <cmath>. Also drops M_PI and M_E from <math.h>, so use std::numbers.
-    set(_CXXFLAGS "${_CFLAGS} -Zc:cmath")
+    set(_CXXFLAGS "${_CFLAGS}")
     set(_CFLAGS_RELEASE "-O2 -Oit -Oy -Ox -Ob3 -fp:fast -GS- -GF -GL -Gw -Gy")
     set(_CFLAGS_DEBUG "-Od -guard:cf -RTCsu")
     set(_LDFLAGS_RELEASE "-OPT:REF,ICF=10 -LTCG:INCREMENTAL -DEBUG:FULL")
