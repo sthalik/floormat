@@ -8,7 +8,7 @@ on:
 
 env:
   BUILD_TYPE: Debug
-  LLDB_VERSION: 23.1.3
+  LLVM_VERSION: 23.1.3
   # Without a session bus address, libdbus tries to autolaunch one and leaks a buffer when that fails.
   DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
 
@@ -36,10 +36,10 @@ jobs:
           cmake: /usr/bin/env CC="$(brew --prefix llvm)/bin/clang" CXX="$(brew --prefix llvm)/bin/clang++" cmake
         - os: windows-2025-vs2026
           cmake: .\.github\workflows\build-windows.bat cmake
-          toolchain: cmake/msvc.cmake
+          toolchain: cmake/clang-cl.cmake
         - os: windows-11-vs2026-arm
           cmake: .\.github\workflows\build-windows.bat cmake
-          toolchain: cmake/msvc.cmake
+          toolchain: cmake/clang-cl.cmake
 
     steps:
     - name: Install git
@@ -81,6 +81,24 @@ jobs:
         if ($process.ExitCode -notin 0, 3010) {
           throw "MSVC tools installation failed: $($process.ExitCode)"
         }
+      if: runner.os == 'Windows'
+
+    # The image has its own LLVM in Program Files. An administrative install only unpacks the files.
+    - name: Install LLVM
+      run: |
+        $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'woa64' } else { 'win64' }
+        $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/LLVM-$env:LLVM_VERSION-$arch.msi"
+        $msi = "$env:RUNNER_TEMP\llvm.msi"
+        $dir = "$env:RUNNER_TEMP\llvm"
+        Invoke-WebRequest -Uri $url -OutFile $msi -MaximumRetryCount 3
+        $process = Start-Process -FilePath msiexec.exe -ArgumentList '/a', "`"$msi`"", '/qn', "TARGETDIR=`"$dir`"" -Wait -PassThru
+        if ($process.ExitCode -ne 0) {
+          throw "LLVM extraction failed: $($process.ExitCode)"
+        }
+        Remove-Item $msi
+        $bin = (Get-ChildItem $dir -Recurse -Filter clang-cl.exe | Select-Object -First 1).DirectoryName -replace '\\', '/'
+        "LLVM_BIN=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        & "$bin/clang-cl.exe" --version
       if: runner.os == 'Windows'
 
     - name: Install opencv (Windows x64)
@@ -158,33 +176,6 @@ jobs:
         python-version: 3.x
       if: ${{ !cancelled() && runner.os == 'Windows' }}
 
-    - name: Cache lldb
-      id: lldb-cache
-      uses: actions/cache@v4
-      with:
-        path: build/lldb
-        key: lldb-v3-${{ env.LLDB_VERSION }}-${{ runner.arch }}
-      if: ${{ !cancelled() && runner.os == 'Windows' }}
-
-    # The release tarballs have no lldb, only the MSIs do. lldb looks for its Python package
-    # in ../lib/site-packages from liblldb.dll. native/_lldb.pyd is a 112 MB copy of
-    # liblldb.dll, unused because lldb imports its built-in _lldb first.
-    - name: Download lldb
-      run: |
-        case "$RUNNER_ARCH" in ARM64) arch=woa64 ;; *) arch=win64 ;; esac
-        curl -fsSL --retry 3 -o build/llvm.msi "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLDB_VERSION/LLVM-$LLDB_VERSION-$arch.msi"
-        7z e -y -obuild/lldb build/llvm.msi CM_FP_bin.liblldb.dll CM_FP_bin.lldb.exe 'CM_FP_lib.site_packages.lldb.*.py'
-        rm build/llvm.msi
-        cd build/lldb
-        # The MSI's names are the install paths with dots for slashes.
-        for f in CM_FP_*; do
-            p=$(echo "${f#CM_FP_}" | sed 's/\.\([a-z]*\)$/@\1/; s/\./\//g; s/@/./; s/site_packages/site-packages/')
-            mkdir -p "$(dirname "$p")"
-            mv "$f" "$p"
-        done
-      shell: bash
-      if: ${{ !cancelled() && runner.os == 'Windows' && steps.lldb-cache.outputs.cache-hit != 'true' }}
-
     - name: Test without a GL context
       run: |
         cd build/install
@@ -193,7 +184,7 @@ jobs:
         export LLDB_USE_LLDB_SERVER=0
         # A process started by a debugger otherwise gets the slow NT debug heap.
         export _NO_DEBUG_HEAP=1
-        ../lldb/bin/lldb.exe --batch -o "command script import ../../.github/lldbscript.py" -- bin/floormat-test.exe --no-gl 2>&1 </dev/null | tr -d '\r'
+        "$LLVM_BIN/lldb.exe" --batch -o "command script import ../../.github/lldbscript.py" -- bin/floormat-test.exe --no-gl 2>&1 </dev/null | tr -d '\r'
       shell: bash
       timeout-minutes: 60
       if: ${{ !cancelled() && runner.os == 'Windows' }}
@@ -216,9 +207,9 @@ jobs:
       timeout-minutes: 60
       if: ${{ !cancelled() && runner.os == 'Linux' }}
 
-    - name: Test the mutex/condvar fallback of atomic_wait with MSVC
+    - name: Test the mutex/condvar fallback of atomic_wait with clang-cl
       run: |
-        .\.github\workflows\build-windows.bat cmake -G Ninja -S . -B build/test-atomic --toolchain ${{github.workspace}}/cmake/msvc.cmake -DCMAKE_BUILD_TYPE=Release -DFLOORMAT_NO_USERCONFIG=1 -DFLAGS_CXX=-DFM_NO_PLATFORM_ATOMIC_WAIT -DFLAGS_LD=-ignore:4099 &&.\.github\workflows\build-windows.bat cmake --build build/test-atomic --target floormat-test-atomic && build\test-atomic\Release\bin\floormat-test-atomic.exe
+        .\.github\workflows\build-windows.bat cmake -G Ninja -S . -B build/test-atomic --toolchain ${{github.workspace}}/cmake/clang-cl.cmake -DCMAKE_BUILD_TYPE=Release -DFLOORMAT_NO_USERCONFIG=1 -DFLAGS_CXX=-DFM_NO_PLATFORM_ATOMIC_WAIT -DFLAGS_LD=-ignore:4099 &&.\.github\workflows\build-windows.bat cmake --build build/test-atomic --target floormat-test-atomic && build\test-atomic\Release\bin\floormat-test-atomic.exe
       timeout-minutes: 60
       if: ${{ !cancelled() && runner.os == 'Windows' && runner.arch == 'ARM64' }}
 
