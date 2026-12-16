@@ -1932,16 +1932,19 @@ void test_cover_script_flanked(point hidden, point peek)
 
 // As test_cover_script_flanked, with the threat north of the wall, where nothing in the chunk hides the npc. The
 // npc walks at once to a spot over 3 tiles farther from the threat.
-void test_cover_script_flanked_retreat(point peek)
+void test_cover_script_flanked_retreat(point peek, u8 npc_z_offset = 0, u8 threat_z_offset = 0)
 {
-    cover_scene s;
+    cover_scene s{point{ch, {12, 8}, {}, threat_z_offset}};
+    auto i = s.npc->index();
+    s.npc->teleport_to(i, point::from_coord(s.npc->coord, s.npc->offset, npc_z_offset), rotation_COUNT);
+    peek = point::from_coord(peek.coord(), peek.offset(), npc_z_offset);
     s.step_until(peek);
     for (auto k = 0u; k < s.fps/2; k++)
         s.step();
     const auto t0 = s.status();
     fm_assert(t0.st == state::exposed);
 
-    const point threat_pos{ch, {7, 1}, {}};
+    const point threat_pos{ch, {7, 1}, {}, threat_z_offset};
     s.move_threat(threat_pos);
     const auto& c0 = *t0.cover;
     fm_assert(s.seen_from(threat_pos, c0.pos));
@@ -1952,6 +1955,7 @@ void test_cover_script_flanked_retreat(point peek)
     fm_assert_equal(t0.counters.num_searches + 1, s.status().counters.num_searches);
     const auto dist = [&](point p) { return std::sqrt((double)point::distance_squared(p, threat_pos)); };
     fm_assert(dist(s.npc->position()) - dist(peek) > 3*tile_size_xy);
+    fm_assert(s.npc->z_offset == npc_z_offset);
 }
 
 // Adds three blockers north, east and south of the cover behind cover_scene's wall's east face, and
@@ -5067,6 +5071,7 @@ void Test::test_cover_point2()
     test_cover_script_hold_follows_orders(hidden, c0.peek);
     test_cover_script_missed_updates(hidden, c0.peek);
     test_cover_script_flanked_retreat(c0.peek);
+    test_cover_script_flanked_retreat(c0.peek, 37, 101);
     test_cover_script_flanked_searches_from_retreat_end(c0.peek);
     test_cover_script_seek_no_path();
     test_cover_script_no_path_ties();
