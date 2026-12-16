@@ -87,6 +87,7 @@ function(fm-userconfig-src)
         -Wswitch-enum -Wlarger-than=8192
         -Wlogical-op
         -Wunsafe-loop-optimizations
+        -Wconversion
         #-fconcepts-diagnostics-depth=2
     )
     #add_compile_options(-Wuseless-cast)

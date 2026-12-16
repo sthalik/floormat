@@ -24,7 +24,6 @@ function(fm-userconfig-src)
         -Wno-switch-enum
         -Wno-covered-switch-default
         -Wno-old-style-cast
-        -Wno-implicit-int-float-conversion
         -Wno-shadow-field-in-constructor
         -Wno-shadow-field
         -Wno-shadow

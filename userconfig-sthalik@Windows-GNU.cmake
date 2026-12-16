@@ -127,6 +127,7 @@ function(fm-userconfig-src)
         -Wctor-dtor-privacy -Wno-error=ctor-dtor-privacy
         -Winvalid-constexpr -Winvalid-imported-macros
         -Woverloaded-virtual
+        -Wconversion
         #-Wnrvo
         #-fconcepts-diagnostics-depth=2
     )
@@ -147,6 +148,7 @@ function(fm-userconfig-src)
         -Werror
         $<$<CONFIG:Debug>:-Wno-error=maybe-uninitialized>
         -Wno-error=float-equal
+        -Wno-error=conversion
         -Wno-error=unused-parameter
         -Wno-error=unused-variable
         -Wno-error=unused-function

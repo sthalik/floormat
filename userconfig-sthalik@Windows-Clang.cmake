@@ -389,7 +389,6 @@ function(fm-userconfig-src)
         -Wno-switch-enum
         -Wno-covered-switch-default
         -Wno-old-style-cast
-        -Wno-implicit-int-float-conversion
         -Wno-shadow-field-in-constructor
         -Wno-shadow-field
         -Wno-shadow
@@ -415,6 +414,7 @@ function(fm-userconfig-src)
     add_compile_options(
         -Werror
         -Wno-error=float-equal          
+        -Wno-error=implicit-int-float-conversion
         -Wno-error=unused-parameter
         -Wno-error=unused-private-field
         -Wno-error=unused-variable
