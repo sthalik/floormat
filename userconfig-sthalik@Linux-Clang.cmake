@@ -70,7 +70,40 @@ function(fm-userconfig-external)
 endfunction()
 
 function(fm-userconfig-src)
-    add_compile_options(-Wall -Wextra)
+    add_compile_options(-Wall -Wextra -Wpedantic -Wno-old-style-cast -Wno-padded -Weverything)
+    add_compile_options(
+        -Wno-c++98-compat
+        -Wno-c++20-compat
+        -Wno-c++98-compat-pedantic
+        -Wno-logical-op-parentheses
+        -Wno-undefined-func-template
+        -Wno-switch-enum
+        -Wno-covered-switch-default
+        -Wno-old-style-cast
+        -Wno-shadow-field-in-constructor
+        -Wno-shadow-field
+        -Wno-shadow
+        -Wno-ctad-maybe-unsupported
+        -Wno-documentation-unknown-command
+        -Wno-documentation
+        -Wno-reserved-identifier
+        -Wno-zero-length-array
+        -Wno-unsafe-buffer-usage
+        -Wno-bitwise-op-parentheses
+        -Wno-weak-vtables
+        -Wno-c99-compat
+        -Wno-switch-default
+        -Wno-lifetime-safety-cross-tu-suggestions
+        -Wno-lifetime-safety-intra-tu-suggestions
+        -Wno-global-constructors
+        -Wno-exit-time-destructors
+    )
+    if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 24)
+        add_compile_options(
+            -Wno-lifetime-safety-experimental-field-origin-escape
+            -Wno-lifetime-safety-experimental-invalidation
+        )
+    endif()
     add_compile_definitions("$<$<NOT:$<CONFIG:Debug>>:FM_NO_DEBUG3>")
 endfunction()
 
