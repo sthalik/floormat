@@ -96,13 +96,24 @@ if("${CMAKE_MSVC_DEBUG_INFORMATION_FORMAT}" STREQUAL "")
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "ProgramDatabase" CACHE STRING "")
 endif()
 
-add_link_options(-cgthreads:$ENV{NUMBER_OF_PROCESSORS})
-
-set(_CFLAGS "-diagnostics:caret -Zc:static_assert- -Zc:checkGwOdr -Zc:referenceBinding -Zc:strictStrings -Zc:rvalueCast -wd4117 -Zf -Zo -bigobj -cgthreads1 -vd0")
-# constexpr <cmath>. Also drops M_PI and M_E from <math.h>, so use std::numbers.
-set(_CXXFLAGS "${_CFLAGS} -Zc:cmath")
-set(_CFLAGS_RELEASE "-O2 -Oit -Oy -Ox -Ob3 -fp:fast -GS- -GF -GL -Gw -Gy")
-set(_CFLAGS_DEBUG "-Od -guard:cf -RTCsu")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_C_COMPILER CMAKE_CXX_COMPILER)
+if(CMAKE_C_COMPILER MATCHES "clang-cl(\\.exe)?$" OR CMAKE_CXX_COMPILER MATCHES "clang-cl(\\.exe)?$")
+    set(_CFLAGS "-diagnostics:caret -Zc:strictStrings -Zc:rvalueCast -wd4117 -Zo -bigobj -vd0")
+    set(_CXXFLAGS "${_CFLAGS}")
+    set(_CFLAGS_RELEASE "-O2 -fp:fast -GS- -GF -Gw -Gy -flto=full")
+    set(_CFLAGS_DEBUG "-Od -guard:cf")
+    set(_LDFLAGS_RELEASE "-OPT:REF,ICF -DEBUG:FULL")
+    set(_LDFLAGS_STATIC_RELEASE "")
+else()
+    add_link_options(-cgthreads:$ENV{NUMBER_OF_PROCESSORS})
+    set(_CFLAGS "-diagnostics:caret -Zc:static_assert- -Zc:checkGwOdr -Zc:referenceBinding -Zc:strictStrings -Zc:rvalueCast -wd4117 -Zf -Zo -bigobj -cgthreads1 -vd0")
+    # constexpr <cmath>. Also drops M_PI and M_E from <math.h>, so use std::numbers.
+    set(_CXXFLAGS "${_CFLAGS} -Zc:cmath")
+    set(_CFLAGS_RELEASE "-O2 -Oit -Oy -Ox -Ob3 -fp:fast -GS- -GF -GL -Gw -Gy")
+    set(_CFLAGS_DEBUG "-Od -guard:cf -RTCsu")
+    set(_LDFLAGS_RELEASE "-OPT:REF,ICF=10 -LTCG:INCREMENTAL -DEBUG:FULL")
+    set(_LDFLAGS_STATIC_RELEASE "-LTCG:INCREMENTAL")
+endif()
 if(NOT "${floormat-simd}" STREQUAL "")
     set(_CFLAGS_RELEASE "${_CFLAGS_RELEASE} -arch:${floormat-simd}")
     set(_CFLAGS_DEBUG "${_CFLAGS_DEBUG} -arch:${floormat-simd}")
@@ -111,11 +122,8 @@ set(_CXXFLAGS_RELEASE "${_CFLAGS_RELEASE}")
 set(_CXXFLAGS_DEBUG "${_CFLAGS_DEBUG}")
 
 set(_LDFLAGS "-WX")
-set(_LDFLAGS_RELEASE "-OPT:REF,ICF=10 -LTCG:INCREMENTAL -DEBUG:FULL")
 set(_LDFLAGS_DEBUG "-DEBUG:FULL")
-
 set(_LDFLAGS_STATIC "-WX")
-set(_LDFLAGS_STATIC_RELEASE "-LTCG:INCREMENTAL")
 set(_LDFLAGS_STATIC_DEBUG "")
 
 # Platform/Windows-MSVC.cmake would make an unset build type Debug.

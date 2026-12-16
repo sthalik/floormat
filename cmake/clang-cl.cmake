@@ -1,0 +1,7 @@
+if(NOT CMAKE_C_COMPILER)
+    set(CMAKE_C_COMPILER clang-cl)
+endif()
+if(NOT CMAKE_CXX_COMPILER)
+    set(CMAKE_CXX_COMPILER clang-cl)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/msvc.cmake")
