@@ -95,22 +95,23 @@ template<typename T> void wake(const volatile T* p, int count) noexcept
     if (!atomic_load(waiters_for(p), memory_order::relaxed))
         return;
 #endif
+// -Wunused-macros in Clang 23.1 and GCC 16.2 doesn't count #elifdef as a use of its macro.
 #if defined FM_WAIT_WIN32
     if (count == 1)
         WakeByAddressSingle(addr(p));
     else
         WakeByAddressAll(addr(p));
-#elifdef FM_WAIT_FUTEX
+#elif defined FM_WAIT_FUTEX
     long ret = syscall(SYS_futex, addr(p), FUTEX_WAKE_PRIVATE, count);
     (void)ret;
     fm_debug3_assert(ret >= 0);
-#elifdef FM_WAIT_UMTX
+#elif defined FM_WAIT_UMTX
     // The 8-byte wait is UMTX_OP_WAIT, which keys a VM_INHERIT_SHARE mapping as shared and any other
     // mapping like the private ops. UMTX_OP_WAKE matches it in both cases.
     int ret = _umtx_op(addr(p), sizeof(T) == 4 ? UMTX_OP_WAKE_PRIVATE : UMTX_OP_WAKE, (u_long)count, nullptr, nullptr);
     (void)ret;
     fm_debug3_assert(ret == 0);
-#elifdef FM_WAIT_OS_SYNC
+#elif defined FM_WAIT_OS_SYNC
     int ret = count == 1 ? os_sync_wake_by_address_any(addr(p), sizeof(T), OS_SYNC_WAKE_BY_ADDRESS_NONE)
                          : os_sync_wake_by_address_all(addr(p), sizeof(T), OS_SYNC_WAKE_BY_ADDRESS_NONE);
     (void)ret;
@@ -142,11 +143,11 @@ template<atomic_wait_type T> void atomic_wait(const volatile T* p, std::type_ide
         BOOL ret = WaitOnAddress(const_cast<volatile T*>(p), &old, sizeof(T), INFINITE);
         (void)ret;
         fm_debug3_assert(ret);
-#elifdef FM_WAIT_FUTEX
+#elif defined FM_WAIT_FUTEX
         long ret = syscall(SYS_futex, addr(p), FUTEX_WAIT_PRIVATE, (long)(u32)old, nullptr);
         (void)ret;
         fm_debug3_assert(ret == 0 || errno == EAGAIN || errno == EINTR);
-#elifdef FM_WAIT_UMTX
+#elif defined FM_WAIT_UMTX
         // The kernel zero-extends the u_int it reads, so a sign-extended `old` would never match.
         int ret;
         if constexpr (sizeof(T) == 4)
@@ -155,7 +156,7 @@ template<atomic_wait_type T> void atomic_wait(const volatile T* p, std::type_ide
             ret = _umtx_op(addr(p), UMTX_OP_WAIT, (u_long)old, nullptr, nullptr);
         (void)ret;
         fm_debug3_assert(ret == 0 || errno == EINTR);
-#elifdef FM_WAIT_OS_SYNC
+#elif defined FM_WAIT_OS_SYNC
         // EFAULT can be transient, under memory pressure.
         int ret = os_sync_wait_on_address(addr(p), (u64)(std::make_unsigned_t<T>)old, sizeof(T), OS_SYNC_WAIT_ON_ADDRESS_NONE);
         (void)ret;
