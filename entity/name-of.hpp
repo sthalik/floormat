@@ -66,7 +66,7 @@ static constexpr auto _fm_internal_type_name_of() // NOLINT(bugprone-reserved-id
 #ifdef _WIN32
         strip_prefix(s, "__cdecl "_s);
 #endif
-#ifdef _MSC_VER
+#if defined _MSC_VER && !defined __clang__
         if (strip_prefix(s, "_fm_internal_type_name_of<"_s))
         {
             strip_prefix(s, "struct "_s) || strip_prefix(s, "class "_s);
@@ -102,7 +102,7 @@ static constexpr auto _fm_internal_enumerator_name_of() // NOLINT(bugprone-reser
     return s;
 #endif
 
-#ifdef _MSC_VER
+#if defined _MSC_VER && !defined __clang__
     bool ret = strip_prefix(s, "auto __cdecl _fm_internal_enumerator_name_of<"_s) && strip_suffix(s, ">(void)"_s);
 #elifdef __clang__
     bool ret = strip_prefix(s, "auto _fm_internal_enumerator_name_of() [value = "_s) && strip_suffix(s, "]"_s);
