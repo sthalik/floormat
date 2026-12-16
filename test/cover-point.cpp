@@ -109,6 +109,7 @@ bptr<critter> add_critter(world& w, point pos, Vector2ui size = body)
     p.name = "npc"_s;
     p.bbox_size = Vector2ub(size);
     p.offset = pos.offset();
+    p.z_offset = pos.z_offset();
     return w.make_object<critter>(w.make_id(), pos.coord(), move(p));
 }
 
@@ -805,16 +806,16 @@ void step_critter(world& w, const bptr<critter>& c, Ns dt)
 // The npc walks behind the wall, stays hidden for 2 s, then peeks along the wall the least that
 // lets a ray from the threat reach its gun. It stays out 2 s and walks back to the same spot, with
 // another critter at other_pos throughout.
-cover_cycle test_cover_script(const Optional<point>& other_pos = {})
+cover_cycle test_cover_script(const Optional<point>& other_pos = {}, u8 npc_z_offset = 0, u8 threat_z_offset = 0)
 {
     auto w = world();
     add_ground(w);
     add_blocker(w, {7, 8}, {16, 96});
     rebuild(w);
 
-    const point threat_pos{ch, {12, 8}, {}};
+    const point threat_pos{ch, {12, 8}, {}, threat_z_offset};
     const auto threat = add_critter(w, threat_pos);
-    auto npc = add_critter(w, point{ch, {4, 8}, {}});
+    auto npc = add_critter(w, point{ch, {4, 8}, {}, npc_z_offset});
     const auto other = other_pos ? add_critter(w, *other_pos) : bptr<critter>{};
     w.init_scripts();
     auto A = astar{};
@@ -833,6 +834,7 @@ cover_cycle test_cover_script(const Optional<point>& other_pos = {})
     {
         fm_assert(frames < 60*fps);
         step_critter(w, npc, frame);
+        fm_assert(npc->z_offset == npc_z_offset);
         if (npc->position() == last)
         {
             if (++still == fps && rests.isEmpty())
@@ -5150,6 +5152,9 @@ void Test::test_cover_point4()
     test_cover_script_peeks_from_corner();
     test_cover_script_faces_threat();
     test_cover_script(hidden);
+    const auto raised = test_cover_script({}, 37, 101);
+    fm_assert(point::is_equal_ignoring_z_offset(raised.hidden, hidden) && raised.hidden.z_offset() == 37);
+    fm_assert(point::is_equal_ignoring_z_offset(raised.peek, peek) && raised.peek.z_offset() == 37);
     // 1 px past the hidden body on the side it peeked from, so only the other side is left
     const auto side = Vector2i{0, Vector3i(peek).y() > Vector3i(hidden).y() ? 1 : -1};
     const auto c = test_cover_script(hidden + side*((int)body.y() + 1));
