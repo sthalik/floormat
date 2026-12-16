@@ -185,11 +185,11 @@ struct slab_free_bitmap
     // In 16-byte units from the arena's base, or (u32)-1 after the slab went back to the arena.
     u32 first_buffer_offset;
     u32 num_allocated_buffers;
-    // allocate() increments this copy of slab_deallocation_bitmap::num_allocations. Loading that one misses the
-    // cache while deallocate() calls on other threads write its line.
-    u32 num_allocations;
     alignas(8) u64 summary;
     u64 words[NumWords];
+    // allocate() increments this copy of slab_deallocation_bitmap::num_allocations, whose line other threads'
+    // deallocate() calls write. Placed before summary, it made Slab_Pairs 20% slower on an i5-7600.
+    u32 num_allocations;
 };
 
 template<>
