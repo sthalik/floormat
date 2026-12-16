@@ -7,6 +7,7 @@
 #include "src/critter.hpp"
 #include "src/light.hpp"
 #include "src/hole.hpp"
+#include "src/point.inl"
 #include "inspect.hpp"
 #include "loader/loader.hpp"
 #include <concepts>
@@ -90,9 +91,21 @@ struct entity_accessors<object, inspect_intent_t> {
                     x.move_to((tile - Vector2i{x.coord.local()}) * Vector2i{tile_size_xy});
                 },
             },
-            E::type<Vector2i>::field{"offset"_s,
-                [](const object& x) { return Vector2i(x.offset); }, // todo return Vector2b
-                [](object& x, Vector2i value) { x.move_to(value - Vector2i(x.offset)); },
+            E::type<Vector3i>::field{"offset"_s,
+                [](const object& x) { return Vector3i{Vector2i(x.offset), (i32)x.z_offset}; },
+                [](object& x, Vector3i value) {
+                    if (value.xy() != Vector2i(x.offset))
+                        x.move_to(value.xy() - Vector2i(x.offset));
+                    const auto pos = x.position();
+                    const auto z0 = Vector3i(pos).z();
+                    const auto z = Math::clamp(z0 + value.z() - (i32)x.z_offset,
+                                               most_negative_point_z, most_positive_point_z + tile_size_z - 1);
+                    if (z != z0)
+                    {
+                        auto i = x.index();
+                        x.teleport_to(i, point::normalize_coords(pos, Vector3i{0, 0, z - z0}), x.r);
+                    }
+                },
             },
             E::type<pass_mode>::field{"pass-mode"_s,
                 &object::pass,
