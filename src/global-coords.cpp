@@ -1,7 +1,6 @@
 #include "global-coords.hpp"
 #include "point.inl"
 #include "compat/debug.hpp"
-#include "compat/hash.hpp"
 #include "compat/stl/algorithm/sort.hpp"
 #include <array>
 
@@ -18,19 +17,6 @@ Debug& operator<<(Debug& dbg, const chunk_coords_& c)
         return dbg << cat("chunk{", c.x, ",", c.y, ",", c.z, "}");
     else
         return dbg << cat("chunk{", c.x, ",", c.y, "}");
-}
-
-usize chunk_coords_::hash() const noexcept
-{
-    i16 buf[3] = { x, y, (i16)z, };
-    static_assert(sizeof buf == 6);
-    return hash_buf(buf, sizeof buf);
-}
-
-usize global_coords::hash() const noexcept
-{
-    static_assert(sizeof *this == 8);
-    return hash_buf(this, sizeof *this);
 }
 
 namespace {
@@ -102,7 +88,5 @@ constexpr bool test_comparison1()
 static_assert(test_comparison1());
 
 } // namespace
-
-usize Hash::chunk_coord_hasher::operator()(chunk_coords_ coord) noexcept { return coord.hash(); }
 
 } // namespace floormat

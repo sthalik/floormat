@@ -1,27 +1,12 @@
 #include "app.hpp"
 #include "compat/hash.hpp"
 #include "compat/array-size.hpp"
-#include "compat/bitset.hpp"
-#include "compat/debug.hpp"
 #include "compat/zip.hpp"
-#include "src/global-coords.hpp"
-#include "src/world.hpp"
 #include <cr/StringView.h>
-#include <cr/Pointer.h>
-#include <mg/Functions.h>
-
-#ifdef __GNUG__
-#pragma GCC diagnostic ignored "-Wunused-macros"
-#endif
-
-//#define FM_TEST_DEBUG_PRINT
-//#define FM_TEST_DEBUG_VERBOSE
 
 namespace floormat {
 
 namespace {
-
-bool first = true;
 
 void test_simple()
 {
@@ -45,114 +30,11 @@ void test_simple()
         }
 }
 
-template<i16 CoordMax, i8 ZMax, u32 MaxCollisions>
-[[nodiscard]] bool test_collisions(const char* name)
-{
-    constexpr usize Iters = (CoordMax*2 + 1)*(CoordMax*2 + 1)*(1+ZMax); // NOLINT(*-implicit-widening-of-multiplication-result)
-    static constexpr usize BucketCount = Math::max(4096uz, usize(Math::ceil(Iters / 0.2f)));
-    u32 num_collisions = 0, iters = 0;
-    auto seen_ = Pointer<bitset<BucketCount>>{InPlace};
-    auto& seen = *seen_;
-
-    for (i16 j = -CoordMax; j <= CoordMax; j++)
-        for (i16 i = -CoordMax; i <= CoordMax; i++)
-            for (i8 k = 0; k <= ZMax; k++)
-            {
-                auto p = global_coords{i, j, k};
-                auto h = p.hash();
-                h %= BucketCount;
-                auto ref = seen[h];
-                if (ref) [[unlikely]]
-                    ++num_collisions;
-                else
-                    ref = true;
-                (void)ref;
-                iters++;
-            }
-
-    fm_assert_equal(Iters, iters);
-
-    constexpr auto print = [](Debug::Color c, StringView status, StringView name, StringView op,
-                              u32 num_collisions, u32 iters)
-    {
-        if (first)
-        {
-            DBG << "";
-        }
-        first = false;
-        DBG << Debug::color(c) << status << Debug::resetColor << nospace(":")
-            << cat(name, "\t", num_collisions, "\t", op, "\t", MaxCollisions,
-                   "\t\t(iters:", iters, " buckets:", BucketCount, ")");
-    };
-
-#define FM_FAIL fm_abort("test/hash: too many collisions")
-#ifdef FM_TEST_DEBUG_PRINT
-#define FM_MAYBE_FAIL void()
-#else
-#define FM_MAYBE_FAIL FM_MAYBE_FAIL_
-#endif
-#define FM_MAYBE_FAIL_ do { if (!success) { DBG << ""; FM_FAIL; } } while (false)
-
-    if (num_collisions > MaxCollisions)
-    {
-        print(Debug::Color::Magenta, "fail", name, "!",  num_collisions, iters);
-#ifdef FM_TEST_DEBUG_PRINT
-        return false;
-#else
-        FM_FAIL;
-#endif
-    }
-    else if (num_collisions < MaxCollisions)
-    {
-#if defined FM_TEST_DEBUG_PRINT && defined FM_TEST_DEBUG_VERBOSE
-        print(Debug::Color::Cyan, "pass", name, " ", num_collisions, iters);
-#endif
-    }
-    return true;
-}
-
-#if !defined FM_TEST_DEBUG_PRINT && defined FM_TEST_DEBUG_VERBOSE
-#error assertion failed: !defined FM_TEST_DEBUG_PRINT && defined FM_TEST_DEBUG_VERBOSE
-#endif
-
 } // namespace
 
 void Test::test_hash()
 {
     test_simple();
-
-    bool success = true;
-    first = true;
-
-    // best result is xxHash:
-    success &= test_collisions<  2, 1,    1 >("small1 ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  3, 0,    1 >("small2 ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  4, 0,    1 >("small3 ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  5, 0,    4 >("small4 ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  6, 0,    6 >("mid1   ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  7, 0,   10 >("mid2   ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  8, 0,   16 >("mid3   ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  9, 0,   21 >("mid4   ");   FM_MAYBE_FAIL;
-    success &= test_collisions< 10, 0,   28 >("large1 ");   FM_MAYBE_FAIL;
-    success &= test_collisions< 12, 0,   48 >("large2 ");   FM_MAYBE_FAIL;
-    success &= test_collisions< 14, 0,   87 >("large3 ");   FM_MAYBE_FAIL;
-    success &= test_collisions< 15, 0,  119 >("large4 ");   FM_MAYBE_FAIL;
-    success &= test_collisions< 16, 0,  109 >("large5 ");   FM_MAYBE_FAIL;
-    success &= test_collisions<  3, 1,    3 >("zsmall1");   FM_MAYBE_FAIL;
-    success &= test_collisions<  4, 1,    5 >("zsmall2");   FM_MAYBE_FAIL;
-    success &= test_collisions<  2, 3,    2 >("zmid1"  );   FM_MAYBE_FAIL;
-    success &= test_collisions<  3, 3,    9 >("zmid1"  );   FM_MAYBE_FAIL;
-    success &= test_collisions<  2, 6,    5 >("zmid2"  );   FM_MAYBE_FAIL;
-    success &= test_collisions<  2, 10,  12 >("zmid3"  );   FM_MAYBE_FAIL;
-    success &= test_collisions<  6, 2,   41 >("zmid4"  );   FM_MAYBE_FAIL;
-    success &= test_collisions<  7, 1,   31 >("zmid5"  );   FM_MAYBE_FAIL;
-    success &= test_collisions< 10, 1,   91 >("zlarge1");   FM_MAYBE_FAIL;
-    success &= test_collisions< 10, 4,  222 >("zlarge2");   FM_MAYBE_FAIL;
-    success &= test_collisions< 16, 8,  943 >("zlarge3");   FM_MAYBE_FAIL;
-    success &= test_collisions< 32, 8, 3629 >("zlarge4");   FM_MAYBE_FAIL;
-
-    (void)success;
-    FM_MAYBE_FAIL_;
 }
 
 } // namespace floormat

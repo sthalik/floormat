@@ -109,8 +109,6 @@ struct chunk_coords_ final {
         static_assert(std::is_signed_v<T> && sizeof(T) >= sizeof(i16));
         return Math::Vector3<T>(x, y, z);
     }
-
-    usize hash() const noexcept;
 };
 
 constexpr chunk_coords_& chunk_coords_::operator=(const chunk_coords_& other) noexcept
@@ -172,8 +170,6 @@ struct global_coords final
     constexpr global_coords& operator+=(Vector2i vec) noexcept;
     constexpr global_coords& operator-=(Vector2i vec) noexcept;
     constexpr Vector2i operator-(global_coords other) const noexcept;
-
-    usize hash() const noexcept;
 
 private:
     friend struct point;
@@ -277,7 +273,5 @@ constexpr Vector2i global_coords::operator-(global_coords other) const noexcept
 {
     return Vector2i(*this) - Vector2i(other);
 }
-
-namespace Hash { struct chunk_coord_hasher { static usize operator()(chunk_coords_ coord) noexcept; }; }
 
 } // namespace floormat
