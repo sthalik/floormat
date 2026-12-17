@@ -1,0 +1,31 @@
+aarch64: no vec_extract of 128-bit or 64-bit vectors from SVE vectors on big-endian
+
+vec_extract<mode><v128> and vec_extract<mode><v64> take the lowpart of the SVE
+vector as its first Advanced SIMD vector.  On big-endian the lowpart is the
+vector's last 16 or 8 bytes in ld1/st1 order, so a loop vectorized with 512-bit
+vectors that stores BIT_FIELD_REF <v, 128, 0> stores elements 12 to 15 in place
+of 0 to 3.  Without the expanders, as in GCC 15, extract_bit_field takes a
+subreg at byte offset 0.
+
+test-toolchain.sh runs tests/sve-strided-store.cpp.
+
+--- a/gcc/config/aarch64/aarch64-sve.md
++++ b/gcc/config/aarch64/aarch64-sve.md
+@@ -3170,7 +3170,7 @@
+   [(match_operand:<V128> 0 "register_operand")
+    (match_operand:SVE_FULL 1 "register_operand")
+    (match_operand:SI 2 "const0_operand")]
+-  "TARGET_SVE"
++  "TARGET_SVE && !BYTES_BIG_ENDIAN"
+ {
+     emit_move_insn (operands[0],
+ 		    force_lowpart_subreg (<V128>mode, operands[1], <MODE>mode));
+@@ -3184,7 +3184,7 @@
+   [(match_operand:<V64> 0 "register_operand")
+    (match_operand:SVE_FULL_BHS 1 "register_operand")
+    (match_operand:SI 2 "const0_to_1_operand")]
+-  "TARGET_SVE"
++  "TARGET_SVE && !BYTES_BIG_ENDIAN"
+ {
+     if (CONST0_RTX (SImode) == operands[2])
+       emit_move_insn (operands[0],

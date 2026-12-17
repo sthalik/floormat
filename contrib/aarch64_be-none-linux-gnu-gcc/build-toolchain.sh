@@ -8,6 +8,7 @@ BINUTILS_VERSION=${BINUTILS_VERSION:-2.47}
 GLIBC_VERSION=${GLIBC_VERSION:-2.44}
 LINUX_VERSION=${LINUX_VERSION:-7.2.9}
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 build_root=${BUILD_ROOT:-$HOME/toolchain-build}
 CTNG=${CTNG:-$build_root/crosstool-ng}
 WORK=${WORK:-$build_root/aarch64_be-gcc-$GCC_VERSION}
@@ -28,6 +29,11 @@ if [ ! -x "$CTNG/ct-ng" ]; then
     git clone https://github.com/crosstool-ng/crosstool-ng.git "$CTNG"
     (cd "$CTNG" && ./bootstrap && ./configure --enable-local && make)
 fi
+
+# On big-endian, GCC 16.2 takes element 0 of an SVE vector from the vector's end in VL1 masked loads and stores
+# and in extracts of Advanced SIMD vectors. patches/ fixes both, and test-toolchain.sh fails while either remains.
+patch_dir=$script_dir/patches
+[ -d "$patch_dir" ] || { echo "no $patch_dir: run this script from a floormat checkout" >&2; exit 1; }
 
 mkdir -p "$WORK" "$build_root/tarballs"
 cd "$WORK"
@@ -50,6 +56,8 @@ CT_GLIBC_V_$(major_minor "$GLIBC_VERSION")=y
 CT_GLIBC_KERNEL_VERSION_NONE=y
 CT_GCC_V_${GCC_VERSION%%.*}=y
 CT_CC_LANG_CXX=y
+CT_PATCH_BUNDLED_LOCAL=y
+CT_LOCAL_PATCH_DIR="$patch_dir"
 EOF
 "$CTNG/ct-ng" defconfig DEFCONFIG=defconfig
 
@@ -89,3 +97,4 @@ prefetch libiconv libiconv .tar.gz
 prefetch ncurses ncurses .tar.gz
 
 flock -s -w 1800 -E 75 /tmp/cpu.lock "$CTNG/ct-ng" build
+"$script_dir/test-toolchain.sh" "$PREFIX"

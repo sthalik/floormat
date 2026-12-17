@@ -1,0 +1,26 @@
+aarch64: keep masked loads and stores with a VL1 predicate in SVE on big-endian
+
+aarch64_expand_maskloadstore turns a maskload or maskstore whose predicate is
+a VL1 ptrue into a scalar or Advanced SIMD access through
+aarch64_emit_load_store_through_mode, on big-endian too.  That function moves
+the element through the lowpart of the SVE vector, which on big-endian is the
+vector's last element in ld1/st1 order, so svst1_u16 (svptrue_pat_b16 (SV_VL1),
+p, v) stores element 7 of a 128-bit vector.  Big-endian now keeps the SVE
+masked access for VL1, as it already did for VL2 to VL16.
+
+test-toolchain.sh runs tests/sve-vl1-load-store.cpp.
+
+--- a/gcc/config/aarch64/aarch64.cc
++++ b/gcc/config/aarch64/aarch64.cc
+@@ -24614,9 +24614,8 @@
+   int width = vl * GET_MODE_UNIT_BITSIZE (mode);
+   if (width <= 128
+       && pow2p_hwi (vl)
+-      && (vl == 1
+-	  || (!BYTES_BIG_ENDIAN
+-	      && aarch64_classify_vector_mode (mode) == VEC_SVE_DATA)))
++      && !BYTES_BIG_ENDIAN
++      && (vl == 1 || aarch64_classify_vector_mode (mode) == VEC_SVE_DATA))
+     {
+       machine_mode new_mode;
+       if (known_eq (width, 128))
