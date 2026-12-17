@@ -34,6 +34,13 @@ constexpr u32 nonfull_slab_bitmap_index(u32 first_buffer_offset)
     return (u32)(((u64)first_buffer_offset * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
 }
 
+// Returns whether operator new(bytes) must return a pointer aligned to alignment, a power of two. It owes only
+// the alignment of an object of that size, which divides the size, so a 24-byte request owes 8.
+constexpr bool is_alignment_guaranteed_without_align_val_t(usize bytes, usize alignment)
+{
+    return bytes >= alignment && bytes % alignment == 0 && alignment <= __STDCPP_DEFAULT_NEW_ALIGNMENT__;
+}
+
 template<u32 NumWords>
 [[fm_always_inline]] inline char* allocate_buffer(const pool_constants& P, pool_state& s, u32 buffer_bytes,
                                                   bool is_deallocation_lock_free) noexcept
@@ -472,9 +479,9 @@ void* memory_resource<Tag, Tunables>::allocate_without_slabs(usize bytes, usize 
         return _guard_page_resource.allocate(bytes, alignment);
     else
     {
-        void* const p = bytes < alignment || alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__
-                        ? ::operator new(bytes, std::align_val_t{alignment}, std::nothrow)
-                        : ::operator new(bytes, std::nothrow);
+        void* const p = detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment)
+                        ? ::operator new(bytes, std::nothrow)
+                        : ::operator new(bytes, std::align_val_t{alignment}, std::nothrow);
         if (!p) [[unlikely]]
             fm_abort("slab::memory_resource: operator new of %zu bytes at alignment %zu failed", bytes, alignment);
         return p;
@@ -487,15 +494,15 @@ void memory_resource<Tag, Tunables>::deallocate_without_slabs(void* p, usize byt
     if constexpr (Tunables.buffer_source == buffer_source::guard_pages)
         _guard_page_resource.deallocate(p, bytes, alignment);
 #ifdef __cpp_sized_deallocation
-    else if (bytes < alignment || alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
-        ::operator delete(p, bytes, std::align_val_t{alignment});
-    else
+    else if (detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment))
         ::operator delete(p, bytes);
-#else
-    else if (bytes < alignment || alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
-        ::operator delete(p, std::align_val_t{alignment});
     else
+        ::operator delete(p, bytes, std::align_val_t{alignment});
+#else
+    else if (detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment))
         ::operator delete(p);
+    else
+        ::operator delete(p, std::align_val_t{alignment});
 #endif
 }
 

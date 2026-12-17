@@ -400,6 +400,16 @@ void test_operator_new_in_slab_allocator()
     fm_assert(r.num_allocated_buffers<8192, 8192>() == 0 && !r.arena().base);
 }
 
+void test_align_val_t_for_sizes_not_multiple_of_alignment()
+{
+    using slab::detail::is_alignment_guaranteed_without_align_val_t;
+    constexpr usize default_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
+    fm_assert(is_alignment_guaranteed_without_align_val_t(2 * default_alignment, default_alignment));
+    fm_assert(!is_alignment_guaranteed_without_align_val_t(default_alignment / 2 * 3, default_alignment));
+    fm_assert(!is_alignment_guaranteed_without_align_val_t(default_alignment / 2, default_alignment));
+    fm_assert(!is_alignment_guaranteed_without_align_val_t(4 * default_alignment, 2 * default_alignment));
+}
+
 template<slab::tunables Tunables>
 void test_vector_growth_keeping_elements()
 {
@@ -550,6 +560,7 @@ void run_slab_allocator_object_tests()
     test_64_byte_alignment<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_64_byte_alignment<with_arrays_mapped_above_largest_slab>();
     test_operator_new_in_slab_allocator();
+    test_align_val_t_for_sizes_not_multiple_of_alignment();
     test_vector_growth_keeping_elements<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
     test_vector_growth_keeping_elements<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_vector_growth_keeping_elements<without_guard_pages(single_threaded)>();
