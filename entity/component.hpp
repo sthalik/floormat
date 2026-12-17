@@ -23,9 +23,6 @@ template<typename Component> struct component_fields;
 
 namespace floormat::detail::component {
 
-template<u32 I, typename T, typename... Ts> struct nth_type : nth_type<I - 1, Ts...> {};
-template<typename T, typename... Ts> struct nth_type<0, T, Ts...> { using type = T; };
-
 template<typename E, typename Field>
 consteval bool is_enumerator_with_value(usize value)
 {
@@ -102,7 +99,7 @@ template<auto Enumerator, auto COUNT, typename... Fields>
 struct stored_type<Enumerator, field_list<COUNT, Fields...>>
 {
     static_assert((usize)Enumerator < sizeof...(Fields), "the enumerator names no field");
-    using type = nth_type<(u32)Enumerator, typename Fields::type...>::type;
+    using type = Fields...[(u32)Enumerator]::type;
 };
 
 template<typename E, typename Component>
@@ -143,8 +140,7 @@ consteval u32 field_index()
 template<auto Enumerator, typename... Components>
 struct field_type
 {
-    using component = nth_type<index_of_component_with_field_enum<decltype(Enumerator), Components...>(),
-                               Components...>::type;
+    using component = Components...[index_of_component_with_field_enum<decltype(Enumerator), Components...>()];
     using type = stored_type<Enumerator, field_list_of<component>>::type;
 };
 

@@ -1,7 +1,6 @@
 #pragma once
 #include "name-of.hpp"
 #include <array>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -57,7 +56,7 @@ struct sort_by_name<Receiver, std::index_sequence<Is...>, Ts...>
 {
     static_assert((floormat::is_name_portable<Ts> && ...), "type names differ between compilers");
     static constexpr std::array<u32, sizeof...(Ts)> order = sorted_indices<Ts...>();
-    using type = Receiver<std::tuple_element_t<order[Is], std::tuple<Ts...>>...>;
+    using type = Receiver<Ts...[order[Is]]...>;
 };
 
 } // namespace floormat::detail::sort_by_name_impl
