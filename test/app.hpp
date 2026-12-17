@@ -111,6 +111,7 @@ void test_slab_allocator();
 void test_slab_allocator_threads();
 void test_slab_array_extent_freed_twice_multi_threaded();
 void test_slab_array_extent_freed_twice_single_threaded();
+void test_slab_buffer_freed_into_given_back_slab();
 void test_slab_buffer_freed_twice_multi_threaded();
 void test_slab_buffer_freed_twice_single_threaded();
 void test_slab_two_threads_allocating_single_threaded();

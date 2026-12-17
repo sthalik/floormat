@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "slab-allocator-tests.hpp"
+#include "compat/never-destroyed.hpp"
 
 namespace floormat {
 
@@ -12,6 +13,7 @@ using enum slab::thread_model;
 struct tag_array_extent_freed_twice;
 struct tag_buffer_freed_twice;
 struct tag_buffer_freed_again_after_merge;
+struct tag_buffer_freed_into_given_back_slab;
 
 template<slab::thread_model Model>
 void test_array_extent_freed_twice()
@@ -55,6 +57,32 @@ void test_buffer_freed_again_after_merge()
     (void)r.template num_allocated_buffers<Size, 16>();
 }
 
+// Frees the 32-byte pool's buffer at the arena's start through the 16-byte pool, whose slab 0 was given back.
+void test_buffer_freed_into_given_back_slab()
+{
+    constexpr slab::tunables tunables{.max_slab_bytes = 8192, .max_first_slab_bytes = 8192,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = true};
+    using R = slab::memory_resource<tag_buffer_freed_into_given_back_slab, tunables>;
+    constexpr u32 num_buffers_per_slab = R::pool_constants<16, 16>.num_buffers_per_slab;
+    static_assert(R::pool_constants<16, 16>.num_buffers_in_first_slab == num_buffers_per_slab);
+    // Never destroyed, since destroy_pool() aborts on the 32-byte pool's buffer when deallocate() misses the
+    // wrong free. Static, so LeakSanitizer finds it reachable.
+    static never_destroyed<R> resource;
+    R& r = resource.value;
+    void* const p = r.allocate<32, 16>();
+    void* buffers[2 * num_buffers_per_slab];
+    for (void*& buffer : buffers)
+        buffer = r.allocate<16, 16>();
+    // Slab 1 empties first, so the pool keeps it and gives back slab 0.
+    for (u32 i = num_buffers_per_slab; i < 2 * num_buffers_per_slab; i++)
+        r.deallocate<16, 16>(buffers[i]);
+    for (u32 i = 0; i < num_buffers_per_slab; i++)
+        r.deallocate<16, 16>(buffers[i]);
+    r.deallocate<16, 16>(p);
+}
+
 } // namespace
 
 void Test::test_slab_buffer_freed_twice_single_threaded()
@@ -85,6 +113,11 @@ void Test::test_slab_array_extent_freed_twice_single_threaded()
 void Test::test_slab_array_extent_freed_twice_multi_threaded()
 {
     test_array_extent_freed_twice<multi_threaded>();
+}
+
+void Test::test_slab_buffer_freed_into_given_back_slab()
+{
+    test_buffer_freed_into_given_back_slab();
 }
 
 void Test::test_slab_allocator()

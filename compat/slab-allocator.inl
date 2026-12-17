@@ -114,9 +114,10 @@ template<u32 NumWords>
     }
     fm_debug3_assert(is_lock_free || first_buffer_offset == F[k].first_buffer_offset);
 
-    const u32 offset_in_slab = (u32)(offset - (usize)first_buffer_offset * 16);
+    // In u64 too, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
+    const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
     fm_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
-    const u32 i = (u32)(((u64)offset_in_slab * buffer_index_multiplier) >> 32);
+    const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
     fm_assert(i * buffer_bytes == offset_in_slab);
     const u32 w = i / 64;
     const u64 mask = u64{1} << (i % 64);
