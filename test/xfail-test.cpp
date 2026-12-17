@@ -69,7 +69,10 @@ void prepare_process_for_xfail_test()
 {
 #ifdef _WIN32
     // abort() exits with 3 instead of failing fast, and a crash opens no Windows Error Reporting dialog.
+    // msvcrt.dll, which MinGW links unless it targets UCRT, has no _set_abort_behavior.
+#if !defined __MINGW32__ || defined _UCRT
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     SetErrorMode(GetErrorMode() | SEM_NOGPFAULTERRORBOX);
 #endif
 #if fm_ASAN || fm_TSAN
