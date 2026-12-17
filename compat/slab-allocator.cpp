@@ -102,6 +102,8 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
     remove_from_nonfull_slab_bitmap(P, s, nonfull_slab_bitmap_index(f.first_buffer_offset));
     deallocate_extent(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes, slab);
+    if (P.is_deallocation_lock_free())
+        s.needs_decommit_check = 1;
     f.first_buffer_offset = (u32)-1;
     if (s.slab_of_last_deallocation == slab)
         s.first_buffer_offset_of_last_deallocation = (u32)-1;
@@ -218,16 +220,23 @@ void create_slab(const pool_constants& P, pool_state& s)
 // Retries are bounded by the buffers allocated when the caller took the lock, since allocate() waits for it.
 [[fm_noinline]] void unlock_pool_slowpath(const pool_constants& P, pool_state& s, u32 word) noexcept
 {
+    bool needs_decommit_check = false;
     call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
         do
+        {
             if (word & slab_emptied_while_locked_bit)
             {
                 merge_deallocated_bits<decltype(num_words)::value>(P, s);
                 word = pool_lock_bit | no_slab_to_merge;
             }
+            needs_decommit_check = needs_decommit_check || s.needs_decommit_check;
+            s.needs_decommit_check = 0;
+        }
         while (!atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, word & no_slab_to_merge,
                                         memory_order::release));
     });
+    if (needs_decommit_check)
+        decommit_free_extents_if_due(*s.arena);
 }
 
 } // namespace
@@ -280,7 +289,7 @@ bool try_lock_pool(pool_state& s) noexcept
 [[fm_always_inline]] void unlock_pool(const pool_constants& P, pool_state& s) noexcept
 {
     u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
-    if ((word & slab_emptied_while_locked_bit) ||
+    if ((word & slab_emptied_while_locked_bit) || s.needs_decommit_check ||
         !atomic_compare_exchange(&s.lock_and_first_slab_to_merge, word, word & no_slab_to_merge,
                                  memory_order::release)) [[unlikely]]
         unlock_pool_slowpath(P, s, word);

@@ -39,6 +39,7 @@ struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
 struct tag_arrays_freed_and_allocated_during_decommit;
 struct tag_adjacent_extents_decommitted_concurrently;
+struct tag_slabs_given_back_decommitted_with_pool_unlocked;
 struct tag_slab_emptied_after_give_back;
 struct tag_unused_new_slab_reclaimed;
 struct tag_two_threads_allocating_at_once;
@@ -1239,6 +1240,48 @@ void test_adjacent_extents_decommitted_concurrently()
     r.release_unused_memory();
     fm_assert(arena.num_extents_decommitted == num_extents_decommitted + 1);
 }
+
+const u32* lock_word_of_pool_giving_back_slabs = nullptr;
+bool is_pool_locked_during_decommit = false;
+
+void record_pool_lock_during_decommit(void*) noexcept
+{
+    is_decommit_test_hook_called = true;
+    if (atomic_load(lock_word_of_pool_giving_back_slabs, memory_order::relaxed) & slab::detail::pool_lock_bit)
+        is_pool_locked_during_decommit = true;
+}
+
+// Frees that give back slabs decommit free extents with the pool's lock released.
+void test_slabs_given_back_decommitted_with_pool_unlocked()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = true,
+                                      .min_bytes_freed_before_decommitting = 1 << 20};
+    using R = slab::memory_resource<tag_slabs_given_back_decommitted_with_pool_unlocked, tunables>;
+    constexpr u32 num_full_slabs = 40, max_buffers = 4096;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    char* buffers[max_buffers];
+    u32 n = 0;
+    while (a.num_committed_slabs() <= num_full_slabs)
+    {
+        fm_assert(n < max_buffers);
+        buffers[n++] = allocate_bytes(a);
+    }
+    lock_word_of_pool_giving_back_slabs =
+        &r.template pool_state<1024, 1, test_object<1024>>()->lock_and_first_slab_to_merge;
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    arena.decommit_test_hook = &record_pool_lock_during_decommit;
+    is_decommit_test_hook_called = false;
+    is_pool_locked_during_decommit = false;
+    for (u32 i = 0; i < n; i++)
+        a.deallocate(buffers[i]);
+    arena.decommit_test_hook = nullptr;
+    fm_assert(is_decommit_test_hook_called && !is_pool_locked_during_decommit);
+    fm_assert(a.num_committed_slabs() == 1);
+}
 #endif
 
 void* buffer_freed_after_give_back = nullptr;
@@ -1926,6 +1969,7 @@ void Test::test_slab_allocator_threads()
 #ifndef FM_NO_DEBUG3
     test_arrays_freed_and_allocated_during_decommit();
     test_adjacent_extents_decommitted_concurrently();
+    test_slabs_given_back_decommitted_with_pool_unlocked();
 #endif
     test_slab_emptied_after_give_back<multi_threaded>();
     test_unused_new_slab_reclaimed<multi_threaded, false, 1024>();

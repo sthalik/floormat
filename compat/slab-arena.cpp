@@ -913,7 +913,7 @@ void unlock_arena(arena& a)
 
 // When no thread holds the arena's lock, the compare-exchange that pushes the extent takes the lock too,
 // and the caller frees the list.
-void push_pending_extent(arena& a, u32 first, u32 bytes)
+void push_pending_extent(arena& a, u32 first, u32 bytes, bool is_decommitting_allowed)
 {
     char* const p = a.base + (usize)first * 16;
 #if fm_ASAN
@@ -925,7 +925,12 @@ void push_pending_extent(arena& a, u32 first, u32 bytes)
     while (!atomic_compare_exchange_weak(&a.lock_and_first_pending_extent, word, arena_lock_bit | first,
                                          memory_order::acq_rel));
     if (!(word & arena_lock_bit))
-        unlock_arena(a);
+    {
+        if (is_decommitting_allowed)
+            unlock_arena(a);
+        else
+            unlock_arena_without_decommitting(a);
+    }
 }
 
 } // namespace
@@ -1277,7 +1282,7 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     if (a.thread_model != thread_model::single_threaded)
     {
         fm_assert(slab != arena::array_extent_marker);
-        push_pending_extent(a, first, bytes);
+        push_pending_extent(a, first, bytes, false);
     }
     else
     {
@@ -1318,7 +1323,14 @@ void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] 
     fm_assert(old_slab == first_slab);
 #endif
     atomic_fetch_sub(&a.num_allocated_array_extents, 1u, memory_order::relaxed);
-    push_pending_extent(a, first, bytes);
+    push_pending_extent(a, first, bytes, true);
+}
+
+void decommit_free_extents_if_due(arena& a)
+{
+    lock_arena(a);
+    maybe_decommit_free_extents(a);
+    unlock_arena(a);
 }
 
 void release_unused_memory(arena& a)

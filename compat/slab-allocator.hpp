@@ -262,6 +262,9 @@ struct alignas(hardware_destructive_interference_size) pool_state
     // 1 from when the pool joins the list at arena::first_pool_needing_empty_slab_check until the empty slab check
     // that took it off clears it. Under multi_threaded, read and written only with the pool locked.
     u8 needs_empty_slab_check = 0;
+    // Set when a slab goes back to the arena under the pool's lock, so that unlock_pool() decommits free extents
+    // after releasing the lock.
+    u8 needs_decommit_check = 0;
     // Valid while the pool is on the list that starts at arena::first_pool_needing_empty_slab_check.
     u32 next_pool_needing_empty_slab_check = (u32)-1;
 
@@ -315,6 +318,7 @@ void push_slab_to_merge(const pool_constants& P, pool_state& s, u32 slab, bool i
 void lock_pool(pool_state& s) noexcept;
 [[nodiscard]] bool try_lock_pool(pool_state& s) noexcept;
 // Releases the pool's lock, merging the list first when a deallocate() emptied a slab while the lock was held.
+// The caller holds no arena lock, since it may decommit free extents afterwards.
 void unlock_pool(const pool_constants& P, pool_state& s) noexcept;
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords> void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab);

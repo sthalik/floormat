@@ -185,8 +185,10 @@ void reserve_arena_addr_range(arena& a);
 // pagemap entries hold slab, a slab index or array_extent_marker.
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
-// Under multi_threaded, the thread holding the arena's lock frees it, or the caller when none does.
+// Under multi_threaded, it never decommits free extents, and the caller calls decommit_free_extents_if_due().
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
+// Decommits free extents when the arena freed min_bytes_freed_before_decommitting since it last did.
+void decommit_free_extents_if_due(arena& a);
 // Frees the array extent that allocate_extent() returned first for, as deallocate_extent() does under
 // multi_threaded. Any thread may call it.
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
