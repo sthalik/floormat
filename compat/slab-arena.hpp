@@ -53,9 +53,14 @@ struct tunables
     // When true, free extents reaching past bytes_until_superpages stay committed until release_unused_memory().
     // When false, they're decommitted with the others, and on Windows recommitted as small pages.
     bool is_free_superpage_kept_committed = false;
-    // When true, automatic decommitting keeps the commit charge until release_unused_memory(),
-    // and the system takes the pages back only when it needs memory.
+    // When true, automatic decommitting keeps the commit charge until release_unused_memory(), and the system
+    // takes the pages back only when it needs memory. Off on Windows, where the commit charge can't exceed
+    // RAM plus pagefile.
+#ifdef _WIN32
+    bool is_free_extent_decommitted_lazily = false;
+#else
     bool is_free_extent_decommitted_lazily = true;
+#endif
 };
 
 } // namespace floormat::slab
@@ -113,6 +118,10 @@ struct arena
     // 2 MiB pages past bytes_until_superpages whose initial commit began or finished, respectively.
     u32 num_superpage_commits_started = 0, num_committed_superpages = 0;
     u64* committed_superpage_bitmap = nullptr;
+#ifdef _WIN32
+    // Bit i is set while superpage i is committed with MEM_LARGE_PAGES.
+    u64* large_page_superpage_bitmap = nullptr;
+#endif
     usize arena_reservation_bytes, min_bytes_freed_before_decommitting;
     u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;

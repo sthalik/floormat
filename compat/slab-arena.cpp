@@ -86,6 +86,7 @@ bool superpages_enabled()
 void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_requested)
 {
     char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
+    const u64 bit = u64{1} << (i % 64);
 #ifdef _WIN32
     constexpr ULONG flags = MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER;
     SetLastError(ERROR_SUCCESS);
@@ -108,6 +109,8 @@ void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_reque
         if (!find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags, PAGE_READWRITE, nullptr, 0))
             abort_with_win32_error("commit", superpage_bytes);
     }
+    else
+        atomic_fetch_or(&a.large_page_superpage_bitmap[i / 64], bit, memory_order::relaxed);
 #else
     a.memory.commit((usize)(p - a.memory.data()), superpage_bytes);
     // MADV_HUGEPAGE needs Linux 2.6.38.
@@ -116,7 +119,6 @@ void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_reque
         (void)madvise(p, superpage_bytes, MADV_HUGEPAGE);
 #endif
 #endif
-    const u64 bit = u64{1} << (i % 64);
     const u64 old_word = atomic_fetch_or(&a.committed_superpage_bitmap[i / 64], bit, memory_order::release);
     fm_assert(!(old_word & bit));
 }
@@ -715,8 +717,11 @@ void unlock_arena_without_decommitting(arena& a)
             free_pending_extents(a);
 }
 
-void decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
+// Returns true when it decommitted a page that must be committed again before use,
+// which with is_lazy holds only for Windows large pages.
+bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
 {
+    bool has_decommitted_pages = !is_lazy;
     const usize base_offset = (usize)(a.base - a.memory.data());
     const usize end_below_superpages =
         a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages ? end : a.bytes_until_superpages;
@@ -743,7 +748,15 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
             if (is_superpage_committed(a, i))
             {
                 char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
-                if (is_lazy)
+                const u64 bit = u64{1} << (i % 64);
+#ifdef _WIN32
+                // Large pages stay resident, so MEM_RESET can't free them.
+                const bool is_large_page =
+                    atomic_load(&a.large_page_superpage_bitmap[i / 64], memory_order::relaxed) & bit;
+#else
+                constexpr bool is_large_page = false;
+#endif
+                if (is_lazy && !is_large_page)
                 {
                     // Its bit stays set, since it needn't be committed again.
                     a.memory.decommit_lazily((usize)(p - a.memory.data()), superpage_bytes);
@@ -752,18 +765,20 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
 #ifdef _WIN32
                 if (!VirtualFree(p, superpage_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
                     abort_with_win32_error("decommit superpage", superpage_bytes);
+                atomic_fetch_and(&a.large_page_superpage_bitmap[i / 64], ~bit, memory_order::relaxed);
 #else
                 a.memory.decommit((usize)(p - a.memory.data()), superpage_bytes);
 #endif
-                const u64 bit = u64{1} << (i % 64);
                 const u64 old_word = atomic_fetch_and(&a.committed_superpage_bitmap[i / 64], ~bit,
                                                       memory_order::relaxed);
                 fm_assert(old_word & bit);
+                has_decommitted_pages = true;
             }
     }
 #if !defined _WIN32 && fm_ASAN
     __asan_poison_memory_region(a.base + begin, end - begin);
 #endif
+    return has_decommitted_pages;
 }
 
 // Returns whether decommit_free_extent_pages(a, begin, end) would decommit a page. Under the arena lock the
@@ -850,9 +865,13 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
 #endif
     for (u32 first = first_unlisted; first != no_free_extent; )
     {
-        const auto h = load_free_extent_header(a, first);
+        auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page, is_lazy);
+        if (decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page, is_lazy))
+        {
+            h.state.has_decommitted_pages = true;
+            store_free_extent_header(a, first, h);
+        }
         first = h.next;
     }
     lock_arena(a);
@@ -860,7 +879,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     {
         const auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        const free_extent_state state{.has_decommitted_pages = !is_lazy || h.state.has_decommitted_pages,
+        const free_extent_state state{.has_decommitted_pages = h.state.has_decommitted_pages,
                                       .has_committed_pages = false, .is_freed_since_decommitting = false,
                                       .has_lazily_decommitted_pages = is_lazy};
         relist_free_extent(a, start, end, arena::extent_decommit_marker, state);
@@ -1014,13 +1033,22 @@ void reserve_arena_addr_range(arena& a)
                                       : (bytes_from_base - a.bytes_until_superpages) / superpage_bytes;
         const usize bitmap_bytes = a.bytes_until_superpages == no_superpages ? 0
                                     : round_up((num_superpages + 63) / 64 * sizeof(u64), page);
-        a.pagemap_memory.reserve(pagemap_bytes + bitmap_bytes);
+#ifdef _WIN32
+        constexpr usize num_superpage_bitmaps = 2;
+#else
+        constexpr usize num_superpage_bitmaps = 1;
+#endif
+        a.pagemap_memory.reserve(pagemap_bytes + bitmap_bytes * num_superpage_bitmaps);
         a.pagemap = reinterpret_cast<u32*>(a.pagemap_memory.data());
         if (bitmap_bytes)
         {
-            a.pagemap_memory.commit(pagemap_bytes, bitmap_bytes);
+            a.pagemap_memory.commit(pagemap_bytes, bitmap_bytes * num_superpage_bitmaps);
             a.committed_superpage_bitmap = start_lifetime_as_array<u64>(a.pagemap_memory.data() + pagemap_bytes,
                                                                          bitmap_bytes / sizeof(u64));
+#ifdef _WIN32
+            a.large_page_superpage_bitmap = start_lifetime_as_array<u64>(
+                a.pagemap_memory.data() + pagemap_bytes + bitmap_bytes, bitmap_bytes / sizeof(u64));
+#endif
         }
         for (auto& lists : a.first_uncoalesced_array_extents)
             for (u32& first : lists)
