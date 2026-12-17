@@ -2,7 +2,9 @@
 #include "compat/slab-allocator-std.hpp"
 #include "compat/atomic.hpp"
 #include "compat/nanosecond.hpp"
+#include "compat/start-lifetime-as.hpp"
 #include "compat/timer.hpp"
+#include "compat/virtual-memory.hpp"
 #include <algorithm>
 #include <bit>
 #include <new>
@@ -20,6 +22,7 @@
 #include <psapi.h>
 #elifdef __linux__
 #include <cstdio>
+#include <sys/mman.h>
 #endif
 
 namespace floormat {
@@ -176,6 +179,21 @@ double share_on_superpages(const Array<T*>&)
 }
 #endif
 
+// Returns n elements on pages of their own. glibc would serve them from the heap an earlier case freed, so their
+// page size would depend on the cases run before.
+template<typename T>
+Array<T> mapped_array(u32 n)
+{
+    const usize bytes = (usize)n * sizeof(T);
+    char* const p = virtual_memory::map_pages(bytes, usize{2} << 20);
+#if defined __linux__ && defined MADV_HUGEPAGE
+    (void)madvise(p, bytes, MADV_HUGEPAGE);
+#endif
+    return Array<T>{start_lifetime_as_array<T>(p, n), n, [](T* data, usize size) {
+        virtual_memory::unmap_pages(reinterpret_cast<char*>(data), size * sizeof(T));
+    }};
+}
+
 template<typename Resource>
 allocated_object* allocate_object(Resource& r)
 {
@@ -193,7 +211,7 @@ void deallocate_object(Resource& r, allocated_object* p) noexcept
 template<typename Resource>
 Array<allocated_object*> allocate_objects(Resource& r, u32 n)
 {
-    Array<allocated_object*> objects{NoInit, n};
+    Array<allocated_object*> objects = mapped_array<allocated_object*>(n);
     for (u32 i = 0; i < n; i++)
         objects[i] = allocate_object(r);
     return objects;
@@ -208,7 +226,7 @@ void deallocate_objects(Resource& r, const Array<allocated_object*>& objects) no
 
 Array<u32> shuffled_indices(u32 n, std::mt19937_64& rng)
 {
-    Array<u32> indices{NoInit, n};
+    Array<u32> indices = mapped_array<u32>(n);
     for (u32 i = 0; i < n; i++)
         indices[i] = i;
     std::shuffle(indices.begin(), indices.end(), rng);
@@ -266,7 +284,7 @@ template<typename Resource, u32 N>
 void Slab_AllocateThenDeallocate(benchmark::State& state)
 {
     Resource r;
-    Array<allocated_object*> objects{NoInit, N};
+    Array<allocated_object*> objects = mapped_array<allocated_object*>(N);
     const auto allocate_then_deallocate = [&] [[fm_always_inline]] () {
         for (u32 i = 0; i < N; i++)
             objects[i] = allocate_object(r);
@@ -416,10 +434,10 @@ void Slab_RandomReplacement(benchmark::State& state)
     Resource r;
     Array<allocated_object*> objects = allocate_objects(r, N);
     std::mt19937_64 rng{0x9e3779b97f4a7c15};
-    Array<u32> indices{NoInit, N};
+    Array<u32> indices = mapped_array<u32>(N);
     for (u32 i = 0; i < N; i++)
         indices[i] = i;
-    Array<u32> replaced_indices{NoInit, num_iterations_before_repeat * num_replacements_per_iteration};
+    Array<u32> replaced_indices = mapped_array<u32>(num_iterations_before_repeat * num_replacements_per_iteration);
     for (u32 k = 0; k < num_iterations_before_repeat; k++)
         for (u32 i = 0; i < num_replacements_per_iteration; i++)
         {
@@ -596,8 +614,8 @@ void Slab_MixedSizes(benchmark::State& state)
     Resource r;
     std::mt19937_64 rng{0x9e3779b97f4a7c15};
     std::discrete_distribution<u32> size_distribution{std::begin(mixed_size_weights), std::end(mixed_size_weights)};
-    Array<u64*> objects{NoInit, N};
-    Array<u8> size_indices{NoInit, N};
+    Array<u64*> objects = mapped_array<u64*>(N);
+    Array<u8> size_indices = mapped_array<u8>(N);
     for (u32 i = 0; i < N; i++)
     {
         size_indices[i] = (u8)size_distribution(rng);
@@ -614,7 +632,7 @@ void Slab_MixedSizes(benchmark::State& state)
     }
     for (u32 i = 0; i < N; i++)
         *objects[i] = i;
-    Array<u64*> read_order{NoInit, N};
+    Array<u64*> read_order = mapped_array<u64*>(N);
     std::copy_n(objects.begin(), N, read_order.begin());
     std::shuffle(read_order.begin(), read_order.end(), rng);
     for (auto _ : state)
@@ -669,7 +687,7 @@ template<typename Resource, u32 N>
 void Slab_TwoPoolsFilledInTurn(benchmark::State& state)
 {
     Resource r;
-    Array<void*> buffers{NoInit, N};
+    Array<void*> buffers = mapped_array<void*>(N);
     const auto fill_both_pools_in_turn = [&] [[fm_always_inline]] () {
         for (u32 i = 0; i < N; i++)
             buffers[i] = r.template allocate<object_bytes, object_align>();
