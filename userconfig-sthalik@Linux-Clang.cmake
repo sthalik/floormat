@@ -14,7 +14,7 @@ sets(STRING
 
 add_link_options(-fuse-ld=lld)
 
-if(NOT CMAKE_BUILD_TYPE STREQUAL "DEBUG")
+if(NOT CMAKE_BUILD_TYPE MATCHES "^[Dd][Ee][Bb][Uu][Gg]$")
     add_compile_options(-fmerge-all-constants -flto=full -fwhole-program-vtables -fforce-emit-vtables)
     add_link_options(-fmerge-all-constants -flto=full -fwhole-program-vtables -fforce-emit-vtables)
     add_link_options(-Wl,--lto-O3)
