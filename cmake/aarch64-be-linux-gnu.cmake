@@ -11,7 +11,7 @@ if(NOT _fm_sve_bits MATCHES "^(128|512)$")
     message(FATAL_ERROR "FLOORMAT_SVE_BITS must be 128 or 512")
 endif()
 math(EXPR _fm_sve_bytes "${_fm_sve_bits} / 8")
-# On big-endian, GCC 15.2's FRE folds a load after a .MASK_STORE to the stored vector's last lanes.
+# On big-endian, FRE in GCC 15.2 and 16.2 folds a load after a .MASK_STORE to the stored vector's last lanes.
 set(_fm_flags "-march=armv8.2-a+sve -msve-vector-bits=${_fm_sve_bits} --param vect-partial-vector-usage=0")
 set(CMAKE_C_FLAGS_INIT "${_fm_flags}")
 set(CMAKE_CXX_FLAGS_INIT "${_fm_flags}")
