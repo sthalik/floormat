@@ -6,6 +6,7 @@ sets(STRING
      CMAKE_CXX_FLAGS_DEBUG "-O0 -DNDEBUG")
 
 add_link_options(-framework IOKit)
+add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
 
 # for building submodule dependencies
 function(fm-userconfig-external)

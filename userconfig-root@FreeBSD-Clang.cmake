@@ -7,6 +7,7 @@ sets(STRING
 
 add_compile_options(-fsanitize=address,undefined)
 add_link_options(-fsanitize=address,undefined)
+add_definitions(-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
 sets(BOOL CORRADE_CPU_USE_IFUNC OFF)
 
 function(fm-userconfig-external)

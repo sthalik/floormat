@@ -17,6 +17,7 @@ else()
 endif()
 
 add_definitions(-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
+add_definitions(-D_GLIBCXX_ASSERTIONS)
 sets(BOOL CORRADE_CPU_USE_IFUNC OFF)
 
 # for floormat sources only
