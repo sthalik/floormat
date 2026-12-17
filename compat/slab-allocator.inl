@@ -346,15 +346,20 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
         i = s.next_pool_needing_empty_slab_check;
         if (is_multi_threaded && !detail::try_lock_pool(s))
             detail::push_pool_needing_empty_slab_check(s);
+        else if constexpr (is_multi_threaded)
+        {
+            detail::merge_and_give_back_empty_slabs(pool->P, s);
+            // The kept slab's emptied bit stays set, so the pool stays on the list.
+            if (s.kept_empty_slab != (u32)-1)
+                detail::push_pool_needing_empty_slab_check(s);
+            else
+                s.needs_empty_slab_check = 0;
+            detail::unlock_pool(pool->P, s);
+        }
         else
         {
-            if constexpr (is_multi_threaded)
-                detail::merge_and_give_back_empty_slabs(pool->P, s);
-            else
-                detail::give_back_empty_slabs(pool->P, s);
+            detail::give_back_empty_slabs(pool->P, s);
             s.needs_empty_slab_check = 0;
-            if constexpr (is_multi_threaded)
-                detail::unlock_pool(pool->P, s);
         }
     }
 }

@@ -571,6 +571,10 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
                 give_back_slab<NumWords>(P, s, k);
         }
     });
+    // Under multi_threaded, the deallocate() that empties the kept slab sets no emptied bit, so the
+    // kept slab's bit stays set until the slab goes back to the arena.
+    if (P.is_deallocation_lock_free() && s.kept_empty_slab != (u32)-1)
+        set_bit_with_summaries(s, levels, num_levels, s.kept_empty_slab);
 }
 
 void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s)

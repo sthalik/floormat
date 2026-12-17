@@ -33,6 +33,7 @@ struct tag_slab_given_back_in_merge;
 struct tag_slabs_emptied_while_pool_locked;
 struct tag_kept_slab_and_other_slab_emptied_at_once;
 struct tag_kept_slab_emptied_again_given_back;
+struct tag_kept_slab_emptied_after_empty_slab_check;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
@@ -662,6 +663,24 @@ void test_kept_slab_emptied_again_given_back()
     const auto& s = *r.template pool_state<16, 16>();
     fm_assert(s.num_slabs_created - s.num_given_back_slabs == 0);
     r.deallocate<32, 16>(p);
+}
+
+// Another pool's slab creation finds the kept slab in use. The free that empties it later neither merges
+// nor lists the pool.
+void test_kept_slab_emptied_after_empty_slab_check()
+{
+    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_kept_slab_emptied_after_empty_slab_check, settings>;
+    R r;
+    r.deallocate<16, 16>(r.allocate<16, 16>());
+    void* const p = r.allocate<16, 16>();
+    void* const q = r.allocate<32, 16>();
+    r.deallocate<16, 16>(p);
+    void* const v = r.allocate<48, 16>();
+    const auto& s = *r.template pool_state<16, 16>();
+    fm_assert(s.num_slabs_created - s.num_given_back_slabs == 0);
+    r.deallocate<32, 16>(q);
+    r.deallocate<48, 16>(v);
 }
 
 template<slab::thread_model Model, usize Align>
@@ -1823,6 +1842,7 @@ void Test::test_slab_allocator_threads()
     test_slabs_emptied_while_pool_locked();
     test_kept_slab_and_other_slab_emptied_at_once();
     test_kept_slab_emptied_again_given_back();
+    test_kept_slab_emptied_after_empty_slab_check();
     test_array_extent_sizes<single_threaded, 16>();
     test_array_extent_sizes<multi_threaded, 16>();
     test_array_extent_sizes<single_threaded, 8192>();
