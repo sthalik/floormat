@@ -53,6 +53,9 @@ struct tunables
     // When true, free extents reaching past bytes_until_superpages stay committed until release_unused_memory().
     // When false, they're decommitted with the others, and on Windows recommitted as small pages.
     bool is_free_superpage_kept_committed = false;
+    // When true, automatic decommitting keeps the commit charge until release_unused_memory(),
+    // and the system takes the pages back only when it needs memory.
+    bool is_free_extent_decommitted_lazily = true;
 };
 
 } // namespace floormat::slab
@@ -113,7 +116,7 @@ struct arena
     usize arena_reservation_bytes, min_bytes_freed_before_decommitting;
     u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;
-    bool is_free_superpage_kept_committed;
+    bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
     // Bytes of the extents freed since free extents were last decommitted, minus the bytes allocations took back
@@ -163,7 +166,8 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     min_bytes_freed_before_decommitting{tunables.min_bytes_freed_before_decommitting},
     min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
     thread_model{tunables.thread_model},
-    is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed}
+    is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
+    is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily}
 {
 }
 

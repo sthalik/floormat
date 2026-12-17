@@ -1125,20 +1125,22 @@ void test_reused_free_memory_postpones_decommitting()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
-struct tag_no_automatic_decommitting;
+struct tag_automatic_decommitting;
 
-template<slab::thread_model Model>
-void test_no_automatic_decommitting()
+template<slab::thread_model Model, usize MinBytesFreedBeforeDecommitting, bool IsFreeExtentDecommittedLazily>
+void test_automatic_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
-                                      .min_bytes_freed_before_decommitting =
-                                          slab::tunables::no_automatic_decommitting};
-    using R = slab::memory_resource<tag_no_automatic_decommitting, tunables>;
-    // Freeing either set would start a decommit pass under the default min_bytes_freed_before_decommitting.
-    // The second pass would decommit the first set, which the first pass skips as freed since the pass before.
+                                      .min_bytes_freed_before_decommitting = MinBytesFreedBeforeDecommitting,
+                                      .is_free_extent_decommitted_lazily = IsFreeExtentDecommittedLazily};
+    using R = slab::memory_resource<tag_automatic_decommitting, tunables>;
+    constexpr bool is_decommitting_automatic =
+        MinBytesFreedBeforeDecommitting != slab::tunables::no_automatic_decommitting;
+    // Freeing either set starts a decommit pass under the default min_bytes_freed_before_decommitting.
+    // The second pass decommits the first set, which the first pass skips as freed since the pass before.
     constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
     R r;
     char* freed[2][3];
@@ -1160,7 +1162,11 @@ void test_no_automatic_decommitting()
         r.template deallocate_array<16>(small, 65536);
     }
     char* const page = freed[0][1] + (12 << 20);
-    fm_assert(r.arena().num_extents_decommitted == 0 && is_page_committed(page));
+    fm_assert(r.arena().num_extents_decommitted == (is_decommitting_automatic ? 1 : 0));
+    if (!is_decommitting_automatic)
+        fm_assert(is_page_committed(page));
+    else if (!IsFreeExtentDecommittedLazily || !virtual_memory::is_lazy_decommit_supported())
+        fm_assert(!is_page_committed(page));
     r.release_unused_memory();
     fm_assert(r.arena().num_extents_decommitted > 0 && !is_page_committed(page));
     for (char* p : live)
@@ -1325,8 +1331,11 @@ void run_slab_allocator_virtual_memory_tests()
     test_decommitted_free_extents<multi_threaded, true>();
     test_reused_free_memory_postpones_decommitting<single_threaded>();
     test_reused_free_memory_postpones_decommitting<multi_threaded>();
-    test_no_automatic_decommitting<single_threaded>();
-    test_no_automatic_decommitting<multi_threaded>();
+    test_automatic_decommitting<single_threaded, slab::tunables::no_automatic_decommitting, true>();
+    test_automatic_decommitting<multi_threaded, slab::tunables::no_automatic_decommitting, true>();
+    test_automatic_decommitting<single_threaded, slab::tunables{}.min_bytes_freed_before_decommitting, true>();
+    test_automatic_decommitting<single_threaded, slab::tunables{}.min_bytes_freed_before_decommitting, false>();
+    test_automatic_decommitting<multi_threaded, slab::tunables{}.min_bytes_freed_before_decommitting, false>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();

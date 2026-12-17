@@ -796,7 +796,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
     coalesce_array_extents(a);
     const usize page = virtual_memory::page_size();
-    const bool is_lazy = !is_forced && virtual_memory::is_lazy_decommit_supported();
+    const bool is_lazy = !is_forced && a.is_free_extent_decommitted_lazily &&
+                         virtual_memory::is_lazy_decommit_supported();
     u32 first_unlisted = no_free_extent;
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 sl = 0; sl < arena::num_free_lists_per_first_level_index; sl++)
