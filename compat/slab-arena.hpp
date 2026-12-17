@@ -49,7 +49,8 @@ struct tunables
     // It skips extents freed since then, which stay committed until it next decommits.
     usize min_bytes_freed_before_decommitting = 64 << 20;
     // Free extents smaller than this stay committed until release_unused_memory().
-    u32 min_decommitted_extent_bytes = 64 << 10;
+    // With the default max_slab_bytes, every slab holds at least 32 KiB.
+    u32 min_decommitted_extent_bytes = 32 << 10;
     // When true, free extents reaching past bytes_until_superpages stay committed until release_unused_memory().
     // When false, they're decommitted with the others, and on Windows recommitted as small pages.
     bool is_free_superpage_kept_committed = false;

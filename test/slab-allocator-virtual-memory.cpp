@@ -860,6 +860,43 @@ void test_release_unused_memory_decommitting_extent_under_64_kib()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+struct tag_given_back_slab_under_64_kib_decommitted;
+
+template<slab::thread_model Model>
+void test_given_back_slab_under_64_kib_decommitted()
+{
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .min_bytes_freed_before_decommitting = 32 << 10};
+    using R = slab::memory_resource<tag_given_back_slab_under_64_kib_decommitted, tunables>;
+    constexpr auto P = R::template pool_constants<48, 1>;
+    static_assert(P.slab_bytes < 64 << 10 && P.num_buffers_in_first_slab == P.num_buffers_per_slab);
+    constexpr u32 num_buffers_per_slab = P.num_buffers_per_slab, num_buffers = 4 * num_buffers_per_slab;
+    // Arrays up to max_array_size_class_bytes come from a pool's slab.
+    constexpr u32 array_bytes = slab::detail::max_array_size_class_bytes + 16;
+    R r;
+    const slab::allocator<test_object<48>, R> a{&r};
+    Array<char*> p{NoInit, num_buffers};
+    for (u32 i = 0; i < num_buffers; i++)
+        p[i] = allocate_bytes(a);
+    void* const array = r.template allocate_array<16>(array_bytes);
+    // The pool keeps slab 3, which empties first, and gives back slab 1, which lies between live slabs.
+    for (u32 i = 3 * num_buffers_per_slab; i < num_buffers; i++)
+        a.deallocate(p[i]);
+    for (u32 i = num_buffers_per_slab; i < 2 * num_buffers_per_slab; i++)
+        a.deallocate(p[i]);
+    fm_assert(a.num_committed_slabs() == 3);
+    const u64 num_extents_decommitted = r.arena().num_extents_decommitted;
+    // The pass that started when slab 1 went back skipped its extent, which was freed since the last pass.
+    r.template deallocate_array<16>(array, array_bytes);
+    fm_assert(r.arena().num_extents_decommitted == num_extents_decommitted + 1);
+    for (u32 i = 0; i < 3 * num_buffers_per_slab; i++)
+        if (i / num_buffers_per_slab != 1)
+            a.deallocate(p[i]);
+    fm_assert(a.num_allocated_buffers() == 0);
+}
+
 struct tag_release_unused_memory_giving_back_slab_emptied_twice;
 
 // Under multi_threaded, freeing the last buffer of the slab a pool keeps empty doesn't merge its bit.
@@ -1303,6 +1340,8 @@ void run_slab_allocator_virtual_memory_tests()
     test_release_unused_memory<multi_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<single_threaded>();
     test_release_unused_memory_decommitting_extent_under_64_kib<multi_threaded>();
+    test_given_back_slab_under_64_kib_decommitted<single_threaded>();
+    test_given_back_slab_under_64_kib_decommitted<multi_threaded>();
     test_release_unused_memory_giving_back_slab_emptied_twice<single_threaded>();
     test_release_unused_memory_giving_back_slab_emptied_twice<multi_threaded>();
     test_full_reservation_reusing_slab_emptied_twice<single_threaded>();
