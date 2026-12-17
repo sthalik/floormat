@@ -35,6 +35,7 @@ struct tunables
     // From max_slab_bytes to 32 MiB. An array whose rounded size is larger gets a mapping of its own.
     u32 max_array_extent_bytes = sizeof(void*) == 8 ? 32 << 20 : 2 << 20;
     // A multiple of 64 KiB, or no_superpages. The arena's base lies this many bytes below a 2 MiB boundary.
+    // Past it, one live extent keeps its whole 2 MiB page committed.
     u32 bytes_until_superpages = 1 << 20;
     slab::thread_model thread_model = slab::thread_model::single_threaded;
     bool is_slab_of_last_deallocation_cached = true;

@@ -257,6 +257,8 @@ void unpoison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usi
 #endif
 }
 
+// TODO: yield or block in the kernel after spinning a while. With more runnable threads than cores,
+// a preempted holder costs each waiter up to a time slice of spinning.
 [[fm_always_inline]] void lock_pool(pool_state& s) noexcept
 {
     constexpr u32 max_cpu_relax_calls_per_load = 64;

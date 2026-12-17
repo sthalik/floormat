@@ -170,6 +170,8 @@ template<u32 NumWords>
     {
         auto& d = D[k];
         const u64 old = atomic_fetch_or(&d.words[w], mask, memory_order::acq_rel);
+        // Passes a second free of p whose lookup ran before a merge gave back slab k. Catching that would need a
+        // generation count per slab.
         fm_assert(!(old & mask));
         // A free that set an earlier bit of the word may not have set the summary bit or listed the slab yet.
         if constexpr (NumWords > 1)
