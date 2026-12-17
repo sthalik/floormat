@@ -36,8 +36,8 @@ namespace friends_slot {
 constexpr u32 get_persona_name = 0;
 } // namespace friends_slot
 
-// MSVC passes `this` in ECX on x86 and as the first argument on x64. Calling slots as free functions keeps
-// the compiler's own C++ ABI out of calls into steamclient.
+// x64 MSVC passes `this` as the first argument, so calling slots as free functions keeps
+// the compiler's own C++ ABI out of calls into steamclient64.dll.
 template<typename R, typename... Args>
 R call_slot(void* iface, u32 slot, Args... args) noexcept
 {
