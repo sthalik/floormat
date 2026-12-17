@@ -420,8 +420,7 @@ finder::~finder() noexcept = default;
 result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params params,
                     const query& q, const Search::pred& pred, bool list_spots)
 {
-    auto& [known, cells, cands, rects, runs, spots, neighbor_octant_rects, end_rects,
-           also_from_rects, also_from_rect_ends] = *impl;
+    auto& [known, cells, cands, rects, runs, spots, neighbor_octant_rects, end_rects, _, _] = *impl;
     fm_assert(q.pos.chunk3().z == q.threat.chunk3().z);
     // Odd, so the octants checked lie evenly on both sides of the nearest one.
     fm_assert(q.octants == 0 || q.octants % 2 == 1 && q.octants <= 9);

@@ -140,13 +140,13 @@ void app::draw_load_pane(float main_menu_height)
     ImGui::SetNextWindowSize({460*dpi.x(), 420*dpi.y()}, ImGuiCond_Appearing);
 
     bool is_open = true;
-    if (auto b = begin_window("Load save file"_s, &is_open))
+    if (auto _ = begin_window("Load save file"_s, &is_open))
     {
         using LF = Path::ListFlag;
         constexpr StringView dirs[] = { save_dir ""_s, driver_save_dir ""_s };
         for (const auto& dir_name : dirs)
         {
-            const auto b2 = push_id(dir_name);
+            const auto _ = push_id(dir_name);
             auto dir = Path::join(loader.TEMP_PATH, dir_name);
             if (!Path::exists(dir))
                 continue;

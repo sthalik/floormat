@@ -34,10 +34,10 @@ constexpr Math::Vector2<T> rotate_point(Math::Vector2<T> rect, rotation r_old, r
     fm_assert(r_old < rotation_COUNT && r_new < rotation_COUNT);
     // the mirror below is a multiply by -1, and -128 wraps back to itself in i8
     rect = Math::max(rect, Math::Vector2<T>{T(-limits<T>::max)});
-    auto [m_offset0, i_offset0, i_size0] = rotation_symmetry(r_old);
+    auto [m_offset0, i_offset0, _] = rotation_symmetry(r_old);
     auto offset0_ = rect * Math::Vector2<T>(m_offset0);
     auto offset_n = Math::Vector2<T>(offset0_[i_offset0.x()], offset0_[i_offset0.y()]);
-    auto [m_offset1, i_offset1, i_size1] = rotation_symmetry(r_new);
+    auto [m_offset1, i_offset1, _] = rotation_symmetry(r_new);
     return Math::Vector2<T>{offset_n[i_offset1.x()], offset_n[i_offset1.y()]}*Math::Vector2<T>{m_offset1};
 }
 
@@ -57,10 +57,10 @@ constexpr Pair<Vector2b, Vector2b> rotate_offset(Vector2b offset, Vector2b bbox_
 constexpr Vector2ub rotate_size(Vector2ub size0, rotation r_old, rotation r_new)
 {
     fm_assert(r_old < rotation_COUNT && r_new < rotation_COUNT);
-    auto [m_offset0, i_offset0, i_size0] = rotation_symmetry(r_old);
+    auto [_, _, i_size0] = rotation_symmetry(r_old);
     auto size_n = Vector2ub(size0[i_size0.x()], size0[i_size0.y()]);
     //fm_debug_assert(r_old != rotation::N || offset_n == offset0 && size_n == size0);
-    auto [m_offset1, i_offset1, i_size1] = rotation_symmetry(r_new);
+    auto [_, _, i_size1] = rotation_symmetry(r_new);
     return Vector2ub{size_n[i_size1.x()], size_n[i_size1.y()]};
 }
 

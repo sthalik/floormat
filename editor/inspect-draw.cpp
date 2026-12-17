@@ -18,14 +18,14 @@ using namespace floormat::imgui;
 
 void app::draw_inspector()
 {
-    auto b = push_id("inspector");
+    auto _ = push_id("inspector");
 
     const auto dpi = M->dpi_scale();
     auto& w = M->world();
 
     for (auto i = (int)(inspectors.size()-1); i >= 0; i--)
     {
-        auto [id, target] = inspectors[i];
+        auto [id, _] = inspectors[i];
         auto eʹ = w.find_object(id);
         if (!eʹ)
         {
@@ -39,7 +39,7 @@ void app::draw_inspector()
         inspector_window_title(buf, e);
 
         bool is_open = true;
-        if (auto b2 = begin_window(buf, &is_open))
+        if (auto _ = begin_window(buf, &is_open))
             entities::inspect_object_subtype(e);
         if (!is_open)
             erase_inspector((unsigned)i);

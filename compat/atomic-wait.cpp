@@ -129,7 +129,7 @@ template<typename T> void wake(const volatile T* p, int count) noexcept
 #else
     auto& b = bucket_for(p);
     // A waiter loads *p under the mutex, so this orders the caller's store before that load.
-    std::lock_guard lk{b.mutex};
+    std::lock_guard _{b.mutex};
     for (waiter *prev = nullptr, *w = b.head; w && count > 0;)
     {
         waiter* next = w->next;

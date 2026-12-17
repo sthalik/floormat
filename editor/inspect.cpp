@@ -134,7 +134,7 @@ bool do_inspect_field(void* datum, const erased_accessor& accessor, field_repr r
                         preview = str;
                         break;
                     }
-                if (auto b = begin_combo(label, preview))
+                if (auto _ = begin_combo(label, preview))
                     for (const auto& [str, x] : list)
                     {
                         const bool is_selected = x == (usize)old_value;

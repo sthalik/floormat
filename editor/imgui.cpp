@@ -66,9 +66,9 @@ void app::init_imgui(Vector2i size)
 float app::draw_main_menu()
 {
     float main_menu_height = 0;
-    if (auto b = begin_main_menu())
+    if (auto _ = begin_main_menu())
     {
-        if (auto b2 = begin_menu("File"))
+        if (auto _ = begin_menu("File"))
         {
             bool do_new = false, do_quickload = false, do_load = false, do_quit = false;
             ImGui::MenuItem("New", nullptr, &do_new);
@@ -86,7 +86,7 @@ float app::draw_main_menu()
             else if (do_quit)
                 do_key(key_quit);
         }
-        if (auto b2 = begin_menu("Editor"))
+        if (auto _ = begin_menu("Editor"))
         {
             auto mode = _editor->mode();
             using m = editor_mode;
@@ -130,7 +130,7 @@ float app::draw_main_menu()
             if (ImGui::MenuItem("Show all Z levels", "T", b_all_z_levels))
                 do_key(key_render_all_z_levels);
         }
-        if (auto b2 = begin_menu("Tests"))
+        if (auto _ = begin_menu("Tests"))
         {
             if (ImGui::MenuItem("Text painter test", nullptr, _test_text_painter))
                 _test_text_painter = !_test_text_painter;
@@ -625,12 +625,12 @@ void app::draw_lightmap_test(float main_menu_height)
 
     ImGui::SetNextWindowSize(preview_size, ImGuiCond_Appearing);
 
-    auto b1 = push_style_var(ImGuiStyleVar_WindowPadding, {0, 0});
+    auto _ = push_style_var(ImGuiStyleVar_WindowPadding, {0, 0});
     constexpr auto flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar;
 
     ImGui::SetNextWindowPos(window_pos, ImGuiCond_Appearing);
 
-    if (auto b2 = begin_window("Lightmap", &is_open, flags))
+    if (auto _ = begin_window("Lightmap", &is_open, flags))
         ImGui::Image(shader.accum_texture().id(), preview_size, {0, 0}, {1, 1});
 
     if (!is_open)
@@ -661,7 +661,7 @@ void app::do_popup_menu()
 
     auto& e = *eʹ;
 
-    auto b0 = push_id(SCENERY_POPUP_NAME);
+    auto _ = push_id(SCENERY_POPUP_NAME);
 
     if (_pending_popup)
     {
@@ -669,7 +669,7 @@ void app::do_popup_menu()
         ImGui::OpenPopup(SCENERY_POPUP_NAME.data());
     }
 
-    if (auto b1 = begin_popup(SCENERY_POPUP_NAME))
+    if (auto _ = begin_popup(SCENERY_POPUP_NAME))
     {
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         ImGui::SeparatorText("Setup");

@@ -126,7 +126,7 @@ void app::draw_collision_boxes()
             continue;
         auto& c = *cʹ;
         c.ensure_passability();
-        const with_shifted_camera_offset o{shader, pos};
+        const with_shifted_camera_offset _{shader, pos};
         constexpr float maxf = 1 << 24, max2f[] = {maxf, maxf}, min2f[] = {-maxf, -maxf};
         const auto draw = [&](object_id data, const rect_type& rect)
         {
@@ -162,7 +162,7 @@ void app::draw_collision_boxes()
                 continue;
             auto& c = *cʹ;
             c.ensure_passability();
-            const with_shifted_camera_offset o{shader, c_pos};
+            const with_shifted_camera_offset _{shader, c_pos};
             auto t0 = Vector2(pt - point{c_pos, {}, {}});
             auto t1 = t0+Vector2(1e-4f);
             const auto draw = [&](u64 data, const rect_type& rect) {

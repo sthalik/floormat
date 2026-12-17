@@ -45,7 +45,7 @@ void resolve_wall_rotations(Array<Wall::Direction>& array, const std::array<DirA
         if (!DAI)
             continue;
         auto& D = array[DAI.val];
-        for (auto [group_name, ptr, gr] : Direction::groups)
+        for (auto [group_name, ptr, _] : Direction::groups)
         {
             auto& G = D.*ptr;
             if (!G.is_defined)
@@ -114,13 +114,13 @@ wall_atlas::wall_atlas(wall_atlas_def def, String path, const ImageView2D& img)
         const auto frame_count = _frame_array.size();
         fm_soft_assert(frame_count > 0);
         bool found = false;
-        for (auto [dir_name, dir] : wall_atlas::directions)
+        for (auto [_, dir] : wall_atlas::directions)
         {
             const auto* D = direction((usize)dir);
             fm_soft_assert(!!D == def.direction_mask[(usize)dir]);
             if (!D)
                 continue;
-            for (auto [group_name, gmemb, gr] : Direction::groups)
+            for (auto [_, gmemb, gr] : Direction::groups)
             {
                 const auto& G = D->*gmemb;
                 fm_soft_assert(G.is_defined == !!G.count);

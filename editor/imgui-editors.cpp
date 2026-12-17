@@ -139,7 +139,7 @@ void palette_thumbnail(editor& e, ImVec2 img_size, const wall_cell&, wall_atlas&
 void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, const bptr<ground_atlas>& atlas,
                                Vector2 dpi, ImDrawListSplitter& splitter)
 {
-    const auto b = push_id("tile-pane");
+    const auto _ = push_id("tile-pane");
 
     constexpr Color4 color_perm_selected{1, 1, 1, .7f},
                      color_selected{1, 0.843f, 0, .8f},
@@ -168,7 +168,7 @@ void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, co
         text({buf, len});
     };
     if (const auto flags = ImGuiTreeNodeFlags_(ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_Framed);
-        auto b2 = tree_node(name.data(), flags))
+        auto _ = tree_node(name.data(), flags))
     {
         do_caption();
         [[maybe_unused]] const raii_wrapper vars[] = {
@@ -208,7 +208,7 @@ void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, co
 template<typename T>
 void draw_palette_pane(editor& e, T& ed, Vector2 dpi)
 {
-    const auto b1 = push_id("palette-pane");
+    const auto _ = push_id("palette-pane");
     constexpr ImGuiTableFlags table_flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
     constexpr int ncolumns = has_type_and_group_columns<T> ? 4 : has_path_column<T> ? 3 : 2;
     const auto window_size = ImGui::GetWindowSize();
@@ -248,7 +248,7 @@ void draw_palette_pane(editor& e, T& ed, Vector2 dpi)
         auto atlasʹ = get_atlas(item);
         fm_debug_assert(atlasʹ);
         auto& atlas = *atlasʹ;
-        const auto b3 = push_id(name);
+        const auto _ = push_id(name);
         ImGui::TableNextRow(ImGuiTableRowFlags_None, row_height);
 
         if (ImGui::TableSetColumnIndex(0))
@@ -332,7 +332,7 @@ void app::draw_editor_pane(float main_menu_height)
         constexpr auto igwf = ImGuiWindowFlags_(ImGuiWindowFlags_NoDecoration |
                                                 ImGuiWindowFlags_NoMove |
                                                 ImGuiWindowFlags_NoSavedSettings);
-        const auto b = push_id("editor");
+        const auto _ = push_id("editor");
 
         const auto& style = ImGui::GetStyle();
         const float width = 425 * dpi.x();
@@ -341,11 +341,11 @@ void app::draw_editor_pane(float main_menu_height)
         if (_editor->mode() != editor_mode::tests)
             ImGui::SetNextFrameWantCaptureKeyboard(false);
         ImGui::SetNextWindowSize({width, (float)window_size.y()-main_menu_height - style.WindowPadding.y});
-        if (auto b2 = begin_window({}, nullptr, igwf))
+        if (auto _ = begin_window({}, nullptr, igwf))
         {
-            const auto b3 = push_id("editor-pane");
-            const auto b3ʹ = push_id((int)_editor->mode());
-            if (auto b4 = begin_list_box("##atlases", {-FLT_MIN, -1}))
+            const auto _ = push_id("editor-pane");
+            const auto _ = push_id((int)_editor->mode());
+            if (auto _ = begin_list_box("##atlases", {-FLT_MIN, -1}))
             {
                 if (ed)
                 {
@@ -365,7 +365,7 @@ void app::draw_editor_pane(float main_menu_height)
                 else if (_editor->mode() == editor_mode::tests)
                 {
                     // With no frame, an unchecked checkbox shows only its label.
-                    const auto b5 = push_style_color(ImGuiCol_FrameBg, Color4(frame_bg));
+                    const auto _ = push_style_color(ImGuiCol_FrameBg, Color4(frame_bg));
                     draw_tests_pane(width);
                 }
             }

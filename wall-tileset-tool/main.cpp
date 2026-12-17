@@ -291,7 +291,7 @@ bool do_direction(state& st, usize i)
 
     auto dir = Direction{};
 
-    for (auto [_str, ptr, tag] : Direction::groups)
+    for (auto [_, ptr, tag] : Direction::groups)
     {
         const auto& old_group = old_dir.*ptr;
         if (!old_group.is_defined)
@@ -412,7 +412,7 @@ int main(int argc, char** argv)
     auto groups = std::vector<group>{};
     groups.reserve(Wall::Group_COUNT);
 
-    for (auto [name, ptr, val] : Wall::Direction::groups)
+    for (auto [_, _, val] : Wall::Direction::groups)
     {
         groups.push_back({
             .frames = std::vector<frame>{},

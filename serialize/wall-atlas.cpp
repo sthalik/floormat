@@ -175,7 +175,7 @@ Array<Frame> read_all_frames(const nlohmann_json& jroot)
 
 bool is_direction_defined(const Direction& dir)
 {
-    for (auto [str, ptr, tag] : Direction::groups)
+    for (auto [_, ptr, _] : Direction::groups)
     {
         const auto& group = dir.*ptr;
         if (group.is_defined)
@@ -228,7 +228,7 @@ Direction read_direction_metadata(const nlohmann_json& jroot, Direction_ dir)
 
     Direction val;
 
-    for (auto [name, memfn, tag] : Direction::groups)
+    for (auto [name, memfn, _] : Direction::groups)
     {
         std::string_view s = {name.data(), name.size()};
         if (!jdir.contains(s))
@@ -285,7 +285,7 @@ void write_group_metadata(nlohmann_json& jgroup, const Group& val)
 
 void write_direction_metadata(nlohmann_json& jdir, const Direction& dir)
 {
-    for (auto [name, memfn, tag] : Direction::groups)
+    for (auto [name, memfn, _] : Direction::groups)
     {
         const auto& group = dir.*memfn;
         if (!group.is_defined)
