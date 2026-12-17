@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <sys/utsname.h>
+#elifdef __FreeBSD__
+#include <sys/sysctl.h>
 #endif
 #if !defined MAP_ANONYMOUS && defined MAP_ANON
 #define MAP_ANONYMOUS MAP_ANON
@@ -78,6 +80,17 @@ constexpr unsigned min_linux_version[] = {4, fm_TSAN ? 17u : 5u};
                  min_linux_version[0], min_linux_version[1]);
     return true;
 }();
+#elifdef __FreeBSD__
+// Bit 0 of vm.overcommit makes allocations fail once reserved swap exceeds swap_total.
+bool is_swap_reservation_enforced()
+{
+    static const bool ret = [] {
+        int overcommit = 0;
+        usize size = sizeof overcommit;
+        return sysctlbyname("vm.overcommit", &overcommit, &size, nullptr, 0) == 0 && (overcommit & 1);
+    }();
+    return ret;
+}
 #endif
 
 } // namespace
@@ -210,7 +223,7 @@ void virtual_memory::decommit_lazily(usize offset, usize bytes)
 #ifdef _WIN32
         if (bytes > 0 && !VirtualAlloc(_data + offset, bytes, MEM_RESET, PAGE_READWRITE))
             abort_with_os_error("lazy decommit", bytes);
-#elifdef __linux__
+#elif defined __linux__ || defined __FreeBSD__
         // MADV_FREE needs Linux 4.5. Before 4.12, on systems without swap it frees the pages at once.
         if (bytes > 0 && madvise(_data + offset, bytes, MADV_FREE) != 0)
             abort_with_os_error("lazy decommit", bytes);
@@ -225,6 +238,9 @@ bool virtual_memory::is_lazy_decommit_supported()
 #elifdef __linux__
     // MADV_FREE keeps the commit charge that overcommit mode 2 takes.
     return !is_overcommit_never();
+#elifdef __FreeBSD__
+    // MADV_FREE keeps the mapping, which holds its swap reservation.
+    return !is_swap_reservation_enforced();
 #else
     return false;
 #endif
