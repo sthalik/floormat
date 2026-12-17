@@ -150,6 +150,7 @@ void create_slab(const pool_constants& P, pool_state& s)
     }
     // Buffers get at least the alignment they would have in a slab starting a cache line.
     constexpr u32 line_bytes = (u32)hardware_constructive_interference_size;
+    static_assert(std::has_single_bit(line_bytes));
     const u32 buffer_bytes_alignment = u32{1} << std::countr_zero(P.buffer_bytes);
     u32 alignment = buffer_bytes_alignment < line_bytes ? buffer_bytes_alignment : line_bytes;
     if (P.buffer_align > alignment)
