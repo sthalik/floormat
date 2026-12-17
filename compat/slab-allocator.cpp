@@ -285,6 +285,8 @@ bool try_lock_pool(pool_state& s) noexcept
         unlock_pool_slowpath(P, s, word);
 }
 
+template<u32 NumWords> void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state& s);
+
 template<u32 NumWords>
 [[fm_noinline]] void push_slab_to_merge(const pool_constants& P, pool_state& s, u32 slab,
                                         bool is_slab_emptied) noexcept
@@ -312,7 +314,12 @@ template<u32 NumWords>
         atomic_fetch_sub(&s.num_slab_pushes_in_progress, 1u, memory_order::release);
         if (is_slab_emptied && !(word & pool_lock_bit))
         {
+            // Another push may have set needs_merge without putting the slab on the list yet.
+            const bool is_slab_push_in_progress =
+                is_slab_on_list && atomic_load(&s.num_slab_pushes_in_progress, memory_order::acquire);
             merge_deallocated_bits<NumWords>(P, s);
+            if (is_slab_push_in_progress)
+                merge_deallocated_bits_of_every_slab<NumWords>(P, s);
             unlock_pool(P, s);
         }
     }
@@ -440,12 +447,17 @@ template<u32 NumWords>
 void merge_deallocated_bits(const pool_constants& P, pool_state& s)
 {
     constexpr u32 locked_with_empty_list = pool_lock_bit | no_slab_to_merge;
-    if (atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed) != locked_with_empty_list)
+    auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
+    auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
+    while (atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed) != locked_with_empty_list)
     {
-        auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
-        auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
         u32 k = atomic_exchange(&s.lock_and_first_slab_to_merge, locked_with_empty_list, memory_order::acquire);
         fm_debug3_assert(k & pool_lock_bit);
+        // The deallocate() that set the bit may have emptied a slab another push hasn't put on the list yet.
+        // At count 0 that push has put it there, and the next exchange takes it.
+        const bool is_slab_emptied_while_locked = k & slab_emptied_while_locked_bit;
+        const bool is_slab_push_in_progress =
+            is_slab_emptied_while_locked && atomic_load(&s.num_slab_pushes_in_progress, memory_order::acquire);
         k &= no_slab_to_merge;
         while (k != no_slab_to_merge)
         {
@@ -464,6 +476,13 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
                 merge_deallocated_bits_of_slab<NumWords>(P, s, k);
             k = next;
         }
+        if (is_slab_push_in_progress)
+        {
+            merge_deallocated_bits_of_every_slab<NumWords>(P, s);
+            break;
+        }
+        else if (!is_slab_emptied_while_locked)
+            break;
     }
 }
 

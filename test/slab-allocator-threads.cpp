@@ -49,6 +49,8 @@ struct tag_full_reservation_reclaiming_slab_of_locked_pool;
 struct tag_free_into_slab_with_unfinished_free;
 struct tag_free_into_slab_with_unfinished_push;
 struct tag_full_reservation_reclaiming_slab_with_unfinished_push;
+struct tag_slab_emptied_with_unfinished_push;
+struct tag_slab_emptied_while_locked_with_unfinished_push;
 struct tag_large_array_deallocated_during_first_slab_creation;
 struct tag_concurrent_maintenance;
 struct tag_threads_creating_slabs_past_bytes_until_superpages;
@@ -964,6 +966,57 @@ void test_full_reservation_reclaiming_slab_with_unfinished_push()
     r.deallocate_array<16>(q, 1 << 20);
 }
 
+constexpr slab::tunables two_buffer_slab_tunables{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
+                                                  .thread_model = multi_threaded,
+                                                  .buffer_source = slab::buffer_source::slabs};
+
+// Returns the pool after p[0] and p[1] fill slab 0, and slab 1 is kept empty after holding p[2] and p[3].
+template<typename R, u32 Bytes>
+slab::detail::pool_state& allocate_slabs_with_kept_slab_1(R& r, char* (&p)[4])
+{
+    static_assert(R::template pool_constants<Bytes, 16>.num_buffers_in_first_slab == 2 &&
+                  R::template pool_constants<Bytes, 16>.num_buffers_per_slab == 2);
+    for (char*& x : p)
+        x = static_cast<char*>(r.template allocate<Bytes, 16>());
+    r.template deallocate<Bytes, 16>(p[2]);
+    r.template deallocate<Bytes, 16>(p[3]);
+    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<Bytes, 16>());
+    fm_assert(s.num_slabs_created == 2 && s.kept_empty_slab == 1);
+    return s;
+}
+
+// p[1]'s free empties slab 0 while p[0]'s free has set needs_merge and not yet listed the slab.
+void test_slab_emptied_with_unfinished_push()
+{
+    using R = slab::memory_resource<tag_slab_emptied_with_unfinished_push, two_buffer_slab_tunables>;
+    constexpr u32 bytes = 4096;
+    R r;
+    char* p[4];
+    auto& s = allocate_slabs_with_kept_slab_1<R, bytes>(r, p);
+    free_calling_before_listing_slab_0(s, p[0], bytes, [&] { r.deallocate<bytes, 16>(p[1]); });
+    fm_assert(s.num_given_back_slabs == 1);
+    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
+}
+
+// As above, under the pool's lock. The thread holding it merges before p[0]'s free lists the slab.
+void test_slab_emptied_while_locked_with_unfinished_push()
+{
+    using R = slab::memory_resource<tag_slab_emptied_while_locked_with_unfinished_push, two_buffer_slab_tunables>;
+    constexpr u32 bytes = 4096;
+    constexpr auto& P = R::template pool_constants<bytes, 16>;
+    R r;
+    char* p[4];
+    auto& s = allocate_slabs_with_kept_slab_1<R, bytes>(r, p);
+    slab::detail::lock_pool(s);
+    free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
+        r.deallocate<bytes, 16>(p[1]);
+        slab::detail::merge_deallocated_bits<1>(P, s);
+    });
+    slab::detail::unlock_pool(P, s);
+    fm_assert(s.num_given_back_slabs == 1);
+    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
+}
+
 template<typename R>
 void free_array_then_give_back_empty_slabs(void* resource) noexcept
 {
@@ -1798,6 +1851,8 @@ void Test::test_slab_allocator_threads()
     test_free_into_slab_with_unfinished_free();
     test_free_into_slab_with_unfinished_push();
     test_full_reservation_reclaiming_slab_with_unfinished_push();
+    test_slab_emptied_with_unfinished_push();
+    test_slab_emptied_while_locked_with_unfinished_push();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
