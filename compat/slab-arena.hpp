@@ -23,6 +23,8 @@ enum class buffer_source : u8
 struct tunables
 {
     static constexpr u32 no_superpages = (u32)-1;
+    // As min_bytes_freed_before_decommitting, leaves decommitting free extents to release_unused_memory().
+    static constexpr usize no_automatic_decommitting = (usize)-1;
 
     // A power of two, at most 64 GiB.
     usize arena_reservation_bytes = sizeof(void*) == 8 ? usize{64} << 30 : usize{256} << 20;

@@ -870,6 +870,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
 void maybe_decommit_free_extents(arena& a)
 {
     if (a.net_bytes_freed_since_decommitting >= a.min_bytes_freed_before_decommitting &&
+        a.min_bytes_freed_before_decommitting != tunables::no_automatic_decommitting &&
         a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= a.min_bytes_freed_before_decommitting)
         decommit_extents_on_free_lists(a, false);
 }

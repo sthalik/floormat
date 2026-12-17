@@ -1125,6 +1125,49 @@ void test_reused_free_memory_postpones_decommitting()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_no_automatic_decommitting;
+
+template<slab::thread_model Model>
+void test_no_automatic_decommitting()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .min_bytes_freed_before_decommitting =
+                                          slab::tunables::no_automatic_decommitting};
+    using R = slab::memory_resource<tag_no_automatic_decommitting, tunables>;
+    // Freeing either set would start a decommit pass under the default min_bytes_freed_before_decommitting.
+    // The second pass would decommit the first set, which the first pass skips as freed since the pass before.
+    constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
+    R r;
+    char* freed[2][3];
+    char* live[2];
+    for (u32 i = 0; i < 2; i++)
+    {
+        for (char*& p : freed[i])
+            p = static_cast<char*>(r.template allocate_array<16>(free_bytes));
+        live[i] = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    }
+    for (u32 i = 0; i < 2; i++)
+    {
+        for (char* p : freed[i])
+        {
+            write_pattern(p, free_bytes, 251 + i * 6);
+            r.template deallocate_array<16>(p, free_bytes);
+        }
+        char* const small = static_cast<char*>(r.template allocate_array<16>(65536));
+        r.template deallocate_array<16>(small, 65536);
+    }
+    char* const page = freed[0][1] + (12 << 20);
+    fm_assert(r.arena().num_extents_decommitted == 0 && is_page_committed(page));
+    r.release_unused_memory();
+    fm_assert(r.arena().num_extents_decommitted > 0 && !is_page_committed(page));
+    for (char* p : live)
+        r.template deallocate_array<16>(p, live_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
 struct tag_reused_older_free_extents_not_postponing_decommitting;
 
 template<slab::thread_model Model>
@@ -1282,6 +1325,8 @@ void run_slab_allocator_virtual_memory_tests()
     test_decommitted_free_extents<multi_threaded, true>();
     test_reused_free_memory_postpones_decommitting<single_threaded>();
     test_reused_free_memory_postpones_decommitting<multi_threaded>();
+    test_no_automatic_decommitting<single_threaded>();
+    test_no_automatic_decommitting<multi_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();
