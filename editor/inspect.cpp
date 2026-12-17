@@ -74,7 +74,7 @@ bool do_inspect_field(void* datum, const erased_accessor& accessor, field_repr r
     case enabled: should_disable = false; break;
     }
     should_disable = should_disable || !accessor.can_write();
-    [[maybe_unused]] auto disabler = begin_disabled(should_disable);
+    auto _ = begin_disabled(should_disable);
     bool ret = false, committed = false;
     const char* const label = label_left(accessor.field_name, buf, (float)label_width);
     T value{};

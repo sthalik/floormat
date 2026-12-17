@@ -144,7 +144,7 @@ void upload_rect(Atlas& atlas, const Sprite& sprite, PixelFormat format, ArrayVi
 
 void clear_layers_to_magenta(GL::Texture2DArray& texture, Vector2i layer_size, u32 first, u32 end)
 {
-    const framebuffer_saver saver;
+    const framebuffer_saver _;
     GL::Framebuffer fb{{{}, layer_size}};
     for (auto i = first; i < end; i++)
     {
@@ -240,8 +240,8 @@ Array<GL::Buffer> read_layers_into_pixel_buffers(GL::Texture2DArray& texture, Ve
     }
     if (!buffers.isEmpty())
     {
-        const with_gl_errors scope{gl_error_policy::error};
-        const framebuffer_saver saver;
+        const with_gl_errors _{gl_error_policy::error};
+        const framebuffer_saver _;
         GL::Framebuffer fb{{{}, layer_size}};
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glPixelStorei(GL_PACK_ROW_LENGTH, 0);
@@ -366,7 +366,7 @@ AtlasTexture make_atlas_texture(Atlas& atlas, u32 new_layer_count)
     AtlasTexture new_texture{GL::Texture2DArray{NoCreate}, new_layer_count, 0};
     if (atlas.layer_copy == layer_copy_mode::sparse_texture)
     {
-        const with_gl_errors scope{gl_error_policy::error};
+        const with_gl_errors _{gl_error_policy::error};
         const auto layer_size = Vector2i{(Int)atlas.layer_width, (Int)atlas.layer_height};
         const auto sparse_texture_layer_count =
             Math::min(atlas.limits.layer_count, atlas.limits.sparse_array_texture_layer_count);
@@ -458,7 +458,7 @@ void copy_uploaded_layers(const Atlas& atlas, LayerCopySource& source, GL::Textu
     }
     else if (atlas.uploaded_layer_count > 0)
     {
-        const framebuffer_saver saver;
+        const framebuffer_saver _;
         const auto rect = Range2Di{{}, layer_size};
         constexpr auto attachment = GL::Framebuffer::ColorAttachment{0};
         GL::Framebuffer src_fb{rect}, dst_fb{rect};
@@ -490,7 +490,7 @@ void grow_texture(Atlas& atlas, u32 new_layer_count)
     auto new_texture = make_atlas_texture(atlas, new_layer_count);
     auto source = make_layer_copy_source(atlas);
     {
-        const with_gl_errors scope{gl_error_policy::error};
+        const with_gl_errors _{gl_error_policy::error};
         alloc_texture_layers(atlas, new_texture, new_layer_count);
         copy_uploaded_layers(atlas, source, new_texture.texture);
     }
@@ -510,7 +510,7 @@ void ensure_texture(Atlas& atlas)
     {
         if (atlas.virtual_page_height)
         {
-            const with_gl_errors scope{gl_error_policy::error};
+            const with_gl_errors _{gl_error_policy::error};
             commit_rows_up_to_next_y(atlas);
         }
     }
@@ -657,7 +657,7 @@ void flush(Atlas& atlas)
 {
     ensure_texture(atlas);
     {
-        const with_gl_errors scope{gl_error_policy::error};
+        const with_gl_errors _{gl_error_policy::error};
         for (auto i = 0u; i < (u32)atlas.pending.size(); i++)
         {
             const auto& p = atlas.pending[i];
@@ -746,10 +746,10 @@ std::array<Vector3, 4> texcoords_for_sprite(const Atlas& atlas, const Sprite& sp
 void read_layer_pixels(GL::Texture2DArray& texture, Int layer, Range2Di rect, const MutableImageView2D& out)
 {
     fm_assert(out.size() == rect.size());
-    const with_gl_errors scope{gl_error_policy::error};
+    const with_gl_errors _{gl_error_policy::error};
     // NVIDIA's first glGetTextureSubImage on a texture is slower than a framebuffer read. On a sparse texture it
     // takes time proportional to the texture's virtual size.
-    const framebuffer_saver saver;
+    const framebuffer_saver _;
     GL::Framebuffer fb{rect};
     fb.attachTextureLayer(GL::Framebuffer::ColorAttachment{0}, texture, 0, layer);
     fb.read(rect, out);
@@ -781,7 +781,7 @@ void read_layer_pixels(Atlas& atlas, u32 layer, const MutableImageView2D& out)
 GL::Texture2D copy_rect(Atlas& atlas, const Sprite& sprite)
 {
     flush(atlas);
-    const with_gl_errors scope{gl_error_policy::error};
+    const with_gl_errors _{gl_error_policy::error};
     const auto size = Vector2i(rect_size(sprite));
     const auto layer_size = Vector2i{(Int)atlas.layer_width, (Int)atlas.layer_height};
     GL::Texture2D ret;
@@ -790,7 +790,7 @@ GL::Texture2D copy_rect(Atlas& atlas, const Sprite& sprite)
        .setMagnificationFilter(GL::SamplerFilter::Nearest)
        .setMinificationFilter(GL::SamplerFilter::Nearest);
     {
-        const framebuffer_saver saver;
+        const framebuffer_saver _;
         constexpr auto attachment = GL::Framebuffer::ColorAttachment{0};
         GL::Framebuffer src_fb{{{}, layer_size}}, dst_fb{{{}, size}};
         src_fb.attachTextureLayer(attachment, atlas.texture, 0, (Int)sprite.layer);

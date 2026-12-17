@@ -324,7 +324,7 @@ int app::run_from_argv(const int argc, const char* const* const argv)
 int main(int argc, char** argv)
 {
     floormat::loader_::maybe_init_system();
-    const floormat::with_game_mode game_mode;
+    const floormat::with_game_mode _;
     return floormat::app::run_from_argv(argc, argv);
 }
 

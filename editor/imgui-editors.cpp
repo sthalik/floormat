@@ -171,7 +171,7 @@ void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, co
         auto _ = tree_node(name.data(), flags))
     {
         do_caption();
-        [[maybe_unused]] const raii_wrapper vars[] = {
+        const raii_wrapper _[] = {
             push_style_var(ImGuiStyleVar_FramePadding, {2*dpi[0], 2*dpi[1]}),
             push_style_color(ImGuiCol_ButtonHovered, color_hover),
         };
@@ -184,7 +184,7 @@ void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, co
             if (i > 0 && i % per_row == 0)
                 ImGui::NewLine();
 
-            [[maybe_unused]] const raii_wrapper varsʹ[] = {
+            const raii_wrapper _[] = {
                 selected ? push_style_color(ImGuiCol_Button, color_selected) : raii_wrapper{},
                 selected ? push_style_color(ImGuiCol_ButtonHovered, color_selected) : raii_wrapper{},
                 perm_selected ? push_style_color(ImGuiCol_Button, color_perm_selected) : raii_wrapper{},
@@ -319,7 +319,7 @@ void app::draw_editor_pane(float main_menu_height)
         active ? M->start_text_input() : M->stop_text_input();
 
     const auto frame_bg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
-    [[maybe_unused]] const raii_wrapper vars[] = {
+    const raii_wrapper _[] = {
         push_style_var(ImGuiStyleVar_WindowPadding, {8*dpi[0], 8*dpi[1]}),
         push_style_var(ImGuiStyleVar_WindowBorderSize, 0),
         push_style_var(ImGuiStyleVar_FramePadding, {4*dpi[0], 4*dpi[1]}),

@@ -56,7 +56,7 @@ sha1_digest sha1(HCRYPTPROV prov, const void* data, u32 size) noexcept
     HCRYPTHASH hash;
     if (!CryptCreateHash(prov, CALG_SHA1, 0, 0, &hash))
         return d;
-    ScopeGuard hash_guard{hash, CryptDestroyHash};
+    ScopeGuard _{hash, CryptDestroyHash};
     DWORD digest_size = sizeof d.bytes;
     d.ok = CryptHashData(hash, (const BYTE*)data, size, 0) &&
            CryptGetHashParam(hash, HP_HASHVAL, d.bytes, &digest_size, 0) && digest_size == sizeof d.bytes;
@@ -82,7 +82,7 @@ child_state check_child(HKEY children, const wchar_t* guid, ArrayView<wchar_t> b
     HKEY key;
     if (auto err = RegOpenKeyExW(children, guid, 0, KEY_QUERY_VALUE, &key); err != ERROR_SUCCESS)
         return err == ERROR_FILE_NOT_FOUND ? child_state::missing : child_state::other;
-    ScopeGuard key_guard{key, RegCloseKey};
+    ScopeGuard _{key, RegCloseKey};
     if (RegGetValueW(key, nullptr, L"Arguments", RRF_RT_ANY, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
         return child_state::other;
     // buf holds our path and its NUL, so a longer path fails with ERROR_MORE_DATA.
@@ -124,7 +124,7 @@ auto with_game_mode::designate() noexcept -> entry
     HCRYPTPROV prov;
     if (!CryptAcquireContextW(&prov, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
         return entry::failed;
-    ScopeGuard prov_guard{prov, [](HCRYPTPROV p) { CryptReleaseContext(p, 0); }};
+    ScopeGuard _{prov, [](HCRYPTPROV p) { CryptReleaseContext(p, 0); }};
     const auto name_digest = sha1(prov, name, name_bytes);
     // Same path, same GUID, so two first launches at once write one entry. Version 8, because
     // version 5 also hashes a namespace.
@@ -140,17 +140,17 @@ auto with_game_mode::designate() noexcept -> entry
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"System\\GameConfigStore\\Children", 0, nullptr, 0,
                         KEY_CREATE_SUB_KEY, nullptr, &children, nullptr) != ERROR_SUCCESS)
         return entry::failed;
-    ScopeGuard children_guard{children, RegCloseKey};
+    ScopeGuard _{children, RegCloseKey};
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"System\\GameConfigStore\\Parents", 0, nullptr, 0,
                         KEY_CREATE_SUB_KEY, nullptr, &parents, nullptr) != ERROR_SUCCESS)
         return entry::failed;
-    ScopeGuard parents_guard{parents, RegCloseKey};
+    ScopeGuard _{parents, RegCloseKey};
 
     // Two spare NULs keep the list terminated whatever the stored value holds.
     Array<wchar_t> list;
     if (HKEY parent; RegOpenKeyExW(parents, parent_name, 0, KEY_QUERY_VALUE, &parent) == ERROR_SUCCESS)
     {
-        ScopeGuard parent_guard{parent, RegCloseKey};
+        ScopeGuard _{parent, RegCloseKey};
         DWORD bytes = 0;
         auto err = RegGetValueW(parent, nullptr, L"Children", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes);
         if (err == ERROR_SUCCESS)
@@ -203,7 +203,7 @@ auto with_game_mode::designate() noexcept -> entry
     if (!protect || !protect(&in, nullptr, nullptr, nullptr, nullptr,
                              CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &blob))
         return entry::failed;
-    ScopeGuard blob_guard{blob.pbData, LocalFree};
+    ScopeGuard _{blob.pbData, LocalFree};
 
     Array<wchar_t> dir{ValueInit, dir_len + 1};
     std::memcpy(dir.data(), path.data(), dir_len * sizeof(wchar_t));

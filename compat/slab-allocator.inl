@@ -531,7 +531,7 @@ template<usize Size, usize Align, typename T>
 {
     if constexpr (!std::is_void_v<T>)
         static_assert(Size == sizeof(T) && Align == alignof(T));
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     constexpr u32 index = size_class_index(Size, Align);
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         return allocate<Size, Align, void>();
@@ -570,7 +570,7 @@ template<usize Size, usize Align, typename T>
 {
     if constexpr (!std::is_void_v<T>)
         static_assert(Size == sizeof(T) && Align == alignof(T));
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     constexpr u32 index = size_class_index(Size, Align);
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         deallocate<Size, Align, void>(p);
@@ -600,7 +600,7 @@ template<usize Align>
 {
     constexpr usize align = Align < 16 ? 16 : Align;
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     const u32 index = bytes <= detail::max_array_size_class_bytes ? array_size_class_index<Align>(bytes) : (u32)-1;
     if (index != (u32)-1)
     {
@@ -662,7 +662,7 @@ template<usize Align>
     constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
     constexpr bool is_slab_of_last_deallocation_cached =
         !is_deallocation_lock_free && Tunables.is_slab_of_last_deallocation_cached;
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     const u32 index = bytes <= detail::max_array_size_class_bytes ? array_size_class_index<Align>(bytes) : (u32)-1;
     if (index != (u32)-1)
     {
@@ -722,7 +722,7 @@ template<usize Align>
 template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
 {
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     if constexpr (has_slabs)
     {
         // Freeing the last buffer of the slab a pool keeps empty neither merges nor lists the pool.
@@ -740,7 +740,7 @@ template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 {
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     constexpr u32 index = size_class_index(Size, Align);
     static_assert(index != (u32)-1);
     constexpr auto& P = pool_constants<Size, Align>;
@@ -766,7 +766,7 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 template<typename Tag, tunables Tunables>
 u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 {
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     u32 ret = atomic_load(&_num_allocated_large_buffers, memory_order::relaxed) +
               atomic_load(&_arena.num_allocated_array_extents, memory_order::relaxed);
     for_each_pool([&ret](pool_type* pool) {
@@ -791,7 +791,7 @@ template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has_slabs)
 {
-    [[maybe_unused]] const auto collision_check = check_thread_collision();
+    const auto _ = check_thread_collision();
     constexpr u32 index = size_class_index(Size, Align);
     static_assert(index != (u32)-1);
     constexpr auto& P = pool_constants<Size, Align>;

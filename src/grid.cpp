@@ -20,7 +20,7 @@ u32 g_slot_count = 0;
 
 u32 take_slot_index()
 {
-    Locker<Spinlock> guard{g_slot_lock};
+    Locker<Spinlock> _{g_slot_lock};
     if (!g_free_slots.isEmpty())
     {
         const auto i = g_free_slots.back();
@@ -32,7 +32,7 @@ u32 take_slot_index()
 
 void put_slot_index(u32 i)
 {
-    Locker<Spinlock> guard{g_slot_lock};
+    Locker<Spinlock> _{g_slot_lock};
     arrayReserve(g_free_slots, 16);
     arrayAppend(g_free_slots, i);
 }
@@ -40,7 +40,7 @@ void put_slot_index(u32 i)
 
 u64 GridBase::next_build_no()
 {
-    Locker<Spinlock> guard{g_build_seq_lock};
+    Locker<Spinlock> _{g_build_seq_lock};
     return ++g_build_seq;
 }
 

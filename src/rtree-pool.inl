@@ -28,13 +28,13 @@ template<typename T> void rtree_pool<T>::unpoison([[maybe_unused]] node_u* n) no
 
 template<typename T> usize rtree_pool<T>::alive_count() const
 {
-    Locker<Spinlock> guard{pool_lock};
+    Locker<Spinlock> _{pool_lock};
     return live_count;
 }
 
 template<typename T> rtree_pool<T>::~rtree_pool() noexcept
 {
-    Locker<Spinlock> guard{pool_lock};
+    Locker<Spinlock> _{pool_lock};
     fm_assert_equal(0zu, live_count);
 #ifdef RTREE_POOL_DEBUG
     auto last = dtor_counter;
@@ -61,7 +61,7 @@ noexcept(noexcept(T{std::declval<Xs>()...}))
 {
     node_u* n;
     {
-        Locker<Spinlock> guard{pool_lock};
+        Locker<Spinlock> _{pool_lock};
         if (!free_list) [[unlikely]]
         {
             constexpr u32 alloc_batch = 1024;
@@ -96,7 +96,7 @@ noexcept(noexcept(T{std::declval<Xs>()...}))
         try {
             return new (&n->data) T{forward<Xs>(args)...};
         } catch (...) {
-            Locker<Spinlock> guard{pool_lock};
+            Locker<Spinlock> _{pool_lock};
             live_count--;
             n->next = free_list;
             free_list = n;
@@ -119,13 +119,13 @@ noexcept(std::is_nothrow_destructible_v<T>)
             ptr->~T();
         } catch (...) {
             {
-                Locker<Spinlock> guard{pool_lock};
+                Locker<Spinlock> _{pool_lock};
                 live_count--;
             }
             delete n;
             throw;
         }
-    Locker<Spinlock> guard{pool_lock};
+    Locker<Spinlock> _{pool_lock};
     live_count--;
     n->next = free_list;
     free_list = n;

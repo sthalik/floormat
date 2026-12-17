@@ -25,7 +25,7 @@ void path_search_result::deallocate_node() noexcept
 {
     arrayClear(_node->vec);
     arrayClear(_node->smoothings);
-    Locker<Spinlock> guard{g_pool_lock};
+    Locker<Spinlock> _{g_pool_lock};
     _node->_next = move(_pool);
     _pool = move(_node);
 }
@@ -56,7 +56,7 @@ void path_search_result::allocate_node()
         return;
 
     {
-        Locker<Spinlock> guard{g_pool_lock};
+        Locker<Spinlock> _{g_pool_lock};
         if (_pool)
         {
             _node = move(_pool);
