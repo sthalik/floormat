@@ -14,6 +14,7 @@ constexpr char usage[] = R"(usage: floormat-steam-cli <app-id> <command> [args]
   owns <app-id>             whether the user owns an app
   dlc <app-id>              whether a DLC is installed
   progress <name> <n> <max> show progress toward an achievement
+  global <name>             percentage of players who unlocked an achievement
   presence <key> <value>    set rich presence until the process exits
   achievements              every achievement with its unlock state
   unlock <name>             unlock an achievement
@@ -42,6 +43,42 @@ bool wait_for_stats() noexcept
     return false;
 }
 
+// Runs callbacks until status() leaves pending, for up to 5 s.
+Steam::request_status wait_for_request(Steam::request_status (*status)() noexcept) noexcept
+{
+    for (int i = 0; i < 100 && status() == Steam::request_status::pending; i++)
+    {
+        Sleep(50);
+        Steam::run_callbacks();
+    }
+    return status();
+}
+
+bool store_stats_and_wait() noexcept
+{
+    return Steam::store_stats() && wait_for_request(Steam::stats_store_status) == Steam::request_status::succeeded;
+}
+
+int print_global_achievement_percent(StringView name) noexcept
+{
+    if (!Steam::request_global_achievement_percentages() ||
+        wait_for_request(Steam::global_achievement_percentages_status) != Steam::request_status::succeeded)
+    {
+        std::fprintf(stderr, "can't get global achievement percentages\n");
+        return 1;
+    }
+    else if (auto percent = Steam::global_achievement_percent(name))
+    {
+        std::printf("%g\n", (double)*percent);
+        return 0;
+    }
+    else
+    {
+        std::fprintf(stderr, "no achievement '%s'\n", name.data());
+        return 1;
+    }
+}
+
 int list_achievements() noexcept
 {
     if (!wait_for_stats())
@@ -65,9 +102,9 @@ int unlock_or_clear_achievement(StringView name, bool unlock) noexcept
         std::fprintf(stderr, "no achievement '%s'\n", name.data());
         return 1;
     }
-    else if (!Steam::store_stats())
+    else if (!store_stats_and_wait())
     {
-        std::fprintf(stderr, "StoreStats failed\n");
+        std::fprintf(stderr, "can't store stats\n");
         return 1;
     }
     else
@@ -171,9 +208,9 @@ int run_self_test() noexcept
     if (ok && !name.isEmpty())
     {
         auto before = Steam::is_achievement_unlocked(name);
-        bool unlocked = Steam::set_achievement(name) && Steam::store_stats();
+        bool unlocked = Steam::set_achievement(name) && store_stats_and_wait();
         auto during = Steam::is_achievement_unlocked(name);
-        bool cleared = Steam::clear_achievement(name) && Steam::store_stats();
+        bool cleared = Steam::clear_achievement(name) && store_stats_and_wait();
         auto after = Steam::is_achievement_unlocked(name);
         bool pass = before && during && *during && unlocked && cleared && after && !*after;
         std::printf("%s: unlock and clear %s\n", name.data(), pass ? "ok" : "FAILED");
@@ -235,6 +272,8 @@ int run_command(StringView cmd, int argc, char** argv) noexcept
         else
             return 0;
     }
+    else if (cmd == "global"_s && argc == 1)
+        return print_global_achievement_percent(argv[0]);
     else if (cmd == "achievements"_s)
         return list_achievements();
     else if ((cmd == "unlock"_s || cmd == "clear"_s) && argc == 1)
