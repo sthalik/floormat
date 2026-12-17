@@ -2,8 +2,12 @@
 #include "compat/assert.hpp"
 #include <bit>
 #include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <iterator>
 #include <cr/StringView.h>
 #include <windows.h>
+#include <shellapi.h>
 
 namespace floormat::Steam {
 
@@ -19,7 +23,7 @@ constexpr u32 create_steam_pipe = 0, release_steam_pipe = 1, connect_to_global_u
 namespace user_stats_slot {
 constexpr u32 get_stat_float = 0, get_stat_int32 = 1, set_stat_float = 2, set_stat_int32 = 3,
               get_achievement = 5, set_achievement = 6, clear_achievement = 7, store_stats = 9,
-              get_num_achievements = 13, get_achievement_name = 14;
+              indicate_achievement_progress = 12, get_num_achievements = 13, get_achievement_name = 14;
 } // namespace user_stats_slot
 
 namespace remote_storage_slot {
@@ -29,15 +33,30 @@ constexpr u32 file_write = 0, file_read = 1, file_delete = 6, file_exists = 13, 
 } // namespace remote_storage_slot
 
 namespace utils_slot {
-constexpr u32 get_app_id = 9, run_frame = 14;
+constexpr u32 get_app_id = 9, run_frame = 14, is_overlay_enabled = 17;
 } // namespace utils_slot
 
 namespace friends_slot {
-constexpr u32 get_persona_name = 0;
+constexpr u32 get_persona_name = 0, activate_game_overlay = 27, activate_game_overlay_to_web_page = 29,
+              activate_game_overlay_to_store = 30, set_rich_presence = 41, clear_rich_presence = 42;
 } // namespace friends_slot
 
-// x64 MSVC passes `this` as the first argument, so calling slots as free functions keeps
-// the compiler's own C++ ABI out of calls into steamclient64.dll.
+namespace user_slot {
+constexpr u32 get_steam_id = 2;
+} // namespace user_slot
+
+namespace apps_slot {
+constexpr u32 get_current_game_language = 4, is_subscribed_app = 6, is_dlc_installed = 7;
+} // namespace apps_slot
+
+namespace timeline_slot {
+constexpr u32 set_timeline_tooltip = 0, clear_timeline_tooltip = 1, set_timeline_game_mode = 2,
+              add_instantaneous_timeline_event = 3, start_game_phase = 10, end_game_phase = 11,
+              set_game_phase_id = 12;
+} // namespace timeline_slot
+
+// MSVC passes `this` in ECX on x86 and as the first argument on x64. Calling slots as free functions keeps
+// the compiler's own C++ ABI out of calls into steamclient.
 template<typename R, typename... Args>
 R call_slot(void* iface, u32 slot, Args... args) noexcept
 {
@@ -72,6 +91,9 @@ struct state
     void* remote_storage = nullptr;
     void* utils = nullptr;
     void* friends = nullptr;
+    void* steam_user = nullptr;
+    void* apps = nullptr;
+    void* timeline = nullptr;
     get_callback_fn get_callback = nullptr;
     free_last_callback_fn free_last_callback = nullptr;
     i32 pipe = 0;
@@ -103,6 +125,27 @@ HMODULE load_steamclient() noexcept
     return LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 }
 
+// Left loaded at shutdown, as steam_api[64].dll does.
+void load_overlay_renderer() noexcept
+{
+#ifdef __i386__
+    constexpr wchar_t name[] = L"gameoverlayrenderer.dll";
+#else
+    constexpr wchar_t name[] = L"gameoverlayrenderer64.dll";
+#endif
+    if (GetModuleHandleW(name))
+        return;
+    wchar_t path[MAX_PATH * 2];
+    DWORD len = GetModuleFileNameW(st.steamclient, path, MAX_PATH * 2);
+    if (!len || len >= MAX_PATH * 2)
+        return;
+    wchar_t* slash = wcsrchr(path, L'\\');
+    if (!slash || (size_t)(slash + 1 - path) + std::size(name) > MAX_PATH * 2)
+        return;
+    wmemcpy(slash + 1, name, std::size(name));
+    LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
 template<typename T> T get_export(HMODULE dll, const char* name) noexcept
 {
     return std::bit_cast<T>(GetProcAddress(dll, name));
@@ -124,6 +167,27 @@ void set_env_if_unset(const char* name, u64 value) noexcept
 }
 
 } // namespace
+
+bool restart_app_if_necessary(u32 app_id) noexcept
+{
+    if (!app_id)
+        return false;
+    char env[32];
+    DWORD len = GetEnvironmentVariableA("SteamAppId", env, sizeof env);
+    if (len && len < sizeof env && std::strtoul(env, nullptr, 10))
+        return false;
+    if (FILE* f = std::fopen("steam_appid.txt", "rb"))
+    {
+        char buf[256] = {};
+        std::fread(buf, 1, sizeof buf - 1, f);
+        std::fclose(f);
+        if (std::strtoul(buf, nullptr, 10))
+            return false;
+    }
+    wchar_t url[32];
+    swprintf(url, std::size(url), L"steam://run/%u", app_id);
+    return (INT_PTR)ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL) > 32;
+}
 
 bool init() noexcept
 {
@@ -150,8 +214,12 @@ bool init() noexcept
     st.friends = get_interface(st.user, "SteamFriends018");
     st.user_stats = get_interface(st.user, "STEAMUSERSTATS_INTERFACE_VERSION013");
     st.remote_storage = get_interface(st.user, "STEAMREMOTESTORAGE_INTERFACE_VERSION016");
-    if (!st.utils || !st.friends || !st.user_stats || !st.remote_storage)
+    st.steam_user = get_interface(st.user, "SteamUser023");
+    st.apps = get_interface(st.user, "STEAMAPPS_INTERFACE_VERSION008");
+    if (!st.utils || !st.friends || !st.user_stats || !st.remote_storage || !st.steam_user || !st.apps)
         return shutdown(), false;
+    // Older Steam clients have no timeline.
+    st.timeline = get_interface(st.user, "STEAMTIMELINE_INTERFACE_V004");
     // steamclient reads the app id from SteamAppId or steam_appid.txt itself.
     u32 id = call_slot<u32>(st.utils, utils_slot::get_app_id);
     if (!id)
@@ -159,6 +227,7 @@ bool init() noexcept
     set_env_if_unset("SteamAppId", id);
     set_env_if_unset("SteamGameId", id & 0xffffff);
     set_env_if_unset("SteamOverlayGameId", id & 0xffffff);
+    load_overlay_renderer();
     st.is_ready = true;
     return true;
 }
@@ -188,6 +257,12 @@ void run_callbacks() noexcept
         st.free_last_callback(st.pipe);
 }
 
+bool is_overlay_enabled() noexcept
+{
+    fm_assert(is_initialized());
+    return call_slot<bool>(st.utils, utils_slot::is_overlay_enabled);
+}
+
 u32 app_id() noexcept
 {
     fm_assert(is_initialized());
@@ -198,6 +273,113 @@ String persona_name() noexcept
 {
     fm_assert(is_initialized());
     return String{call_slot<const char*>(st.friends, friends_slot::get_persona_name)};
+}
+
+u64 steam_id() noexcept
+{
+    fm_assert(is_initialized());
+    u64 id = 0;
+    call_slot<u64*>(st.steam_user, user_slot::get_steam_id, &id);
+    return id;
+}
+
+String current_game_language() noexcept
+{
+    fm_assert(is_initialized());
+    return String{call_slot<const char*>(st.apps, apps_slot::get_current_game_language)};
+}
+
+bool is_subscribed_app(u32 app_id) noexcept
+{
+    fm_assert(is_initialized());
+    return call_slot<bool>(st.apps, apps_slot::is_subscribed_app, app_id);
+}
+
+bool is_dlc_installed(u32 app_id) noexcept
+{
+    fm_assert(is_initialized());
+    return call_slot<bool>(st.apps, apps_slot::is_dlc_installed, app_id);
+}
+
+bool set_rich_presence(StringView key, StringView value) noexcept
+{
+    fm_assert(is_initialized());
+    return call_slot<bool>(st.friends, friends_slot::set_rich_presence, name_ptr(key), name_ptr(value));
+}
+
+void clear_rich_presence() noexcept
+{
+    fm_assert(is_initialized());
+    call_slot<void>(st.friends, friends_slot::clear_rich_presence);
+}
+
+void activate_game_overlay(StringView dialog) noexcept
+{
+    fm_assert(is_initialized());
+    call_slot<void>(st.friends, friends_slot::activate_game_overlay, name_ptr(dialog));
+}
+
+void activate_game_overlay_to_web_page(StringView url) noexcept
+{
+    fm_assert(is_initialized());
+    call_slot<void>(st.friends, friends_slot::activate_game_overlay_to_web_page, name_ptr(url), i32{0});
+}
+
+void activate_game_overlay_to_store(u32 app_id) noexcept
+{
+    fm_assert(is_initialized());
+    call_slot<void>(st.friends, friends_slot::activate_game_overlay_to_store, app_id, i32{0});
+}
+
+bool has_timeline() noexcept
+{
+    fm_assert(is_initialized());
+    return st.timeline;
+}
+
+void set_timeline_game_mode(timeline_game_mode mode) noexcept
+{
+    fm_assert(has_timeline());
+    call_slot<void>(st.timeline, timeline_slot::set_timeline_game_mode, (i32)mode);
+}
+
+void set_timeline_tooltip(StringView description, float time_delta) noexcept
+{
+    fm_assert(has_timeline());
+    call_slot<void>(st.timeline, timeline_slot::set_timeline_tooltip, name_ptr(description), time_delta);
+}
+
+void clear_timeline_tooltip(float time_delta) noexcept
+{
+    fm_assert(has_timeline());
+    call_slot<void>(st.timeline, timeline_slot::clear_timeline_tooltip, time_delta);
+}
+
+u64 add_timeline_event(StringView title, StringView description, StringView icon, u32 priority,
+                       float start_offset_seconds, timeline_event_clip_priority clip_priority) noexcept
+{
+    fm_assert(has_timeline());
+    return call_slot<u64>(st.timeline, timeline_slot::add_instantaneous_timeline_event, name_ptr(title),
+                          name_ptr(description), name_ptr(icon), priority, start_offset_seconds,
+                          (i32)clip_priority);
+}
+
+void start_game_phase() noexcept
+{
+    fm_assert(has_timeline());
+    call_slot<void>(st.timeline, timeline_slot::start_game_phase);
+}
+
+void end_game_phase() noexcept
+{
+    fm_assert(has_timeline());
+    call_slot<void>(st.timeline, timeline_slot::end_game_phase);
+}
+
+void set_game_phase_id(StringView id) noexcept
+{
+    fm_assert(has_timeline());
+    call_slot<void>(st.timeline, timeline_slot::set_game_phase_id, name_ptr(id));
 }
 
 u32 num_achievements() noexcept
@@ -227,6 +409,13 @@ bool set_achievement(StringView name) noexcept
 {
     fm_assert(is_initialized());
     return call_slot<bool>(st.user_stats, user_stats_slot::set_achievement, name_ptr(name));
+}
+
+bool indicate_achievement_progress(StringView name, u32 current, u32 max) noexcept
+{
+    fm_assert(is_initialized());
+    return call_slot<bool>(st.user_stats, user_stats_slot::indicate_achievement_progress, name_ptr(name),
+                           current, max);
 }
 
 bool clear_achievement(StringView name) noexcept

@@ -9,18 +9,47 @@ namespace floormat::Steam {
 // Every name passed in must be null-terminated. Stats and achievement calls fail
 // until steamclient has fetched the stats, about 300 ms after a Steam session's first init().
 
+enum class timeline_game_mode : i32 { playing = 1, staging, menus, loading_screen, };
+enum class timeline_event_clip_priority : i32 { none = 1, standard, featured, };
+
+// Returns true when Steam was asked to start app_id, and the caller should exit. Returns false when
+// SteamAppId is set, which Steam does when it starts the game, or when steam_appid.txt holds an app id.
+bool restart_app_if_necessary(u32 app_id) noexcept;
 bool init() noexcept;
 void shutdown() noexcept;
 bool is_initialized() noexcept;
 void run_callbacks() noexcept;
+bool is_overlay_enabled() noexcept;
 
 u32 app_id() noexcept;
 String persona_name() noexcept;
+u64 steam_id() noexcept;
+String current_game_language() noexcept;
+bool is_subscribed_app(u32 app_id) noexcept;
+bool is_dlc_installed(u32 app_id) noexcept;
+bool set_rich_presence(StringView key, StringView value) noexcept;
+void clear_rich_presence() noexcept;
+
+// `dialog` is "friends", "community", "players", "settings", "officialgamegroup", "stats" or "achievements".
+void activate_game_overlay(StringView dialog) noexcept;
+void activate_game_overlay_to_web_page(StringView url) noexcept;
+void activate_game_overlay_to_store(u32 app_id) noexcept;
+
+bool has_timeline() noexcept;
+void set_timeline_game_mode(timeline_game_mode mode) noexcept;
+void set_timeline_tooltip(StringView description, float time_delta) noexcept;
+void clear_timeline_tooltip(float time_delta) noexcept;
+u64 add_timeline_event(StringView title, StringView description, StringView icon, u32 priority,
+                       float start_offset_seconds, timeline_event_clip_priority clip_priority) noexcept;
+void start_game_phase() noexcept;
+void end_game_phase() noexcept;
+void set_game_phase_id(StringView id) noexcept;
 
 u32 num_achievements() noexcept;
 String achievement_name(u32 index) noexcept;
 Optional<bool> is_achievement_unlocked(StringView name) noexcept;
 bool set_achievement(StringView name) noexcept;
+bool indicate_achievement_progress(StringView name, u32 current, u32 max) noexcept;
 bool clear_achievement(StringView name) noexcept;
 Optional<i32> int_stat(StringView name) noexcept;
 Optional<float> float_stat(StringView name) noexcept;
