@@ -23,7 +23,8 @@ concept atomic_type = std::same_as<T, signed char> || std::same_as<T, unsigned c
                       std::same_as<T, short>       || std::same_as<T, unsigned short>     ||
                       std::same_as<T, int>         || std::same_as<T, unsigned>           ||
                       std::same_as<T, long>        || std::same_as<T, unsigned long>      ||
-                      std::same_as<T, long long>   || std::same_as<T, unsigned long long>;
+                      std::same_as<T, long long>   || std::same_as<T, unsigned long long> ||
+                      std::same_as<T, void*>;
 
 // 64-bit values must be 8-byte aligned, which i386 SysV doesn't do by default. Definitions are
 // instantiated in atomic.cpp, so without LTO GCC treats every memory order as seq_cst.
@@ -36,11 +37,11 @@ template<atomic_type T> T atomic_exchange(volatile T* p, std::type_identity_t<T>
 template<atomic_type T> bool atomic_compare_exchange(volatile T* p, T& expected, std::type_identity_t<T> desired, memory_order o = memory_order::seq_cst, bool weak = false) noexcept;
 template<atomic_type T> bool atomic_compare_exchange_weak(volatile T* p, T& expected, std::type_identity_t<T> desired, memory_order o = memory_order::seq_cst) noexcept;
 
-template<atomic_type T> T atomic_fetch_add(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
-template<atomic_type T> T atomic_fetch_sub(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
-template<atomic_type T> T atomic_fetch_and(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
-template<atomic_type T> T atomic_fetch_or (volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
-template<atomic_type T> T atomic_fetch_xor(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
+template<atomic_type T> requires std::integral<T> T atomic_fetch_add(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
+template<atomic_type T> requires std::integral<T> T atomic_fetch_sub(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
+template<atomic_type T> requires std::integral<T> T atomic_fetch_and(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
+template<atomic_type T> requires std::integral<T> T atomic_fetch_or (volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
+template<atomic_type T> requires std::integral<T> T atomic_fetch_xor(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
 
 void atomic_thread_fence(memory_order o = memory_order::seq_cst) noexcept;
 void cpu_relax() noexcept;
@@ -63,7 +64,7 @@ consteval bool atomic_wait_size_supported(usize size)
 }
 
 template<typename T>
-concept atomic_wait_type = atomic_type<T> && atomic_wait_size_supported(sizeof(T));
+concept atomic_wait_type = atomic_type<T> && std::integral<T> && atomic_wait_size_supported(sizeof(T));
 
 // The pool's notify_one wakes every waiter in the bucket.
 template<atomic_wait_type T> void atomic_wait(const volatile T* p, std::type_identity_t<T> old, memory_order o = memory_order::seq_cst) noexcept;

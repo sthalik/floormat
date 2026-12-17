@@ -85,6 +85,34 @@ void test_semantics()
     fm_assert(atomic_load(&y) == 2);
 }
 
+void test_void_pointer_semantics()
+{
+    int a = 0, b = 0, c = 0;
+    void* volatile x = nullptr;
+
+    atomic_store(&x, &a);
+    fm_assert(atomic_load(&x) == &a);
+    atomic_store(&x, &b, memory_order::release);
+    fm_assert(atomic_load(&x, memory_order::acquire) == &b);
+
+    fm_assert(atomic_exchange(&x, &c) == &b);
+    fm_assert(atomic_load(&x, memory_order::relaxed) == &c);
+
+    void* expected = &c;
+    fm_assert(atomic_compare_exchange(&x, expected, &a));
+    fm_assert(expected == &c);
+    fm_assert(atomic_load(&x) == &a);
+
+    expected = &b;
+    fm_assert(!atomic_compare_exchange(&x, expected, &c, memory_order::acq_rel));
+    fm_assert(expected == &a);
+
+    expected = &a;
+    while (!atomic_compare_exchange_weak(&x, expected, nullptr, memory_order::release))
+        fm_assert(expected == &a);
+    fm_assert(atomic_load(&x) == nullptr);
+}
+
 void test_fence()
 {
     atomic_thread_fence(memory_order::relaxed);
@@ -261,6 +289,7 @@ void Test::test_atomic()
     test_semantics<u32>();
     test_semantics<i64>();
     test_semantics<u64>();
+    test_void_pointer_semantics();
     test_fence();
 
     test_fetch_add_contention();

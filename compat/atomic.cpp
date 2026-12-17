@@ -267,7 +267,7 @@ template<atomic_type T> [[fm_always_inline]] bool atomic_compare_exchange_weak(v
 
 #if !FM_ATOMIC_MSVC
 #define FM_ATOMIC_FETCH_OP(name, msvc_op, msvc_arg)                                                 \
-    template<atomic_type T> [[fm_always_inline]]                                                    \
+    template<atomic_type T> requires std::integral<T> [[fm_always_inline]]                          \
     T atomic_fetch_##name(volatile T* p, std::type_identity_t<T> x, memory_order o) noexcept        \
     {                                                                                               \
         random_delay();                                                                             \
@@ -275,7 +275,7 @@ template<atomic_type T> [[fm_always_inline]] bool atomic_compare_exchange_weak(v
     }
 #else
 #define FM_ATOMIC_FETCH_OP(name, msvc_op, msvc_arg)                                                 \
-    template<atomic_type T> [[fm_always_inline]]                                                    \
+    template<atomic_type T> requires std::integral<T> [[fm_always_inline]]                          \
     T atomic_fetch_##name(volatile T* p, std::type_identity_t<T> x, memory_order o) noexcept        \
     {                                                                                               \
         random_delay();                                                                             \
@@ -361,5 +361,11 @@ FM_ATOMIC_INSTANTIATE(long long)
 FM_ATOMIC_INSTANTIATE(unsigned long long)
 
 #undef FM_ATOMIC_INSTANTIATE
+
+template void* atomic_load<void*>(void* const volatile*, memory_order) noexcept;
+template void atomic_store<void*>(void* volatile*, void*, memory_order) noexcept;
+template void* atomic_exchange<void*>(void* volatile*, void*, memory_order) noexcept;
+template bool atomic_compare_exchange<void*>(void* volatile*, void*&, void*, memory_order, bool) noexcept;
+template bool atomic_compare_exchange_weak<void*>(void* volatile*, void*&, void*, memory_order) noexcept;
 
 } // namespace floormat
