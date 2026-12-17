@@ -65,8 +65,8 @@ void check_large_page_backing(const void* p)
 }
 #endif
 
-// Returns true when the page holding p, which the caller has written, is committed.
-// Linux may keep decommitted pages accessible, so this tests whether the page is resident.
+// Returns true when the page holding p, which the caller has written, is committed. Linux may keep decommitted
+// pages accessible, so this tests whether the page is resident. Lazily decommitted ones stay resident.
 bool is_page_committed(const void* p)
 {
 #ifdef _WIN32
@@ -746,7 +746,7 @@ void test_decommitted_free_extents()
     u32 num_decommitted_pages = 0;
     for (u32 offset = 1 << 20; offset < free_bytes - (1 << 20); offset += 1 << 20)
         num_decommitted_pages += !is_page_committed(freed[1] + offset);
-    fm_assert(num_decommitted_pages >= 16);
+    fm_assert(num_decommitted_pages >= 16 || virtual_memory::is_lazy_decommit_supported());
     fm_assert(has_pattern(before, live_bytes, 193) && has_pattern(after, live_bytes, 199));
     write_pattern(small, 65536, 211);
     r.template deallocate_array<16>(small, 65536);
@@ -1058,7 +1058,10 @@ void test_superpages_of_free_extents()
     write_pattern(freed, freed_bytes, 197);
     r.template deallocate_array<16>(freed, freed_bytes);
     r.template deallocate_array<16>(freed_later, superpage_bytes);
-    fm_assert(is_page_committed(superpage) == is_kept_committed);
+    if (is_kept_committed)
+        fm_assert(is_page_committed(superpage));
+    else
+        fm_assert(virtual_memory::is_lazy_decommit_supported() || !is_page_committed(superpage));
     fm_assert(arena.num_extents_decommitted == (is_kept_committed ? 0 : 1));
 #ifdef _WIN32
     if (is_kept_committed)
@@ -1155,7 +1158,7 @@ void test_reused_older_free_extents_not_postponing_decommitting()
         reused[i] = static_cast<char*>(r.template allocate_array<16>(reused_bytes));
     }
     fm_assert(r.arena().num_extents_decommitted == 1);
-    fm_assert(!is_page_committed(unreused_part_of_older));
+    fm_assert(virtual_memory::is_lazy_decommit_supported() || !is_page_committed(unreused_part_of_older));
     for (char* p : reused)
         r.template deallocate_array<16>(p, reused_bytes);
     r.template deallocate_array<16>(small, 65536);

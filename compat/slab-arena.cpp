@@ -174,6 +174,8 @@ struct free_extent_state
     bool has_decommitted_pages = false, has_committed_pages = true;
     // An extent freed since free extents were last decommitted stays committed until the next time.
     bool is_freed_since_decommitting = true;
+    // Lazily decommitted pages needn't be committed again. release_unused_memory() decommits them.
+    bool has_lazily_decommitted_pages = false;
 };
 
 // The first 16 bytes of a free extent, whose last 16 hold its start. Offsets and sizes are in 16-byte units.
@@ -443,6 +445,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
         merged_start = (usize)load_from_free_extent<u32>(a.base + start - 16) * 16;
         const auto h = load_free_extent_header(a, (u32)(merged_start / 16));
         state.has_decommitted_pages |= h.state.has_decommitted_pages;
+        state.has_lazily_decommitted_pages |= h.state.has_lazily_decommitted_pages;
         state.has_committed_pages = true;
         if (start - merged_start > largest_part_bytes)
         {
@@ -458,6 +461,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
         const auto h = load_free_extent_header(a, (u32)(end / 16));
         merged_end = end + (usize)h.size * 16;
         state.has_decommitted_pages |= h.state.has_decommitted_pages;
+        state.has_lazily_decommitted_pages |= h.state.has_lazily_decommitted_pages;
         state.has_committed_pages = true;
         if (merged_end - end > largest_part_bytes)
             state.is_freed_since_decommitting = h.state.is_freed_since_decommitting;
@@ -710,14 +714,17 @@ void unlock_arena_without_decommitting(arena& a)
             free_pending_extents(a);
 }
 
-void decommit_free_extent_pages(arena& a, usize begin, usize end)
+void decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
 {
     const usize base_offset = (usize)(a.base - a.memory.data());
     const usize end_below_superpages =
         a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages ? end : a.bytes_until_superpages;
     if (begin < end_below_superpages)
     {
-        a.memory.decommit(base_offset + begin, end_below_superpages - begin);
+        if (is_lazy)
+            a.memory.decommit_lazily(base_offset + begin, end_below_superpages - begin);
+        else
+            a.memory.decommit(base_offset + begin, end_below_superpages - begin);
 #if defined __linux__ && defined MADV_NOHUGEPAGE
         if (virtual_memory::is_mapping_replaced_by_decommit())
             (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
@@ -734,6 +741,12 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end)
             if (is_superpage_committed(a, i))
             {
                 char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
+                if (is_lazy)
+                {
+                    // Its bit stays set, since it needn't be committed again.
+                    a.memory.decommit_lazily((usize)(p - a.memory.data()), superpage_bytes);
+                    continue;
+                }
 #ifdef _WIN32
                 if (!VirtualFree(p, superpage_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
                     abort_with_win32_error("decommit superpage", superpage_bytes);
@@ -775,12 +788,13 @@ bool has_decommittable_page(const arena& a, usize begin, usize end)
     }
 }
 
-// is_forced also decommits recently freed extents and those under a.min_decommitted_extent_bytes. The caller holds
-// the lock, which is released during the system calls.
+// Without is_forced, decommits lazily and skips recently freed extents and those under
+// min_decommitted_extent_bytes. The caller holds the lock, which is released during the system calls.
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
     coalesce_array_extents(a);
     const usize page = virtual_memory::page_size();
+    const bool is_lazy = !is_forced && virtual_memory::is_lazy_decommit_supported();
     u32 first_unlisted = no_free_extent;
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 sl = 0; sl < arena::num_free_lists_per_first_level_index; sl++)
@@ -801,7 +815,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                     h.state.is_freed_since_decommitting = false;
                     store_free_extent_header(a, first, h);
                 }
-                else if (h.state.has_committed_pages &&
+                else if ((h.state.has_committed_pages || is_forced && h.state.has_lazily_decommitted_pages) &&
                          (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes && !is_kept_committed))
                 {
                     if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) / page * page))
@@ -816,6 +830,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                     {
                         h.state.has_committed_pages = false;
                         h.state.is_freed_since_decommitting = false;
+                        h.state.has_lazily_decommitted_pages = false;
                     }
                     store_free_extent_header(a, first, h);
                 }
@@ -834,17 +849,18 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     {
         const auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page);
+        decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page, is_lazy);
         first = h.next;
     }
     lock_arena(a);
-    constexpr free_extent_state decommitted_state{.has_decommitted_pages = true, .has_committed_pages = false,
-                                                  .is_freed_since_decommitting = false};
     for (u32 first = first_unlisted; first != no_free_extent; )
     {
         const auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        relist_free_extent(a, start, end, arena::extent_decommit_marker, decommitted_state);
+        const free_extent_state state{.has_decommitted_pages = !is_lazy || h.state.has_decommitted_pages,
+                                      .has_committed_pages = false, .is_freed_since_decommitting = false,
+                                      .has_lazily_decommitted_pages = is_lazy};
+        relist_free_extent(a, start, end, arena::extent_decommit_marker, state);
         first = h.next;
     }
 }
