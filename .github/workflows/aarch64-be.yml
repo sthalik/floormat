@@ -44,6 +44,10 @@ jobs:
         cmake -G Ninja -S external/corrade -B build/native -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         cmake --build build/native --parallel 4 --target corrade-rc
+        toolchain=/opt/aarch64_be-sysroot
+        # ccache's content check hashes only the driver, so it misses a rebuild of cc1plus.
+        export CCACHE_COMPILERCHECK=string:$(find $toolchain/bin $toolchain/libexec -type f -exec sha256sum {} + |
+          sort | sha256sum | cut -c1-64)
         for bits in 128 512; do
           export FLOORMAT_SVE_BITS=$bits
           cmake -G Ninja -S . -B build/aarch64-be-sve$bits --toolchain cmake/aarch64-be-linux-gnu.cmake \
