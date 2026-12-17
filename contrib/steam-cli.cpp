@@ -10,7 +10,11 @@ using namespace floormat;
 namespace {
 
 constexpr char usage[] = R"(usage: floormat-steam-cli <app-id> <command> [args]
-  info                      app id, persona name, cloud state
+  info                      app id, persona name, Steam ID, language, cloud state
+  owns <app-id>             whether the user owns an app
+  dlc <app-id>              whether a DLC is installed
+  progress <name> <n> <max> show progress toward an achievement
+  presence <key> <value>    set rich presence until the process exits
   achievements              every achievement with its unlock state
   unlock <name>             unlock an achievement
   clear <name>              lock an achievement again
@@ -189,13 +193,47 @@ int run_self_test() noexcept
     return ok ? 0 : 1;
 }
 
+bool parse_u32(const char* str, u32& value) noexcept
+{
+    auto [end, ec] = std::from_chars(str, str + std::strlen(str), value);
+    return ec == std::errc{} && !*end;
+}
+
 int run_command(StringView cmd, int argc, char** argv) noexcept
 {
+    u32 a = 0, b = 0;
     if (cmd == "info"_s)
     {
-        std::printf("app id %u\npersona %s\ncloud enabled %d\n", Steam::app_id(), Steam::persona_name().data(),
-                    Steam::is_cloud_enabled());
+        std::printf("app id %u\npersona %s\nsteam id %llu\nlanguage %s\ncloud enabled %d\ntimeline %d\n",
+                    Steam::app_id(), Steam::persona_name().data(), (unsigned long long)Steam::steam_id(),
+                    Steam::current_game_language().data(), Steam::is_cloud_enabled(), Steam::has_timeline());
         return 0;
+    }
+    else if ((cmd == "owns"_s || cmd == "dlc"_s) && argc == 1 && parse_u32(argv[0], a))
+    {
+        bool value = cmd == "owns"_s ? Steam::is_subscribed_app(a) : Steam::is_dlc_installed(a);
+        std::printf("%d\n", value);
+        return 0;
+    }
+    else if (cmd == "progress"_s && argc == 3 && parse_u32(argv[1], a) && parse_u32(argv[2], b))
+    {
+        if (!wait_for_stats() || !Steam::indicate_achievement_progress(argv[0], a, b))
+        {
+            std::fprintf(stderr, "can't show progress for %s\n", argv[0]);
+            return 1;
+        }
+        else
+            return 0;
+    }
+    else if (cmd == "presence"_s && argc == 2)
+    {
+        if (!Steam::set_rich_presence(argv[0], argv[1]))
+        {
+            std::fprintf(stderr, "can't set rich presence %s\n", argv[0]);
+            return 1;
+        }
+        else
+            return 0;
     }
     else if (cmd == "achievements"_s)
         return list_achievements();
