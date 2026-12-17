@@ -2,6 +2,7 @@
 #include "defs.hpp"
 #include "integer-types.hpp"
 #include "assert.hpp"
+#include "assume-aligned.hpp"
 #include <type_traits>
 
 namespace floormat::slab {
@@ -91,16 +92,18 @@ template<typename T, typename Resource>
 }
 
 // The object path is inlined only for a constant n of 1. cl has no __builtin_constant_p.
+// Callers learn the alignment of allocate_slow()'s result only from the assume_aligned() here.
 template<typename T, typename Resource>
 [[fm_always_inline]] T* std_allocator<T, Resource>::allocate(usize n)
 {
+    constexpr usize alignment = Resource::template min_buffer_alignment<alignof(T)>;
 #if defined _MSC_VER && !defined __clang__
-    return allocate_slow(n);
+    return floormat::assume_aligned<alignment>(allocate_slow(n));
 #else
     if (__builtin_constant_p(n) && n == 1)
         return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
     else
-        return allocate_slow(n);
+        return floormat::assume_aligned<alignment>(allocate_slow(n));
 #endif
 }
 

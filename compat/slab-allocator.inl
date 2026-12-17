@@ -531,7 +531,7 @@ template<usize Size, usize Align, typename T>
     if constexpr (!std::is_void_v<T> && !has_own_pool<T>)
         return allocate<Size, Align, void>();
     else if constexpr (index == (u32)-1)
-        return assume_aligned<has_slabs ? Align : alignment_without_slabs<Align>>(allocate_array<Align>(Size));
+        return assume_aligned<min_buffer_alignment<Align>>(allocate_array<Align>(Size));
     else
     {
         constexpr auto& P = pool_constants<Size, Align>;
@@ -540,9 +540,9 @@ template<usize Size, usize Align, typename T>
             pool = find_or_create_pool<Size, Align, T>();
         if constexpr (!has_slabs)
         {
-            void* const p = allocate_without_slabs(Size, alignment_without_slabs<Align>);
+            void* const p = allocate_without_slabs(Size, min_buffer_alignment<Align>);
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
-            return assume_aligned<alignment_without_slabs<Align>>(p);
+            return assume_aligned<min_buffer_alignment<Align>>(p);
         }
         else
         {
@@ -578,7 +578,7 @@ template<usize Size, usize Align, typename T>
         fm_assert(pool);
         if constexpr (!has_slabs)
         {
-            deallocate_without_slabs(p, Size, alignment_without_slabs<Align>);
+            deallocate_without_slabs(p, Size, min_buffer_alignment<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else
@@ -605,9 +605,9 @@ template<usize Align>
                                                           : detail::array_size_class_bytes(bytes, Align), Align);
         if constexpr (!has_slabs)
         {
-            void* const p = allocate_without_slabs(bytes, alignment_without_slabs<Align>);
+            void* const p = allocate_without_slabs(bytes, min_buffer_alignment<Align>);
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
-            return assume_aligned<alignment_without_slabs<Align>>(p);
+            return assume_aligned<min_buffer_alignment<Align>>(p);
         }
         else
         {
@@ -626,8 +626,8 @@ template<usize Align>
             _num_allocated_large_buffers++;
         else
             atomic_fetch_add(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
-        return assume_aligned<alignment_without_slabs<Align>>(
-            allocate_without_slabs(bytes, alignment_without_slabs<Align>));
+        return assume_aligned<min_buffer_alignment<Align>>(
+            allocate_without_slabs(bytes, min_buffer_alignment<Align>));
     }
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
@@ -665,7 +665,7 @@ template<usize Align>
         fm_assert(pool);
         if constexpr (!has_slabs)
         {
-            deallocate_without_slabs(p, bytes, alignment_without_slabs<Align>);
+            deallocate_without_slabs(p, bytes, min_buffer_alignment<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else
@@ -687,7 +687,7 @@ template<usize Align>
         else
             old = atomic_fetch_sub(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
         fm_assert(old > 0);
-        deallocate_without_slabs(p, bytes, alignment_without_slabs<Align>);
+        deallocate_without_slabs(p, bytes, min_buffer_alignment<Align>);
     }
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {

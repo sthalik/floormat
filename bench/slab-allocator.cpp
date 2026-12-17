@@ -38,6 +38,7 @@ constexpr usize larger_object_bytes = sizeof(larger_object), larger_object_align
 struct new_delete_resource
 {
     static constexpr usize max_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
+    template<usize Align> static constexpr usize min_buffer_alignment = Align;
 
     template<usize Size, usize Align, typename T = void> void* allocate();
     template<usize Size, usize Align, typename T = void> void deallocate(void* p) noexcept;

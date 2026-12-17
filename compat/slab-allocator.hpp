@@ -373,10 +373,6 @@ class memory_resource final
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
-    // Guard pages get the requested alignment, so a buffer whose size is a multiple of it ends at the guard page.
-    // operator new keeps the 16-byte minimum that slabs give.
-    template<usize Align> static constexpr usize alignment_without_slabs =
-        Tunables.buffer_source == buffer_source::guard_pages || Align >= 16 ? Align : 16;
     using pool_type = detail::pool;
 
     static constexpr u32 first_size_class_index(u32 alignment_shift);
@@ -439,6 +435,10 @@ public:
     static constexpr slab::tunables tunables = Tunables;
     // Clang and MSVC reject alignas above 8192 on Windows.
     static constexpr usize max_alignment = 8192;
+    // Guard pages get the requested alignment, so a buffer whose size is a multiple of it ends at the guard page.
+    // operator new keeps the 16-byte minimum that slabs give.
+    template<usize Align> static constexpr usize min_buffer_alignment =
+        Tunables.buffer_source == buffer_source::guard_pages || Align >= 16 ? Align : 16;
     // Arrays of at most two pagemap entries then go to slabs. Each entry records only one extent start, so extents
     // must be at least an entry long. In Debug, store_array_extent_size() needs arrays over two entries.
     static_assert(Tunables.max_slab_bytes >= 2 * detail::arena::bytes_per_pagemap_entry &&
