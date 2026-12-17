@@ -11,6 +11,7 @@ namespace floormat::Steam {
 
 enum class timeline_game_mode : i32 { playing = 1, staging, menus, loading_screen, };
 enum class timeline_event_clip_priority : i32 { none = 1, standard, featured, };
+enum class request_status : u8 { none, pending, succeeded, failed, };
 
 // Returns true when Steam was asked to start app_id, and the caller should exit. Returns false when
 // SteamAppId is set, which Steam does when it starts the game, or when steam_appid.txt holds an app id.
@@ -18,8 +19,13 @@ bool restart_app_if_necessary(u32 app_id) noexcept;
 bool init() noexcept;
 void shutdown() noexcept;
 bool is_initialized() noexcept;
+// Call once per frame. The overlay, shutdown and request status functions return what it last received.
 void run_callbacks() noexcept;
 bool is_overlay_enabled() noexcept;
+// The game should pause while this is true.
+bool is_overlay_active() noexcept;
+// True once Steam has started exiting. Steam then sends the game's window a close request.
+bool is_steam_shutting_down() noexcept;
 
 u32 app_id() noexcept;
 String persona_name() noexcept;
@@ -56,6 +62,15 @@ Optional<float> float_stat(StringView name) noexcept;
 bool set_stat(StringView name, i32 value) noexcept;
 bool set_stat(StringView name, float value) noexcept;
 bool store_stats() noexcept;
+// pending from a successful store_stats() call until Steam reports a result.
+request_status stats_store_status() noexcept;
+// Returns false when steamclient returned no call handle. A request already pending isn't sent again.
+bool request_global_achievement_percentages() noexcept;
+request_status global_achievement_percentages_status() noexcept;
+// Returns the percentage of players who unlocked the achievement, once the request has succeeded.
+Optional<float> global_achievement_percent(StringView name) noexcept;
+// TODO: leaderboards. Finding one, uploading a score and downloading scores each return a Steam call result.
+// Not done because floormat has nothing to rank yet.
 
 bool is_cloud_enabled() noexcept;
 bool has_cloud_file(StringView name) noexcept;

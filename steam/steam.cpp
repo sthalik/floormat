@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <cr/StringView.h>
 #include <windows.h>
@@ -17,13 +18,15 @@ namespace {
 // x86 vtables use the same slots.
 namespace client_slot {
 constexpr u32 create_steam_pipe = 0, release_steam_pipe = 1, connect_to_global_user = 2, release_user = 4,
-              get_generic_interface = 12, shutdown_if_all_pipes_closed = 22;
+              get_generic_interface = 12, shutdown_if_all_pipes_closed = 22,
+              set_check_callback_registered_in_process = 30;
 } // namespace client_slot
 
 namespace user_stats_slot {
 constexpr u32 get_stat_float = 0, get_stat_int32 = 1, set_stat_float = 2, set_stat_int32 = 3,
               get_achievement = 5, set_achievement = 6, clear_achievement = 7, store_stats = 9,
-              indicate_achievement_progress = 12, get_num_achievements = 13, get_achievement_name = 14;
+              indicate_achievement_progress = 12, get_num_achievements = 13, get_achievement_name = 14,
+              request_global_achievement_percentages = 33, get_achievement_achieved_percent = 36;
 } // namespace user_stats_slot
 
 namespace remote_storage_slot {
@@ -79,9 +82,35 @@ struct callback_message
 };
 static_assert(sizeof(callback_message) == (sizeof(void*) == 8 ? 24 : 16));
 
+namespace callback_id {
+constexpr i32 game_overlay_activated = 331, steam_api_call_completed = 703, steam_shutdown = 704,
+              user_stats_stored = 1102, global_achievement_percentages_ready = 1110;
+} // namespace callback_id
+
+constexpr i32 result_ok = 1;
+
+// SteamAPICallCompleted_t in Valve's docs.
+struct steam_api_call_completed
+{
+    u64 call;
+    i32 callback_id;
+    u32 result_size;
+};
+static_assert(sizeof(steam_api_call_completed) == 16);
+
+// UserStatsStored_t and GlobalAchievementPercentagesReady_t in Valve's docs.
+struct game_id_and_result
+{
+    u64 game_id;
+    i32 result;
+};
+static_assert(sizeof(game_id_and_result) == 16);
+
 using create_interface_fn = void*(*)(const char* version, i32* return_code);
 using get_callback_fn = bool(*)(i32 pipe, callback_message* message, u64* call);
 using free_last_callback_fn = bool(*)(i32 pipe);
+using get_api_call_result_fn = bool(*)(i32 pipe, u64 call, void* result, i32 result_size, i32 callback_id,
+                                       bool* is_failed);
 
 struct state
 {
@@ -96,8 +125,15 @@ struct state
     void* timeline = nullptr;
     get_callback_fn get_callback = nullptr;
     free_last_callback_fn free_last_callback = nullptr;
+    get_api_call_result_fn get_api_call_result = nullptr;
+    u64 global_achievement_percentages_call = 0;
     i32 pipe = 0;
     i32 user = 0;
+    u32 app_id = 0;
+    request_status stats_store_status = request_status::none;
+    request_status global_achievement_percentages_status = request_status::none;
+    bool is_overlay_active = false;
+    bool is_steam_shutting_down = false;
     bool is_ready = false;
 };
 
@@ -166,6 +202,52 @@ void set_env_if_unset(const char* name, u64 value) noexcept
     SetEnvironmentVariableA(name, buf);
 }
 
+template<typename T> Optional<T> read_payload(const callback_message& msg) noexcept
+{
+    if (msg.payload_size < (i32)sizeof(T))
+        return {};
+    T value;
+    std::memcpy(&value, msg.payload, sizeof(T));
+    return value;
+}
+
+request_status status_from_result(i32 result) noexcept
+{
+    return result == result_ok ? request_status::succeeded : request_status::failed;
+}
+
+void handle_callback(const callback_message& msg) noexcept
+{
+    switch (msg.id)
+    {
+    case callback_id::game_overlay_activated:
+        if (msg.payload_size >= 1)
+            st.is_overlay_active = msg.payload[0] != 0;
+        break;
+    case callback_id::steam_shutdown:
+        st.is_steam_shutting_down = true;
+        break;
+    case callback_id::user_stats_stored:
+        if (auto p = read_payload<game_id_and_result>(msg);
+            p && p->game_id == st.app_id && st.stats_store_status == request_status::pending)
+            st.stats_store_status = status_from_result(p->result);
+        break;
+    case callback_id::steam_api_call_completed:
+        if (auto p = read_payload<steam_api_call_completed>(msg);
+            p && st.global_achievement_percentages_call && p->call == st.global_achievement_percentages_call)
+        {
+            game_id_and_result result{};
+            bool is_failed = true;
+            bool is_read = st.get_api_call_result(st.pipe, p->call, &result, sizeof result,
+                                                  callback_id::global_achievement_percentages_ready, &is_failed);
+            st.global_achievement_percentages_call = 0;
+            st.global_achievement_percentages_status =
+                is_read && !is_failed ? status_from_result(result.result) : request_status::failed;
+        }
+        break;
+    }
+}
+
 } // namespace
 
 bool restart_app_if_necessary(u32 app_id) noexcept
@@ -199,11 +281,14 @@ bool init() noexcept
     auto create_interface = get_export<create_interface_fn>(st.steamclient, "CreateInterface");
     st.get_callback = get_export<get_callback_fn>(st.steamclient, "Steam_BGetCallback");
     st.free_last_callback = get_export<free_last_callback_fn>(st.steamclient, "Steam_FreeLastCallback");
-    if (!create_interface || !st.get_callback || !st.free_last_callback)
+    st.get_api_call_result = get_export<get_api_call_result_fn>(st.steamclient, "Steam_GetAPICallResult");
+    if (!create_interface || !st.get_callback || !st.free_last_callback || !st.get_api_call_result)
         return shutdown(), false;
     st.client = create_interface("SteamClient023", nullptr);
     if (!st.client)
         return shutdown(), false;
+    // Null, as SteamAPI_ManualDispatch_Init passes.
+    call_slot<void>(st.client, client_slot::set_check_callback_registered_in_process, (void*)nullptr);
     st.pipe = call_slot<i32>(st.client, client_slot::create_steam_pipe);
     if (!st.pipe)
         return shutdown(), false;
@@ -227,6 +312,7 @@ bool init() noexcept
     set_env_if_unset("SteamAppId", id);
     set_env_if_unset("SteamGameId", id & 0xffffff);
     set_env_if_unset("SteamOverlayGameId", id & 0xffffff);
+    st.app_id = id;
     load_overlay_renderer();
     st.is_ready = true;
     return true;
@@ -254,7 +340,22 @@ void run_callbacks() noexcept
     callback_message msg;
     u64 call;
     while (st.get_callback(st.pipe, &msg, &call))
+    {
+        handle_callback(msg);
         st.free_last_callback(st.pipe);
+    }
+}
+
+bool is_overlay_active() noexcept
+{
+    fm_assert(is_initialized());
+    return st.is_overlay_active;
+}
+
+bool is_steam_shutting_down() noexcept
+{
+    fm_assert(is_initialized());
+    return st.is_steam_shutting_down;
 }
 
 bool is_overlay_enabled() noexcept
@@ -459,7 +560,49 @@ bool set_stat(StringView name, float value) noexcept
 bool store_stats() noexcept
 {
     fm_assert(is_initialized());
-    return call_slot<bool>(st.user_stats, user_stats_slot::store_stats);
+    bool is_sent = call_slot<bool>(st.user_stats, user_stats_slot::store_stats);
+    if (is_sent)
+        st.stats_store_status = request_status::pending;
+    return is_sent;
+}
+
+request_status stats_store_status() noexcept
+{
+    fm_assert(is_initialized());
+    return st.stats_store_status;
+}
+
+bool request_global_achievement_percentages() noexcept
+{
+    fm_assert(is_initialized());
+    if (st.global_achievement_percentages_call)
+        return true;
+    u64 call = call_slot<u64>(st.user_stats, user_stats_slot::request_global_achievement_percentages);
+    if (!call)
+        return false;
+    else
+    {
+        st.global_achievement_percentages_call = call;
+        st.global_achievement_percentages_status = request_status::pending;
+        return true;
+    }
+}
+
+request_status global_achievement_percentages_status() noexcept
+{
+    fm_assert(is_initialized());
+    return st.global_achievement_percentages_status;
+}
+
+Optional<float> global_achievement_percent(StringView name) noexcept
+{
+    fm_assert(is_initialized());
+    float percent = 0;
+    if (call_slot<bool>(st.user_stats, user_stats_slot::get_achievement_achieved_percent, name_ptr(name),
+                        &percent))
+        return percent;
+    else
+        return {};
 }
 
 bool is_cloud_enabled() noexcept
