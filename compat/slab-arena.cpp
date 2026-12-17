@@ -1112,7 +1112,15 @@ allocate_from_free_extent:
                 if (!a.num_unlisted_free_extents)
                 {
                     if (is_held_lock_waited_for || !a.give_back_empty_slabs_of_all_pools)
-                        fm_abort("slab::memory_resource: %zu-byte reservation used up", a.arena_reservation_bytes);
+                    {
+                        // Extents freed while this thread holds the lock stay on the pending list.
+                        if ((u32)atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed)
+                            == no_pending_extent)
+                            fm_abort("slab::memory_resource: %zu-byte reservation used up",
+                                     a.arena_reservation_bytes);
+                        free_pending_extents(a);
+                        goto search_free_lists;
+                    }
                     // A pool off first_pool_needing_empty_slab_check's list can hold an empty slab.
                     // Only the call before the abort waits for pool locks that other threads hold.
                     is_held_lock_waited_for = is_every_pool_checked;
