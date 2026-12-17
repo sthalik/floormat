@@ -79,6 +79,7 @@ constexpr test_entry test_list[] = {
     FM_XFAIL_TEST(test_slab_array_extent_freed_twice_single_threaded),
     FM_XFAIL_TEST(test_slab_array_extent_freed_twice_multi_threaded),
     FM_XFAIL_TEST(test_slab_buffer_freed_into_given_back_slab),
+    FM_XFAIL_TEST(test_slab_large_buffer_freed_inside_arena),
     FM_TEST(test_alloc_trace_replay),
     FM_TEST(test_rtree_pool),
     FM_TEST(test_rtree_upstream),

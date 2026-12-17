@@ -14,6 +14,7 @@ struct tag_array_extent_freed_twice;
 struct tag_buffer_freed_twice;
 struct tag_buffer_freed_again_after_merge;
 struct tag_buffer_freed_into_given_back_slab;
+struct tag_large_buffer_freed_inside_arena;
 
 template<slab::thread_model Model>
 void test_array_extent_freed_twice()
@@ -83,6 +84,22 @@ void test_buffer_freed_into_given_back_slab()
     r.deallocate<16, 16>(p);
 }
 
+// Frees the start of the arena's reservation as a large buffer while another large buffer is live.
+void test_large_buffer_freed_inside_arena()
+{
+    constexpr slab::tunables tunables{.max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<tag_large_buffer_freed_inside_arena, tunables>;
+    constexpr u32 bytes = 2 << 20;
+    // Never destroyed, since its destructor would touch the reservation that the wrong free released.
+    static never_destroyed<R> resource;
+    R& r = resource.value;
+    [[maybe_unused]] void* const large_buffer = r.allocate_array<16>(bytes);
+    [[maybe_unused]] void* const array = r.allocate_array<16>(65536);
+    r.deallocate_array<16>(r.arena().memory.data(), bytes);
+}
+
 } // namespace
 
 void Test::test_slab_buffer_freed_twice_single_threaded()
@@ -118,6 +135,11 @@ void Test::test_slab_array_extent_freed_twice_multi_threaded()
 void Test::test_slab_buffer_freed_into_given_back_slab()
 {
     test_buffer_freed_into_given_back_slab();
+}
+
+void Test::test_slab_large_buffer_freed_inside_arena()
+{
+    test_large_buffer_freed_inside_arena();
 }
 
 void Test::test_slab_allocator()
