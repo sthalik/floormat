@@ -14,7 +14,9 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #ifdef __linux__
+#include <cstdio>
 #include <fcntl.h>
+#include <sys/utsname.h>
 #endif
 #if !defined MAP_ANONYMOUS && defined MAP_ANON
 #define MAP_ANONYMOUS MAP_ANON
@@ -63,6 +65,19 @@ bool is_overcommit_never()
     }();
     return ret;
 }
+
+// MADV_FREE needs Linux 4.5. Under TSan, guard pages need MAP_FIXED_NOREPLACE, from 4.17.
+constexpr unsigned min_linux_version[] = {4, fm_TSAN ? 17u : 5u};
+
+[[maybe_unused]] const bool is_linux_version_checked = [] {
+    utsname name;
+    unsigned major = 0, minor = 0;
+    fm_assert(uname(&name) == 0 && std::sscanf(name.release, "%u.%u", &major, &minor) == 2);
+    if (major < min_linux_version[0] || major == min_linux_version[0] && minor < min_linux_version[1])
+        fm_abort("Linux %u.%u is older than the %u.%u floormat needs", major, minor,
+                 min_linux_version[0], min_linux_version[1]);
+    return true;
+}();
 #endif
 
 } // namespace

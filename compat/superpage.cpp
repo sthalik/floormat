@@ -118,6 +118,7 @@ raw_alloc alloc_impl(usize bytes) noexcept
     if (page == 0)
         page = SMALL_PAGE_FALLBACK;
 
+    // MAP_HUGETLB needs Linux 2.6.32, MAP_HUGE_2MB 3.8 and MADV_HUGEPAGE 2.6.38.
 #  if defined __linux__ && defined MAP_HUGETLB
     if (!atomic_load(&large_failed, memory_order::relaxed))
     {
@@ -270,12 +271,13 @@ std::array<char, 64> read_text_file(const char* path)
 superpage_mode linux_superpage_mode() noexcept
 {
     static const superpage_mode result = [] {
+        // hpage_pmd_size needs Linux 4.10.
         const auto pmd_size = read_text_file("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size");
         if (std::strtoull(pmd_size.data(), nullptr, 10) != 2u << 20)
             return superpage_mode::not_supported;
         else
         {
-            // The per-size file overrides the top-level one unless it reads inherit. Older kernels lack it.
+            // The per-size file overrides the top-level one unless it reads inherit. It needs Linux 6.8.
             auto enabled = read_text_file("/sys/kernel/mm/transparent_hugepage/hugepages-2048kB/enabled");
             if (!enabled[0] || std::strstr(enabled.data(), "[inherit]"))
                 enabled = read_text_file("/sys/kernel/mm/transparent_hugepage/enabled");

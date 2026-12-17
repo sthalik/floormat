@@ -110,6 +110,7 @@ void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_reque
     }
 #else
     a.memory.commit((usize)(p - a.memory.data()), superpage_bytes);
+    // MADV_HUGEPAGE needs Linux 2.6.38.
 #if defined __linux__ && defined MADV_HUGEPAGE
     if (linux_superpage_mode() == superpage_mode::madvise)
         (void)madvise(p, superpage_bytes, MADV_HUGEPAGE);
@@ -725,6 +726,7 @@ void decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
             a.memory.decommit_lazily(base_offset + begin, end_below_superpages - begin);
         else
             a.memory.decommit(base_offset + begin, end_below_superpages - begin);
+        // MADV_NOHUGEPAGE needs Linux 2.6.38.
 #if defined __linux__ && defined MADV_NOHUGEPAGE
         if (virtual_memory::is_mapping_replaced_by_decommit())
             (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);

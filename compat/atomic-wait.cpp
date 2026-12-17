@@ -11,6 +11,7 @@
 #include <windows.h>
 #elif defined __linux__ && !defined FM_NO_PLATFORM_ATOMIC_WAIT
 #define FM_WAIT_FUTEX
+// FUTEX_WAIT_PRIVATE and FUTEX_WAKE_PRIVATE need Linux 2.6.22.
 #include <linux/futex.h>
 #include <sys/syscall.h>
 #include <unistd.h>
