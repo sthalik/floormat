@@ -66,7 +66,6 @@ consteval bool atomic_wait_size_supported(usize size)
 template<typename T>
 concept atomic_wait_type = atomic_type<T> && std::integral<T> && atomic_wait_size_supported(sizeof(T));
 
-// The pool's notify_one wakes every waiter in the bucket.
 template<atomic_wait_type T> void atomic_wait(const volatile T* p, std::type_identity_t<T> old, memory_order o = memory_order::seq_cst) noexcept;
 template<atomic_wait_type T> void atomic_notify_one(const volatile T* p) noexcept;
 template<atomic_wait_type T> void atomic_notify_all(const volatile T* p) noexcept;

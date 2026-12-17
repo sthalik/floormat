@@ -291,8 +291,8 @@ void test_ring()
     fm_assert(payload == threads * laps);
 }
 
-// Neighbouring 1- and 2-byte values share a word, and every waiter here may share a pool
-// bucket. A wake meant for one address must not let a waiter on another return.
+// Neighbouring 1- and 2-byte values share a word.
+// A wake meant for one address must not let a waiter on another return.
 template<typename T>
 void test_many_addresses()
 {
@@ -395,6 +395,48 @@ void test_wake_sleepers(bool notify_all)
     fm_assert(atomic_load(&returned) == waiters);
 }
 
+// A waiter still awake when the value changes returns without a notify, so one trial in which all return
+// proves nothing. Each trial gives the waiters twice as long to fall asleep.
+template<typename T>
+void test_notify_one_leaves_others_asleep()
+{
+    constexpr u32 waiters = 8, max_trials = 8;
+    auto delay = 5ms;
+    for (u32 trial = 0; trial < max_trials; ++trial, delay *= 2)
+    {
+        volatile T value = high_bit<T>;
+        volatile u32 arrived = 0, returned = 0;
+        u32 num_returned_after_notify_one = 0;
+
+        run_threads(waiters + 1, [&](u32 i) {
+            if (i < waiters)
+            {
+                atomic_fetch_add(&arrived, 1u);
+                atomic_wait(&value, high_bit<T>);
+                atomic_fetch_add(&returned, 1u);
+            }
+            else
+            {
+                while (atomic_load(&arrived) != waiters)
+                    yield();
+                std::this_thread::sleep_for(delay);
+                atomic_store(&value, T(0));
+                atomic_notify_one(&value);
+                while (!atomic_load(&returned))
+                    yield();
+                // Lets all waiters return if notify_one woke them all, even under TSan.
+                std::this_thread::sleep_for(50ms);
+                num_returned_after_notify_one = atomic_load(&returned);
+                atomic_notify_all(&value);
+            }
+        });
+        fm_assert(atomic_load(&returned) == waiters);
+        if (num_returned_after_notify_one < waiters)
+            return;
+    }
+    fm_abort("atomic_notify_one let all %u waiters return in each of %u trials", waiters, max_trials);
+}
+
 template<typename T>
 void test_counter()
 {
@@ -450,6 +492,8 @@ void test_type(Watchdog& w, const char* name, double rate)
         w.enter("wake_sleepers", name);
         test_wake_sleepers<T>(false);
         test_wake_sleepers<T>(true);
+        w.enter("notify_one_leaves_others_asleep", name);
+        test_notify_one_leaves_others_asleep<T>();
         w.enter("counter", name);
         test_counter<T>();
     }

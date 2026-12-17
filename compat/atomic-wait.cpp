@@ -46,15 +46,24 @@ namespace {
 [[maybe_unused]] void* addr(const volatile void* p) noexcept { return const_cast<void*>(p); }
 
 #ifdef FM_WAIT_POOL
+struct waiter
+{
+    const volatile void* address;
+    waiter* next = nullptr;
+    std::condition_variable cond{};
+    bool is_notified = false;
+};
+
 struct alignas(64) bucket
 {
     std::mutex mutex;
-    std::condition_variable cond;
+    waiter* head = nullptr;
+    waiter* tail = nullptr;
 };
 
 constexpr u32 bucket_count = 64;
 
-// Never destroyed. A thread still waiting after main returns would hang exit in pthread_cond_destroy().
+// Never destroyed. A thread still waiting or notifying after main returns would lock a destroyed mutex.
 union bucket_table
 {
     bucket buckets[bucket_count] = {};
@@ -62,7 +71,7 @@ union bucket_table
     ~bucket_table() noexcept {}
 };
 
-bucket_table table;
+constinit bucket_table table;
 
 bucket& bucket_for(const volatile void* p) noexcept
 {
@@ -118,12 +127,26 @@ template<typename T> void wake(const volatile T* p, int count) noexcept
     (void)ret;
     fm_debug3_assert(ret == 0 || errno == ENOENT);
 #else
-    (void)count;
     auto& b = bucket_for(p);
     // A waiter loads *p under the mutex, so this orders the caller's store before that load.
-    b.mutex.lock();
-    b.mutex.unlock();
-    b.cond.notify_all();
+    std::lock_guard lk{b.mutex};
+    for (waiter *prev = nullptr, *w = b.head; w && count > 0;)
+    {
+        waiter* next = w->next;
+        if (w->address == p)
+        {
+            (prev ? prev->next : b.head) = next;
+            if (!next)
+                b.tail = prev;
+            // notify_one() runs before the unlock because the waiter destroys *w once it sees is_notified.
+            w->is_notified = true;
+            w->cond.notify_one();
+            count--;
+        }
+        else
+            prev = w;
+        w = next;
+    }
 #endif
 }
 
@@ -166,7 +189,13 @@ template<atomic_wait_type T> void atomic_wait(const volatile T* p, std::type_ide
         auto& b = bucket_for(p);
         std::unique_lock lk{b.mutex};
         if (atomic_load(p, memory_order::relaxed) == old)
-            b.cond.wait(lk);
+        {
+            waiter w{.address = p};
+            (b.tail ? b.tail->next : b.head) = &w;
+            b.tail = &w;
+            while (!w.is_notified)
+                w.cond.wait(lk);
+        }
 #endif
     }
 #if 0
