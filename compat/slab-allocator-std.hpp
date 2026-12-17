@@ -91,20 +91,16 @@ template<typename T, typename Resource>
     resource->template deallocate<sizeof(T), alignof(T), T>(p);
 }
 
-// The object path is inlined only for a constant n of 1. cl has no __builtin_constant_p.
+// The object path is inlined only for a constant n of 1.
 // Callers learn the alignment of allocate_slow()'s result only from the assume_aligned() here.
 template<typename T, typename Resource>
 [[fm_always_inline]] T* std_allocator<T, Resource>::allocate(usize n)
 {
     constexpr usize alignment = Resource::template min_buffer_alignment<alignof(T)>;
-#if defined _MSC_VER && !defined __clang__
-    return floormat::assume_aligned<alignment>(allocate_slow(n));
-#else
     if (__builtin_constant_p(n) && n == 1)
         return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
     else
         return floormat::assume_aligned<alignment>(allocate_slow(n));
-#endif
 }
 
 // Keep allocation out of line so libc++ can inline its vector growth lambda.
@@ -124,12 +120,9 @@ template<typename T, typename Resource>
 template<typename T, typename Resource>
 [[fm_always_inline]] void std_allocator<T, Resource>::deallocate(T* p, usize n) noexcept
 {
-#if !defined _MSC_VER || defined __clang__
     if (__builtin_constant_p(n) && n == 1)
         _resource->template deallocate<sizeof(T), alignof(T), T>(p);
-    else
-#endif
-    if (n == 1)
+    else if (n == 1)
         deallocate_buffer(_resource, p);
     else
         _resource->template deallocate_array<alignof(T)>(p, n * sizeof(T));
