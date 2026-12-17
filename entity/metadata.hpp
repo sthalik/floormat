@@ -10,32 +10,6 @@
 
 namespace floormat::entities::detail {
 
-template<typename F, typename Tuple, usize N>
-requires std::invocable<F, decltype(std::get<N>(std::declval<Tuple>()))>
-constexpr CORRADE_ALWAYS_INLINE void visit_tuple(F&& fun, Tuple&& tuple)
-{
-    using Size = std::tuple_size<std::remove_cvref_t<Tuple>>;
-    static_assert(N < Size());
-
-    fun(std::get<N>(tuple));
-    if constexpr(N+1 < Size())
-        visit_tuple<F, Tuple, N+1>(forward<F>(fun), forward<Tuple>(tuple));
-}
-
-template<typename F, typename Tuple, usize N>
-requires std::is_invocable_r_v<bool, F, decltype(std::get<N>(std::declval<Tuple>()))>
-constexpr CORRADE_ALWAYS_INLINE bool find_in_tuple(F&& fun, Tuple&& tuple)
-{
-    using Size = std::tuple_size<std::remove_cvref_t<Tuple>>;
-    static_assert(N < Size());
-
-    if (fun(std::get<N>(tuple)))
-        return true;
-    if constexpr(N+1 < Size())
-        return find_in_tuple<F, Tuple, N+1>(forward<F>(fun), forward<Tuple>(tuple));
-    return false;
-}
-
 template<typename T> struct decay_tuple_;
 template<typename... Ts> struct decay_tuple_<std::tuple<Ts...>> { using type = std::tuple<std::decay_t<Ts>...>; };
 template<typename T> using decay_tuple = decay_tuple_<T>::type;
@@ -44,22 +18,18 @@ template<typename T> using decay_tuple = decay_tuple_<T>::type;
 
 namespace floormat::entities {
 
+// GCC 16.2 with -flto ICEs on a structured binding pack in a function it generates code for.
+// TODO: use a pack once floormat requires GCC 17. https://gcc.gnu.org/bugzilla/show_bug.cgi?id=123970
 template<typename F, typename Tuple>
 constexpr void visit_tuple(F&& fun, Tuple&& tuple)
 {
-    using Size = std::tuple_size<std::decay_t<Tuple>>;
-    if constexpr(Size() > 0)
-        detail::visit_tuple<F, Tuple, 0>(forward<F>(fun), forward<Tuple>(tuple));
+    std::apply([&](auto&&... elements) { (fun(elements), ...); }, tuple);
 }
 
 template<typename F, typename Tuple>
 constexpr bool find_in_tuple(F&& fun, Tuple&& tuple)
 {
-    using Size = std::tuple_size<std::decay_t<Tuple>>;
-    if constexpr(Size() > 0)
-        return detail::find_in_tuple<F, Tuple, 0>(forward<F>(fun), forward<Tuple>(tuple));
-    else
-        return false;
+    return std::apply([&](auto&&... elements) { return (fun(elements) || ...); }, tuple);
 }
 
 struct inspect_intent_t   {};
@@ -98,23 +68,24 @@ template<typename T, typename Intent>
 class entity_metadata final {
     static_assert(std::is_same_v<T, std::decay_t<T>>);
 
-    template<typename Tuple, usize... Ns>
-    static consteval auto erased_helper(const Tuple& tuple, std::index_sequence<Ns...>);
+    template<typename Tuple>
+    static consteval auto erased_helper(const Tuple& tuple);
 
 public:
     static constexpr StringView class_name = name_of<T>;
     static constexpr auto accessors = entities::entity_accessors<T, Intent>::accessors();
     static constexpr usize size = std::tuple_size_v<std::decay_t<decltype(accessors)>>;
-    static constexpr auto erased_accessors = erased_helper(accessors, std::make_index_sequence<size>{});
+    static constexpr auto erased_accessors = erased_helper(accessors);
 
     entity_metadata() = default;
 };
 
 template<typename T, typename Intent>
-template<typename Tuple, usize... Ns>
-consteval auto entity_metadata<T, Intent>::erased_helper(const Tuple& tuple, std::index_sequence<Ns...>)
+template<typename Tuple>
+consteval auto entity_metadata<T, Intent>::erased_helper(const Tuple& tuple)
 {
-    return std::array<entities::erased_accessor, sizeof...(Ns)> { std::get<Ns>(tuple).erased()..., };
+    const auto& [...fields] = tuple;
+    return std::array<entities::erased_accessor, sizeof...(fields)> { fields.erased()..., };
 }
 
 } // namespace floormat

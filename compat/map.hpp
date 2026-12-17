@@ -61,6 +61,8 @@ constexpr Out transform(const F& fun, const A& array)
 
 namespace floormat {
 
+// GCC 16.2 with -flto ICEs on a structured binding pack in a function it generates code for.
+// TODO: use a pack once floormat requires GCC 17. https://gcc.gnu.org/bugzilla/show_bug.cgi?id=123970
 template<typename Out = void, typename F, detail::map::Tuple T>
 requires (!requires { detail::array_size_<T>::value; })
 CORRADE_ALWAYS_INLINE
