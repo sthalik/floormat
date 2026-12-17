@@ -35,6 +35,7 @@ struct tag_slabs_of_pool_that_stopped_allocating_given_back;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 struct tag_emptied_slabs_reused_by_arrays;
+struct tag_net_bytes_freed_counting_bytes_beside_array;
 
 constexpr slab::tunables with_8_kib_slabs{.arena_reservation_bytes = usize{1} << 30, .max_slab_bytes = 8192,
                                          .buffer_source = slab::buffer_source::slabs,
@@ -614,6 +615,29 @@ void test_freed_1_mib_array_extent_reused()
     a.deallocate(q, bytes);
 }
 
+// q leaves less than a pagemap entry of p's extent, so q's extent takes the rest.
+template<slab::thread_model Model>
+void test_net_bytes_freed_counting_bytes_beside_array()
+{
+    using R = slab::memory_resource<tag_net_bytes_freed_counting_bytes_beside_array, without_guard_pages(Model)>;
+    constexpr u32 extent_bytes = 73728, bytes = extent_bytes - slab::detail::arena::bytes_per_pagemap_entry + 16;
+    static_assert(bytes > R::tunables.max_slab_bytes);
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    void* const p = r.template allocate_array<16>(extent_bytes);
+    void* const next = r.template allocate_array<16>(extent_bytes);
+    r.template deallocate_array<16>(p, extent_bytes);
+    void* q = r.template allocate_array<16>(bytes);
+    fm_assert(q == p);
+    const u64 net_bytes_freed = arena.net_bytes_freed_since_decommitting;
+    r.template deallocate_array<16>(q, bytes);
+    fm_assert(arena.net_bytes_freed_since_decommitting == net_bytes_freed + extent_bytes);
+    q = r.template allocate_array<16>(bytes);
+    fm_assert(q == p && arena.net_bytes_freed_since_decommitting == net_bytes_freed);
+    r.template deallocate_array<16>(q, bytes);
+    r.template deallocate_array<16>(next, extent_bytes);
+}
+
 template<slab::thread_model Model>
 void test_free_extent_ending_at_bump_offset_extended()
 {
@@ -838,6 +862,8 @@ void run_slab_allocator_extent_tests()
     test_2_mib_array_at_8192_alignment_from_free_extent();
     test_freed_1_mib_array_extent_reused<single_threaded>();
     test_freed_1_mib_array_extent_reused<multi_threaded>();
+    test_net_bytes_freed_counting_bytes_beside_array<single_threaded>();
+    test_net_bytes_freed_counting_bytes_beside_array<multi_threaded>();
     test_free_extent_ending_at_bump_offset_extended<single_threaded>();
     test_free_extent_ending_at_bump_offset_extended<multi_threaded>();
     test_uncoalesced_array_extents_fitting_behind_list_head();

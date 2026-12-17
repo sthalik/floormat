@@ -114,8 +114,8 @@ struct arena
     bool is_free_superpage_kept_committed;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
-    // Bytes freed since free extents were last decommitted, minus the bytes allocations took back from those
-    // extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
+    // Bytes of the extents freed since free extents were last decommitted, minus the bytes allocations took back
+    // from those extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
     u64 net_bytes_freed_since_decommitting = 0;
     // Times a free extent's pages got decommitted.
     u64 num_extents_decommitted = 0;

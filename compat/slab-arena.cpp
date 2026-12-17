@@ -565,8 +565,9 @@ struct uncoalesced_array_extent_header
     u32 next, start, end;
 };
 
-// The bytes are those allocate_extent() got for the array extent at first.
-void push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
+// Returns the extent's size, which can exceed bytes by the unused bytes beside the array. The bytes are
+// those allocate_extent() got for the array extent at first.
+usize push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
 {
     const usize first_byte = (usize)first * 16;
     const extent_bounds e = find_extent(a, first_byte, bytes);
@@ -580,6 +581,7 @@ void push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
     head = first;
     a.num_uncoalesced_array_extents++;
     a.uncoalesced_array_extent_bytes += e.end - e.start;
+    return e.end - e.start;
 }
 
 // Each test reads the header of another freed array, likely a cache miss.
@@ -666,14 +668,16 @@ void free_pending_extents(arena& a)
         const usize first_byte = (usize)first * 16;
         const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
         const u32 unit = (u32)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+        usize extent_bytes;
         if (slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker)
-            push_uncoalesced_array_extent(a, first, h.bytes);
+            extent_bytes = push_uncoalesced_array_extent(a, first, h.bytes);
         else
         {
             const extent_bounds e = find_extent(a, first_byte, h.bytes);
             put_extent_on_free_list(a, e.start, e.end);
+            extent_bytes = e.end - e.start;
         }
-        a.net_bytes_freed_since_decommitting += h.bytes;
+        a.net_bytes_freed_since_decommitting += extent_bytes;
         first = h.next;
     }
 }
@@ -1220,19 +1224,21 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     }
     else
     {
+        usize extent_bytes;
         if (slab == arena::array_extent_marker)
         {
             fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
             (void)exchange_slab_index(a, unit, arena::freed_array_extent_marker);
             a.num_allocated_array_extents--;
-            push_uncoalesced_array_extent(a, first, bytes);
+            extent_bytes = push_uncoalesced_array_extent(a, first, bytes);
         }
         else
         {
             const extent_bounds e = find_extent(a, first_byte, bytes);
             put_extent_on_free_list(a, e.start, e.end);
+            extent_bytes = e.end - e.start;
         }
-        a.net_bytes_freed_since_decommitting += bytes;
+        a.net_bytes_freed_since_decommitting += extent_bytes;
         maybe_decommit_free_extents(a);
     }
 }
