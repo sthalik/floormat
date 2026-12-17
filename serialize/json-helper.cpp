@@ -11,8 +11,8 @@
 
 namespace floormat {
 
-// Constant-initialized. It has no constinit because json-fwd.hpp declares it.
-never_destroyed<slab::memory_resource<json_tag>> json_memory_resource;
+// Static objects in other translation units may allocate from it during their dynamic initialization.
+constinit never_destroyed<slab::memory_resource<json_tag>> json_memory_resource;
 
 namespace {
 
