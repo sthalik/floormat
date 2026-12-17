@@ -48,6 +48,7 @@ struct tag_fitting_free_extents_at_capacity;
 struct tag_committed_slab_count_during_creation;
 struct tag_full_reservation_reclaiming_slab_of_locked_pool;
 struct tag_full_reservation_taking_extent_freed_while_arena_locked;
+struct tag_decommit_pass_started_by_extents_freed_while_recommitting;
 struct tag_free_into_slab_with_unfinished_free;
 struct tag_free_into_slab_with_unfinished_push;
 struct tag_full_reservation_reclaiming_slab_with_unfinished_push;
@@ -901,6 +902,7 @@ void test_full_reservation_reclaiming_slab_of_locked_pool()
         fm_abort("the call waiting for held locks used %.2f ms of CPU time", cpu_seconds_in_waiting_call * 1000);
 }
 
+constexpr u64 arena_lock_bit = u64{1} << 32;
 void* array_freed_while_arena_locked = nullptr;
 constexpr u32 array_freed_while_arena_locked_bytes = 512 << 10;
 
@@ -912,7 +914,6 @@ void give_back_empty_slabs_then_free_array_while_arena_locked(void* resource, bo
     original_give_back_empty_slabs_of_all_pools(resource, is_held_lock_waited_for);
     if (is_held_lock_waited_for)
     {
-        constexpr u64 arena_lock_bit = u64{1} << 32;
         auto& r = *static_cast<R*>(resource);
         auto& arena = const_cast<slab::detail::arena&>(r.arena());
         atomic_fetch_or(&arena.lock_and_first_pending_extent, arena_lock_bit, memory_order::acquire);
@@ -938,6 +939,31 @@ void test_full_reservation_taking_extent_freed_while_arena_locked()
     void* const p = r.allocate_array<16>(bytes);
     arena.give_back_empty_slabs_of_all_pools = original_give_back_empty_slabs_of_all_pools;
     r.deallocate_array<16>(p, bytes);
+}
+
+void test_decommit_pass_started_by_extents_freed_while_recommitting()
+{
+    constexpr u32 bytes = 1 << 20;
+    constexpr slab::tunables settings{.arena_reservation_bytes = 64 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .min_bytes_freed_before_decommitting = bytes};
+    using R = slab::memory_resource<tag_decommit_pass_started_by_extents_freed_while_recommitting, settings>;
+    R r;
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    void* const decommitted = r.allocate_array<16>(bytes);
+    void* const pending = r.allocate_array<16>(bytes);
+    r.deallocate_array<16>(decommitted, bytes);
+    r.release_unused_memory();
+    // The array stays on the pending list with the lock bit clear, so the next lock_arena() takes the list as if
+    // the array was freed during that hold.
+    atomic_fetch_or(&arena.lock_and_first_pending_extent, arena_lock_bit, memory_order::acquire);
+    r.deallocate_array<16>(pending, bytes);
+    atomic_fetch_and(&arena.lock_and_first_pending_extent, ~arena_lock_bit, memory_order::release);
+    void* const p = r.allocate_array<16>(bytes / 2);
+    fm_assert(p == decommitted);
+    fm_assert(arena.net_bytes_freed_since_decommitting == 0);
+    r.deallocate_array<16>(p, bytes / 2);
 }
 
 // The reservation holds one slab of the pool of 512 KiB buffers, which has two of them.
@@ -1909,6 +1935,7 @@ void Test::test_slab_allocator_threads()
     test_committed_slab_count_during_creation();
     test_full_reservation_reclaiming_slab_of_locked_pool();
     test_full_reservation_taking_extent_freed_while_arena_locked();
+    test_decommit_pass_started_by_extents_freed_while_recommitting();
     test_free_into_slab_with_unfinished_free();
     test_free_into_slab_with_unfinished_push();
     test_full_reservation_reclaiming_slab_with_unfinished_push();

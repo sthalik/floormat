@@ -861,13 +861,14 @@ void maybe_decommit_free_extents(arena& a)
 void unlock_arena(arena& a)
 {
     if (a.thread_model == thread_model::multi_threaded)
-        for (u64 word = arena_lock_bit | no_pending_extent;
-             !atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
-                                      memory_order::release);
-             word = arena_lock_bit | no_pending_extent)
+        for (u64 word = arena_lock_bit | no_pending_extent;; word = arena_lock_bit | no_pending_extent)
         {
-            free_pending_extents(a);
+            // unlock_arena_without_decommitting() may have freed pending extents since the caller took the lock.
             maybe_decommit_free_extents(a);
+            if (atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
+                                        memory_order::release))
+                break;
+            free_pending_extents(a);
         }
 }
 
