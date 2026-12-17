@@ -183,6 +183,35 @@ void virtual_memory::decommit(usize offset, usize bytes)
 #endif
 }
 
+void virtual_memory::decommit_lazily(usize offset, usize bytes)
+{
+#ifdef __linux__
+    if (!is_lazy_decommit_supported())
+        decommit(offset, bytes);
+    else
+    {
+        const auto page = page_size();
+        fm_assert(offset % page == 0 && bytes % page == 0);
+        fm_assert(offset <= _size && bytes <= _size - offset);
+        // MADV_FREE needs Linux 4.5. Before 4.12, on systems without swap it frees the pages at once.
+        if (bytes > 0 && madvise(_data + offset, bytes, MADV_FREE) != 0)
+            abort_with_os_error("lazy decommit", bytes);
+    }
+#else
+    decommit(offset, bytes);
+#endif
+}
+
+bool virtual_memory::is_lazy_decommit_supported()
+{
+#ifdef __linux__
+    // MADV_FREE keeps the commit charge that overcommit mode 2 takes.
+    return !is_overcommit_never();
+#else
+    return false;
+#endif
+}
+
 bool virtual_memory::is_mapping_replaced_by_decommit()
 {
 #ifdef _WIN32

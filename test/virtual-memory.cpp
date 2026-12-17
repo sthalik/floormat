@@ -124,6 +124,32 @@ void test_decommit()
     fm_assert(p[0] == 0 && p[4*page - 1] == 0 && p[page] == 73);
 }
 
+void test_decommit_lazily()
+{
+    const auto page = virtual_memory::page_size();
+    const bool is_lazy = virtual_memory::is_lazy_decommit_supported();
+    auto m = virtual_memory{};
+    m.reserve(4*page);
+    m.commit(0, 4*page);
+    char* const p = m.data();
+    std::memset(p, 83, 4*page);
+    m.decommit_lazily(page, 2*page);
+    m.decommit_lazily(0, 0);
+#ifdef __linux__
+    if (is_lazy)
+        fm_assert(is_within_one_mapping(p, 4*page));
+#endif
+    if (!is_lazy)
+        m.commit(page, 2*page);
+    for (usize i = page; i < 3*page; i++)
+        fm_assert(p[i] == 0 || is_lazy && p[i] == 83);
+    fm_assert(p[0] == 83 && p[page - 1] == 83 && p[3*page] == 83 && p[4*page - 1] == 83);
+    p[page] = 89;
+    p[3*page - 1] = 97;
+    fm_assert(p[page] == 89 && p[3*page - 1] == 97);
+    fm_assert(p[page + 1] == 0 || is_lazy && p[page + 1] == 83);
+}
+
 void test_start_lifetime_as_array()
 {
     const auto page = virtual_memory::page_size();
@@ -196,6 +222,7 @@ void Test::test_virtual_memory()
     fm_assert(m2.data()[page - 1] == 79);
 
     test_decommit();
+    test_decommit_lazily();
     test_start_lifetime_as_array();
     test_map_pages();
 }

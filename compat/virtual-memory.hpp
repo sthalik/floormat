@@ -26,6 +26,10 @@ public:
     // offset and bytes must be multiples of page_size().
     // The pages must not be accessed before the next commit(), which returns them zeroed.
     void decommit(usize offset, usize bytes);
+    // Like decommit(), but when is_lazy_decommit_supported() the system frees the pages only when it needs memory.
+    // They stay accessible, and until a page is written it holds zeros or its old bytes.
+    void decommit_lazily(usize offset, usize bytes);
+    static bool is_lazy_decommit_supported();
     // The new mapping has none of the old one's madvise() advice.
     static bool is_mapping_replaced_by_decommit();
 
