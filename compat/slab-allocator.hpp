@@ -380,14 +380,14 @@ class memory_resource final
     using pool_type = detail::pool;
 
     static constexpr u32 first_size_class_index(u32 alignment_shift);
-    static constexpr u32 pool_pointers_per_page = 4096 / (u32)sizeof(uptr);
+    static constexpr u32 pool_pointers_per_page = 4096 / (u32)sizeof(void*);
 
     pool_type* find_pool(u32 index) const noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_pool() const noexcept;
     pool_type* find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_or_create_pool() noexcept;
     // Returns the pool pointers, reserving them at the first call.
-    uptr* reserve_pool_pointers() noexcept;
+    void** reserve_pool_pointers() noexcept;
     u64 load_committed_pool_pointer_pages(u32 word) const noexcept;
     // Calls f with each pool created, reading only committed pages of _pool_pointer_memory.
     template<typename F> void for_each_pool(F&& f) const noexcept;
@@ -403,8 +403,8 @@ class memory_resource final
 
     detail::arena _arena{Tunables};
     // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
-    // one per pool_per_type_index value. Each is 0 before its pool's creation, once its page is committed.
-    uptr _pools = 0;
+    // one per pool_per_type_index value. Each is null before its pool's creation, once its page is committed.
+    void* _pools = nullptr;
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
     // Bit i is set when page i of _pool_pointer_memory is committed.

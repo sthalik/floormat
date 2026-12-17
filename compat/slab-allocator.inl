@@ -305,12 +305,11 @@ auto memory_resource<Tag, Tunables>::find_pool(u32 index) const noexcept -> pool
         return nullptr;
     else if constexpr (is_multi_threaded)
     {
-        const uptr table = atomic_load(&_pools, memory_order::acquire);
-        return reinterpret_cast<pool_type*>(atomic_load(reinterpret_cast<uptr*>(table) + index,
-                                                        memory_order::acquire));
+        void** const table = static_cast<void**>(atomic_load(&_pools, memory_order::acquire));
+        return static_cast<pool_type*>(atomic_load(table + index, memory_order::acquire));
     }
     else
-        return reinterpret_cast<pool_type*>(reinterpret_cast<uptr*>(_pools)[index]);
+        return static_cast<pool_type*>(static_cast<void**>(_pools)[index]);
 }
 
 template<typename Tag, tunables Tunables>
@@ -407,22 +406,22 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool() noexcept -> pool_type
 }
 
 template<typename Tag, tunables Tunables>
-uptr* memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
+void** memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
 {
     if (!_pools)
     {
-        _pool_pointer_memory.reserve(num_pool_pointers * sizeof(uptr));
+        _pool_pointer_memory.reserve(num_pool_pointers * sizeof(void*));
 #if fm_LSAN
         // LeakSanitizer doesn't scan mmap'd memory, and without slabs only this mapping points to the pools.
         if constexpr (!has_slabs)
             __lsan_register_root_region(_pool_pointer_memory.data(), _pool_pointer_memory.size());
 #endif
         if constexpr (is_multi_threaded)
-            atomic_store(&_pools, (uptr)_pool_pointer_memory.data(), memory_order::release);
+            atomic_store(&_pools, _pool_pointer_memory.data(), memory_order::release);
         else
-            _pools = (uptr)_pool_pointer_memory.data();
+            _pools = _pool_pointer_memory.data();
     }
-    return reinterpret_cast<uptr*>(_pools);
+    return static_cast<void**>(_pools);
 }
 
 template<typename Tag, tunables Tunables>
@@ -439,7 +438,7 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             while (atomic_load(&_is_pool_creation_in_progress, memory_order::relaxed))
                 std::this_thread::yield();
     }
-    uptr* const table = reserve_pool_pointers();
+    void** const table = reserve_pool_pointers();
     {
         const u32 page = index / pool_pointers_per_page;
         u64& committed = _committed_pool_pointer_pages[page / 64];
@@ -449,15 +448,15 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             const u32 first = page * pool_pointers_per_page;
             const u32 end = first + pool_pointers_per_page < num_pool_pointers ? first + pool_pointers_per_page
                                                                                : num_pool_pointers;
-            _pool_pointer_memory.commit((usize)first * sizeof(uptr), (usize)(end - first) * sizeof(uptr));
-            start_lifetime_as_array<uptr>(table + first, end - first);
+            _pool_pointer_memory.commit((usize)first * sizeof(void*), (usize)(end - first) * sizeof(void*));
+            start_lifetime_as_array<void*>(table + first, end - first);
             if constexpr (Tunables.thread_model == thread_model::single_threaded)
                 committed |= mask;
             else
                 atomic_store(&committed, committed | mask, memory_order::release);
         }
     }
-    auto* pool = reinterpret_cast<pool_type*>(table[index]);
+    auto* pool = static_cast<pool_type*>(table[index]);
     if (!pool)
     {
         if constexpr (!has_slabs)
@@ -469,9 +468,9 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             pool->s.pool_pointer_index = index;
         }
         if constexpr (is_multi_threaded)
-            atomic_store(&table[index], (uptr)pool, memory_order::release);
+            atomic_store(&table[index], pool, memory_order::release);
         else
-            table[index] = (uptr)pool;
+            table[index] = pool;
     }
     if constexpr (is_multi_threaded)
         atomic_store(&_is_pool_creation_in_progress, 0u, memory_order::release);

@@ -304,11 +304,11 @@ void Slab_ContendedRandomReplacement(benchmark::State& state)
 {
     static_assert(std::has_single_bit(N));
     static Resource r;
-    static uptr slots[N];
+    static void* slots[N];
     // Google Benchmark's threads wait for each other on entering and leaving the timed loop.
     if (state.thread_index() == 0)
-        for (uptr& slot : slots)
-            slot = (uptr)allocate_object(r);
+        for (void*& slot : slots)
+            slot = allocate_object(r);
     u64 xorshift_state = 0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1);
     for (auto _ : state)
     {
@@ -316,12 +316,12 @@ void Slab_ContendedRandomReplacement(benchmark::State& state)
         xorshift_state ^= xorshift_state >> 7;
         xorshift_state ^= xorshift_state << 17;
         auto* const p = allocate_object(r);
-        uptr& slot = slots[xorshift_state & (N - 1)];
-        deallocate_object(r, (allocated_object*)atomic_exchange(&slot, (uptr)p, memory_order::acq_rel));
+        void*& slot = slots[xorshift_state & (N - 1)];
+        deallocate_object(r, static_cast<allocated_object*>(atomic_exchange(&slot, p, memory_order::acq_rel)));
     }
     if (state.thread_index() == 0)
-        for (uptr slot : slots)
-            deallocate_object(r, (allocated_object*)slot);
+        for (void* slot : slots)
+            deallocate_object(r, static_cast<allocated_object*>(slot));
     state.SetItemsProcessed(state.iterations());
 }
 
@@ -332,7 +332,7 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
     constexpr u32 max_consumers = 23;
     static Resource r;
     // Every thread runs the same number of iterations, so every ring is empty when the timed loop ends.
-    static uptr rings[max_consumers][N];
+    static void* rings[max_consumers][N];
     const u32 num_consumers = (u32)state.threads() - 1;
     fm_assert(num_consumers >= 1 && num_consumers <= max_consumers);
     u32 i = 0;
@@ -343,10 +343,10 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
         {
             for (u32 c = 0; c < num_consumers; c++)
             {
-                uptr& slot = rings[c][i];
-                while (atomic_load(&slot, memory_order::acquire) != 0)
+                void*& slot = rings[c][i];
+                while (atomic_load(&slot, memory_order::acquire))
                     cpu_relax();
-                atomic_store(&slot, (uptr)allocate_object(r), memory_order::release);
+                atomic_store(&slot, allocate_object(r), memory_order::release);
             }
             i = (i + 1) & (N - 1);
         }
@@ -354,14 +354,14 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
     }
     else
     {
-        uptr* const ring = rings[state.thread_index() - 1];
+        void** const ring = rings[state.thread_index() - 1];
         for (auto _ : state)
         {
-            uptr p;
-            while ((p = atomic_load(&ring[i], memory_order::acquire)) == 0)
+            void* p;
+            while (!(p = atomic_load(&ring[i], memory_order::acquire)))
                 cpu_relax();
-            atomic_store(&ring[i], uptr{0}, memory_order::release);
-            deallocate_object(r, (allocated_object*)p);
+            atomic_store(&ring[i], nullptr, memory_order::release);
+            deallocate_object(r, static_cast<allocated_object*>(p));
             i = (i + 1) & (N - 1);
         }
     }

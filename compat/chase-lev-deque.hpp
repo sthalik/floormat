@@ -23,7 +23,7 @@ public:
         i64 mask;
         buffer* next;
 
-        volatile uptr& operator[](i64 i) noexcept;
+        void* volatile& operator[](i64 i) noexcept;
     };
 
     ChaseLevBufferPool() noexcept = default;
@@ -39,9 +39,9 @@ public:
 private:
     static constexpr u32 max_log2_capacity = 62;
 
-    static void push(volatile uptr* head, buffer* first) noexcept;
+    static void push(void* volatile* head, buffer* first) noexcept;
 
-    volatile uptr _heads[max_log2_capacity] = {};
+    void* volatile _heads[max_log2_capacity] = {};
 };
 
 // One owner calls push() and take(), any number of thieves call steal(). Both return nullptr
@@ -55,7 +55,7 @@ class ChaseLevDeque final
     alignas(64) volatile i64 _top = 0;
     alignas(64) volatile i64 _bottom = 0;
     // Own line: steal() loads it twice, and the owner stores to _bottom on every push and take.
-    alignas(64) volatile uptr _array;
+    alignas(64) void* volatile _array;
     ChaseLevBufferPool& _pool;
 
     buffer* grow(buffer* a, i64 t, i64 b) noexcept;
