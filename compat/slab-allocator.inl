@@ -96,16 +96,16 @@ template<u32 NumWords>
     };
 
     const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
-    fm_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
     u32 k = is_slab_of_last_deallocation_cached ? s.slab_of_last_deallocation : (u32)-1;
     u32 first_buffer_offset =
         is_slab_of_last_deallocation_cached ? s.first_buffer_offset_of_last_deallocation : (u32)-1;
-    // In u64, since a given-back slab has first_buffer_offset (u32)-1, and 16 times that wraps in 32 bits.
-    if (!is_slab_of_last_deallocation_cached ||
-        (u64)offset - (u64)first_buffer_offset * 16 >= (k ? slab_bytes : P.first_slab_bytes))
+    // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
+    u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
+    if (!is_slab_of_last_deallocation_cached || offset_in_slab >= (k ? slab_bytes : P.first_slab_bytes))
     {
+        fm_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
         const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
         u32 entry = load_value(s.pagemap[unit]);
         if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
@@ -118,12 +118,16 @@ template<u32 NumWords>
             s.slab_of_last_deallocation = k;
             s.first_buffer_offset_of_last_deallocation = first_buffer_offset;
         }
+        offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
+        fm_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
+    }
+    else
+    {
+        // A given-back slab's cached first_buffer_offset is (u32)-1, so offsets from (u32)-1 * 16 on hit.
+        fm_assert((u64)offset < (u64)(u32)-1 * 16);
     }
     fm_debug3_assert(is_lock_free || first_buffer_offset == F[k].first_buffer_offset);
 
-    // In u64 too, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
-    const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-    fm_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
     const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
     fm_assert(i * buffer_bytes == offset_in_slab);
     const u32 w = i / 64;
