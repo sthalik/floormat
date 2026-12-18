@@ -19,23 +19,23 @@ template<typename R> concept member_size = requires(R& r) { r.size(); };
 struct begin_fn
 {
     template<typename R> requires std::is_array_v<R> || member_begin<R> || adl_begin<R>
-    constexpr auto operator()(R& r) const noexcept;
+    static constexpr auto operator()(R& r) noexcept;
 };
 
 struct end_fn
 {
     template<typename R> requires std::is_array_v<R> || member_end<R> || adl_end<R>
-    constexpr auto operator()(R& r) const noexcept;
+    static constexpr auto operator()(R& r) noexcept;
 };
 
 struct size_fn
 {
     template<typename R> requires std::is_array_v<R> || member_size<R>
-    constexpr usize operator()(R& r) const noexcept;
+    static constexpr usize operator()(R& r) noexcept;
 };
 
 template<typename R> requires std::is_array_v<R> || member_begin<R> || adl_begin<R>
-constexpr auto begin_fn::operator()(R& r) const noexcept
+constexpr auto begin_fn::operator()(R& r) noexcept
 {
     if constexpr (std::is_array_v<R>)
         return r + 0;
@@ -46,7 +46,7 @@ constexpr auto begin_fn::operator()(R& r) const noexcept
 }
 
 template<typename R> requires std::is_array_v<R> || member_end<R> || adl_end<R>
-constexpr auto end_fn::operator()(R& r) const noexcept
+constexpr auto end_fn::operator()(R& r) noexcept
 {
     if constexpr (std::is_array_v<R>)
         return r + std::extent_v<R>;
@@ -57,7 +57,7 @@ constexpr auto end_fn::operator()(R& r) const noexcept
 }
 
 template<typename R> requires std::is_array_v<R> || member_size<R>
-constexpr usize size_fn::operator()(R& r) const noexcept
+constexpr usize size_fn::operator()(R& r) noexcept
 {
     if constexpr (std::is_array_v<R>)
         return std::extent_v<R>;

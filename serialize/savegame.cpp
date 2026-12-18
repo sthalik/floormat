@@ -81,7 +81,7 @@ Vector2ub fix_stupid_bbox(Vector2ub bbox_size)
     return bbox_size;
 }
 
-struct string_hasher { CORRADE_ALWAYS_INLINE usize operator()(StringView s) const { return hash_buf(s.data(), s.size()); } };
+struct string_hasher { static CORRADE_ALWAYS_INLINE usize operator()(StringView s) { return hash_buf(s.data(), s.size()); } };
 
 template<typename T> concept Number = std::is_arithmetic_v<std::remove_cvref_t<T>>;
 template<typename T> concept Enum = std::is_enum_v<std::remove_cvref_t<T>>;

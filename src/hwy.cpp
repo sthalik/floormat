@@ -37,7 +37,7 @@ bool less(const K32V32& a, const K32V32& b) { return a.key < b.key; }
 // VQSort puts NaN last in either order. With NaN, `<` is no strict weak ordering, which std::sort requires.
 template<sort_order Order> struct before
 {
-    template<typename T> bool operator()(const T& a, const T& b) const
+    template<typename T> static bool operator()(const T& a, const T& b)
     {
         if constexpr (std::is_floating_point_v<T>)
         {

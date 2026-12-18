@@ -8,7 +8,7 @@ namespace floormat::detail::loader {
 
 struct string_index_map::impl
 {
-    struct string_equals { bool operator()(StringView a, StringView b) const { return a == b; } };
+    struct string_equals { static bool operator()(StringView a, StringView b) { return a == b; } };
 
     gtl::flat_hash_map<StringView, usize, hash_string_view, string_equals> map;
 };
