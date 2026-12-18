@@ -402,7 +402,7 @@ class memory_resource final
     // Stored in arena::give_back_empty_slabs. Pools whose lock is held keep their empty slabs.
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     // Stored in arena::give_back_empty_slabs_of_all_pools.
-    static void give_back_empty_slabs_of_all_pools(void* resource, bool is_held_lock_waited_for) noexcept;
+    static void give_back_empty_slabs_of_all_pools(void* resource, bool should_wait_for_held_locks) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
     template<usize Align> [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
     template<usize Align> void deallocate_array_slowpath(void* p, usize bytes) noexcept;
