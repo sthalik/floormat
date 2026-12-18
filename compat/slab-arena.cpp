@@ -1086,7 +1086,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
     }
     else
     {
-        bool is_every_pool_checked = false, is_held_lock_waited_for = false, is_reservation_used_up = false;
+        bool is_every_pool_checked = false, has_waited_for_held_locks = false, is_reservation_used_up = false;
 search_free_lists:
         extent_bounds f = take_fitting_free_extent(a, bytes, alignment);
         if (!f.end && a.num_uncoalesced_array_extents)
@@ -1176,7 +1176,7 @@ allocate_from_free_extent:
                 }
                 if (!a.num_unlisted_free_extents)
                 {
-                    if (is_held_lock_waited_for || !a.give_back_empty_slabs_of_all_pools)
+                    if (has_waited_for_held_locks || !a.give_back_empty_slabs_of_all_pools)
                     {
                         // Extents freed while this thread holds the lock stay on the pending list.
                         if ((u32)atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed)
@@ -1188,13 +1188,13 @@ allocate_from_free_extent:
                     }
                     // A pool off first_pool_needing_empty_slab_check's list can hold an empty slab.
                     // Only the call before the abort waits for pool locks that other threads hold.
-                    is_held_lock_waited_for = is_every_pool_checked;
-                    is_every_pool_checked = true;
                     const auto give_back_empty_slabs_of_all_pools = a.give_back_empty_slabs_of_all_pools;
                     void* const resource = a.resource;
                     unlock_arena(a);
-                    give_back_empty_slabs_of_all_pools(resource, is_held_lock_waited_for);
+                    give_back_empty_slabs_of_all_pools(resource, is_every_pool_checked);
                     lock_arena(a);
+                    has_waited_for_held_locks = is_every_pool_checked;
+                    is_every_pool_checked = true;
                     goto search_free_lists;
                 }
                 unlock_arena_without_decommitting(a);

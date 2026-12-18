@@ -469,12 +469,12 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
 
 template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* resource,
-                                                                        bool is_held_lock_waited_for) noexcept
+                                                                        bool should_wait_for_held_locks) noexcept
 {
-    static_cast<memory_resource*>(resource)->for_each_pool([is_held_lock_waited_for](pool_type* pool) {
-        if (is_held_lock_waited_for)
+    static_cast<memory_resource*>(resource)->for_each_pool([should_wait_for_held_locks](pool_type* pool) {
+        if (should_wait_for_held_locks)
             detail::lock_pool(pool->s);
-        if (is_held_lock_waited_for || detail::try_lock_pool(pool->s))
+        if (should_wait_for_held_locks || detail::try_lock_pool(pool->s))
         {
             detail::merge_and_give_back_empty_slabs(pool->P, pool->s);
             detail::unlock_pool(pool->P, pool->s);

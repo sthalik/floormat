@@ -919,15 +919,15 @@ void test_committed_slab_count_during_creation()
     fm_assert((r.num_committed_slabs<16, 16>() == 0));
 }
 
-void (*original_give_back_empty_slabs_of_all_pools)(void* resource, bool is_held_lock_waited_for) noexcept = nullptr;
-// Calls of arena::give_back_empty_slabs_of_all_pools with is_held_lock_waited_for set.
+void (*original_give_back_empty_slabs_of_all_pools)(void* resource, bool should_wait_for_held_locks) noexcept = nullptr;
+// Calls of arena::give_back_empty_slabs_of_all_pools with should_wait_for_held_locks set.
 u32 num_calls_waiting_for_held_locks = 0;
 // In thread_cpu_time() units.
 u64 cpu_time_of_calls_waiting_for_held_locks = 0;
 
-void count_then_give_back_empty_slabs_of_all_pools(void* resource, bool is_held_lock_waited_for) noexcept
+void count_then_give_back_empty_slabs_of_all_pools(void* resource, bool should_wait_for_held_locks) noexcept
 {
-    if (is_held_lock_waited_for)
+    if (should_wait_for_held_locks)
     {
         atomic_fetch_add(&num_calls_waiting_for_held_locks, 1u, memory_order::release);
         const u64 cpu_time_at_call = Test::thread_cpu_time();
@@ -1003,10 +1003,10 @@ constexpr u32 array_freed_while_arena_locked_bytes = 512 << 10;
 // Leaves the array's extent on the pending list for the caller's next hold of the arena's lock, as another
 // thread's free during that hold would.
 template<typename R>
-void give_back_empty_slabs_then_free_array_while_arena_locked(void* resource, bool is_held_lock_waited_for) noexcept
+void give_back_empty_slabs_then_free_array_while_arena_locked(void* resource, bool should_wait_for_held_locks) noexcept
 {
-    original_give_back_empty_slabs_of_all_pools(resource, is_held_lock_waited_for);
-    if (is_held_lock_waited_for)
+    original_give_back_empty_slabs_of_all_pools(resource, should_wait_for_held_locks);
+    if (should_wait_for_held_locks)
     {
         auto& r = *static_cast<R*>(resource);
         auto& arena = const_cast<slab::detail::arena&>(r.arena());
