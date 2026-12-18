@@ -843,6 +843,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                         h.next = first_unlisted;
                         first_unlisted = first;
                         a.num_extents_decommitted++;
+                        a.num_extents_being_decommitted_automatically += !is_forced;
                     }
                     else
                     {
@@ -883,6 +884,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                                       .has_committed_pages = false, .is_freed_since_decommitting = false,
                                       .has_lazily_decommitted_pages = is_lazy};
         relist_free_extent(a, start, end, arena::extent_decommit_marker, state);
+        a.num_extents_being_decommitted_automatically -= !is_forced;
         first = h.next;
     }
 }
@@ -1341,6 +1343,14 @@ void release_unused_memory(arena& a)
     if (a.give_back_empty_slabs)
         a.give_back_empty_slabs(a.resource);
     lock_arena(a);
+    // decommit_extents_on_free_lists() misses free extents that automatic decommitting has taken off the lists.
+    // Those may stay lazily decommitted, keeping their commit charge.
+    while (a.thread_model == thread_model::multi_threaded && a.num_extents_being_decommitted_automatically)
+    {
+        unlock_arena_without_decommitting(a);
+        std::this_thread::yield();
+        lock_arena(a);
+    }
     decommit_extents_on_free_lists(a, true);
     unlock_arena(a);
 }
