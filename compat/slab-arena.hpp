@@ -44,8 +44,10 @@ struct tunables
                                         : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
     // When true, a pool keeps one empty slab and gives back the others as each empties.
-    // The arena takes back the rest before it grows.
     bool is_empty_slab_given_back = true;
+    // An arena with no fitting free extent uses more of its reservation while its pools' emptied slabs hold
+    // at most this many bytes. Past it, the pools give those slabs back first.
+    usize emptied_slab_byte_reclaim_threshold = 2 << 20;
     // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
     // It skips extents freed since then, which stay committed until it next decommits.
     usize min_bytes_freed_before_decommitting = 64 << 20;
@@ -124,7 +126,7 @@ struct arena
     // Bit i is set while superpage i is committed with MEM_LARGE_PAGES.
     u64* large_page_superpage_bitmap = nullptr;
 #endif
-    usize arena_reservation_bytes, min_bytes_freed_before_decommitting;
+    usize arena_reservation_bytes, min_bytes_freed_before_decommitting, emptied_slab_byte_reclaim_threshold;
     u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
@@ -166,6 +168,8 @@ struct arena
     // The list of pools whose needs_empty_slab_check is set starts here, as pool_pointer_index of resource.
     // It is empty at (u32)-1, and pools join it atomically.
     u32 first_pool_needing_empty_slab_check = (u32)-1;
+    // Bytes of the slabs whose bit is set in their pool's emptied_slab_bitmap, including slabs reused since.
+    usize emptied_slab_bytes = 0;
 
     explicit constexpr arena(const tunables& tunables) noexcept;
     ~arena() noexcept;
@@ -176,6 +180,7 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     bytes_until_superpages{tunables.bytes_until_superpages},
     arena_reservation_bytes{tunables.arena_reservation_bytes},
     min_bytes_freed_before_decommitting{tunables.min_bytes_freed_before_decommitting},
+    emptied_slab_byte_reclaim_threshold{tunables.emptied_slab_byte_reclaim_threshold},
     min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
     thread_model{tunables.thread_model},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
