@@ -6,14 +6,14 @@ Game project in early development.
 
 ## Build
 
-Should build cleanly on Clang 19+, GCC 15+ and MSVC 19.52+.
+Should build cleanly on Clang 21+, GCC 16+ and clang-cl 21+.
 
 ### Debian/Ubuntu dependencies
 `xorg-dev` `libsdl2-dev` `build-essential` `ninja-build` `cmake-curses-gui`
 
 ### Windows dependencies
 
-Only the compiler (MSVC, GCC, Clang) is needed.
+Only the compiler (clang-cl, GCC, Clang) is needed.
 
 ### Building
 ```console
