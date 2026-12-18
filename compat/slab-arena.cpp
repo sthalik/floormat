@@ -1086,7 +1086,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
     }
     else
     {
-        bool is_every_pool_checked = false, is_held_lock_waited_for = false;
+        bool is_every_pool_checked = false, is_held_lock_waited_for = false, is_reservation_used_up = false;
 search_free_lists:
         extent_bounds f = take_fitting_free_extent(a, bytes, alignment);
         if (!f.end && a.num_uncoalesced_array_extents)
@@ -1094,7 +1094,9 @@ search_free_lists:
             coalesce_array_extents(a);
             f = take_fitting_free_extent(a, bytes, alignment);
         }
-        if (!f.end && atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1)
+        if (!f.end && atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1 &&
+            (is_reservation_used_up ||
+             atomic_load(&a.emptied_slab_bytes, memory_order::relaxed) > a.emptied_slab_byte_reclaim_threshold))
         {
             const auto give_back_empty_slabs = a.give_back_empty_slabs;
             void* const resource = a.resource;
@@ -1165,6 +1167,13 @@ allocate_from_free_extent:
                 f = take_fitting_free_extent_from_all_lists(a, bytes, alignment);
                 if (f.end)
                     goto allocate_from_free_extent;
+                // Once the reservation is used up, pools give back their emptied slabs below the threshold too.
+                if (!is_reservation_used_up)
+                {
+                    is_reservation_used_up = true;
+                    if (atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1)
+                        goto search_free_lists;
+                }
                 if (!a.num_unlisted_free_extents)
                 {
                     if (is_held_lock_waited_for || !a.give_back_empty_slabs_of_all_pools)

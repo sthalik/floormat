@@ -96,6 +96,25 @@ bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f,
     }
 }
 
+void add_to_emptied_slab_bytes(const pool_constants& P, pool_state& s, u32 slab)
+{
+    const usize bytes = slab ? P.slab_bytes : P.first_slab_bytes;
+    if (P.is_deallocation_lock_free())
+        atomic_fetch_add(&s.arena->emptied_slab_bytes, bytes, memory_order::relaxed);
+    else
+        s.arena->emptied_slab_bytes += bytes;
+}
+
+void subtract_from_emptied_slab_bytes(const pool_constants& P, pool_state& s, u32 slab)
+{
+    const usize bytes = slab ? P.slab_bytes : P.first_slab_bytes;
+    usize& n = s.arena->emptied_slab_bytes;
+    [[maybe_unused]] const usize old = P.is_deallocation_lock_free()
+                                           ? atomic_fetch_sub(&n, bytes, memory_order::relaxed)
+                                           : std::exchange(n, n - bytes);
+    fm_debug3_assert(old >= bytes);
+}
+
 template<u32 NumWords>
 void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
 {
@@ -112,6 +131,8 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
     if (P.is_deallocation_lock_free())
         D[slab].first_buffer_offset = (u32)-1;
+    if (s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64))
+        subtract_from_emptied_slab_bytes(P, s, slab);
     clear_bit_with_summaries(s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
     set_bit_with_summaries(s, s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
     s.num_given_back_slabs++;
@@ -531,6 +552,7 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
 [[fm_noinline]] void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab)
 {
     set_bit_with_summaries(s, s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
+    add_to_emptied_slab_bytes(P, s, slab);
     set_needs_empty_slab_check(s);
 }
 
@@ -577,6 +599,7 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
         for (u32 k; (k = find_lowest_set_bit(levels, num_levels)) != (u32)-1; )
         {
             clear_bit_with_summaries(levels, num_levels, k);
+            subtract_from_emptied_slab_bytes(P, s, k);
             // give_back_slab() clears the emptied bit, so slab k hasn't gone back to the arena.
             fm_debug3_assert(F[k].first_buffer_offset != (u32)-1);
             if (is_slab_empty<NumWords>(P, F[k], k))
@@ -586,7 +609,10 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
     // Under multi_threaded, the deallocate() that empties the kept slab sets no emptied bit, so the
     // kept slab's bit stays set until the slab goes back to the arena.
     if (P.is_deallocation_lock_free() && s.kept_empty_slab != (u32)-1)
+    {
         set_bit_with_summaries(s, levels, num_levels, s.kept_empty_slab);
+        add_to_emptied_slab_bytes(P, s, s.kept_empty_slab);
+    }
 }
 
 void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s)

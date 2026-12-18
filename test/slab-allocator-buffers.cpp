@@ -179,7 +179,8 @@ void test_pool_keeps_empty_slabs_until_arena_grows()
     using R = slab::memory_resource<tag_pool_keeps_empty_slabs_until_arena_grows,
                                     slab::tunables{.max_first_slab_bytes = 64 << 10,
                                                    .buffer_source = slab::buffer_source::slabs,
-                                                   .is_empty_slab_given_back = false}>;
+                                                   .is_empty_slab_given_back = false,
+                                                   .emptied_slab_byte_reclaim_threshold = 0}>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     constexpr u32 n = 3 * 64;

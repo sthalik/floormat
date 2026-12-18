@@ -35,6 +35,7 @@ struct tag_slabs_of_pool_that_stopped_allocating_given_back;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 struct tag_emptied_slabs_reused_by_arrays;
+struct tag_emptied_slab_byte_reclaim_threshold;
 struct tag_net_bytes_freed_counting_bytes_beside_array;
 
 constexpr slab::tunables with_8_kib_slabs{.arena_reservation_bytes = usize{1} << 30, .max_slab_bytes = 8192,
@@ -691,7 +692,8 @@ void test_slabs_of_pool_that_stopped_allocating_reused()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
-                                     .is_empty_slab_given_back = IsEmptySlabGivenBack};
+                                     .is_empty_slab_given_back = IsEmptySlabGivenBack,
+                                     .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_slabs_of_pool_that_stopped_allocating_reused, tunables>;
     constexpr u32 n = 20 * 1024;
     R r;
@@ -744,7 +746,8 @@ void test_one_array_per_size_class_reusing_one_slab()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
-                                     .is_empty_slab_given_back = IsEmptySlabGivenBack};
+                                     .is_empty_slab_given_back = IsEmptySlabGivenBack,
+                                     .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_one_array_per_size_class_reusing_one_slab, tunables>;
     R r;
     u32 last_index = (u32)-1, num_size_classes = 0;
@@ -764,7 +767,8 @@ void test_emptied_slabs_reused_by_arrays()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
-                                     .is_empty_slab_given_back = false};
+                                     .is_empty_slab_given_back = false,
+                                     .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_emptied_slabs_reused_by_arrays, tunables>;
     constexpr u32 num_buffers_per_slab = 64, num_slabs = 24, n = num_slabs * num_buffers_per_slab, slab_bytes = 65536;
     R r;
@@ -798,6 +802,37 @@ void test_emptied_slabs_reused_by_arrays()
             a.deallocate(p[i]);
     b.deallocate(q);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
+}
+
+template<slab::thread_model Model>
+void test_emptied_slab_byte_reclaim_threshold()
+{
+    constexpr u32 slab_bytes = 65536;
+    constexpr slab::tunables tunables{.max_first_slab_bytes = slab_bytes,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = true,
+                                      .emptied_slab_byte_reclaim_threshold = 2 * slab_bytes};
+    using R = slab::memory_resource<tag_emptied_slab_byte_reclaim_threshold, tunables>;
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    const slab::allocator<test_object<2048>, R> b{&r};
+    const slab::allocator<test_object<4096>, R> c{&r};
+    const slab::allocator<test_object<8192>, R> d{&r};
+    a.deallocate(allocate_bytes(a));
+    b.deallocate(allocate_bytes(b));
+    fm_assert(r.arena().emptied_slab_bytes == 2 * slab_bytes);
+    const u32 bump_offset_before_c = r.arena().bump_offset;
+    char* const p = allocate_bytes(c);
+    fm_assert(r.arena().bump_offset > bump_offset_before_c);
+    fm_assert(a.num_committed_slabs() == 1 && b.num_committed_slabs() == 1);
+    c.deallocate(p);
+    fm_assert(r.arena().emptied_slab_bytes == 3 * slab_bytes);
+    const u32 bump_offset_before_d = r.arena().bump_offset;
+    char* const q = allocate_bytes(d);
+    fm_assert(r.arena().bump_offset == bump_offset_before_d && r.arena().emptied_slab_bytes == 0);
+    fm_assert(a.num_committed_slabs() == 0 && b.num_committed_slabs() == 0 && c.num_committed_slabs() == 0);
+    d.deallocate(q);
+    fm_assert(r.arena().emptied_slab_bytes == slab_bytes);
 }
 
 struct tag_array_size_classes_with_slab_limit;
@@ -878,6 +913,8 @@ void run_slab_allocator_extent_tests()
     test_one_array_per_size_class_reusing_one_slab<multi_threaded, true>();
     test_emptied_slabs_reused_by_arrays<single_threaded>();
     test_emptied_slabs_reused_by_arrays<multi_threaded>();
+    test_emptied_slab_byte_reclaim_threshold<single_threaded>();
+    test_emptied_slab_byte_reclaim_threshold<multi_threaded>();
 }
 
 } // namespace floormat
