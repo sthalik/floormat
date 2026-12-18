@@ -36,6 +36,7 @@ struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
 struct tag_emptied_slabs_reused_by_arrays;
 struct tag_emptied_slab_byte_reclaim_threshold;
+struct tag_kept_slab_emptied_again_after_reclaiming;
 struct tag_net_bytes_freed_counting_bytes_beside_array;
 
 constexpr slab::tunables with_8_kib_slabs{.arena_reservation_bytes = usize{1} << 30, .max_slab_bytes = 8192,
@@ -835,6 +836,29 @@ void test_emptied_slab_byte_reclaim_threshold()
     fm_assert(r.arena().emptied_slab_bytes == slab_bytes);
 }
 
+void test_kept_slab_emptied_again_after_reclaiming()
+{
+    constexpr u32 slab_bytes = 65536;
+    constexpr slab::tunables tunables{.max_first_slab_bytes = slab_bytes,
+                                      .thread_model = slab::thread_model::single_threaded,
+                                      .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = true,
+                                      .emptied_slab_byte_reclaim_threshold = slab_bytes};
+    using R = slab::memory_resource<tag_kept_slab_emptied_again_after_reclaiming, tunables>;
+    R r;
+    r.deallocate_array<16>(r.allocate_array<16>(1024), 1024);
+    void* const p = r.allocate_array<16>(1024);
+    r.deallocate_array<16>(r.allocate_array<16>(2048), 2048);
+    fm_assert(r.arena().emptied_slab_bytes == 2 * slab_bytes);
+    const u32 bump_offset_before_q = r.arena().bump_offset;
+    void* const q = r.allocate_array<16>(4096);
+    fm_assert(r.arena().bump_offset == bump_offset_before_q && r.arena().emptied_slab_bytes == 0);
+    // give_back_empty_slabs() cleared the emptied bit of p's slab while p lived, so this free sets it again.
+    r.deallocate_array<16>(p, 1024);
+    fm_assert(r.arena().emptied_slab_bytes == slab_bytes);
+    r.deallocate_array<16>(q, 4096);
+}
+
 struct tag_array_size_classes_with_slab_limit;
 
 template<u32 MaxSlabBytes, slab::thread_model Model, usize Align>
@@ -915,6 +939,7 @@ void run_slab_allocator_extent_tests()
     test_emptied_slabs_reused_by_arrays<multi_threaded>();
     test_emptied_slab_byte_reclaim_threshold<single_threaded>();
     test_emptied_slab_byte_reclaim_threshold<multi_threaded>();
+    test_kept_slab_emptied_again_after_reclaiming();
 }
 
 } // namespace floormat

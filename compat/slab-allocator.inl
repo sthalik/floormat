@@ -272,9 +272,10 @@ void deallocate_buffer_in_pool_fastpath(pool& pool, void* p) noexcept
         const u32 num_buffers = k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
         is_slab_emptied = (old | mask) == ~u64{0} >> (64 - num_buffers);
     }
+    const bool is_emptied_bit_set = s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64);
+    fm_debug3_assert(!IsEmptySlabGivenBack || s.kept_empty_slab != k || is_emptied_bit_set);
     if (!had_free_buffer ||
-        (is_slab_emptied && ((IsEmptySlabGivenBack && s.kept_empty_slab != k) ||
-                             !(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64))))) [[unlikely]]
+        (is_slab_emptied && (IsEmptySlabGivenBack ? s.kept_empty_slab != k : !is_emptied_bit_set))) [[unlikely]]
         [[fm_musttail]] return deallocate_buffer_in_pool<NumWords, false, true, IsEmptySlabGivenBack>(pool, p);
     poison_memory_region(p, P.buffer_bytes);
     f.words[w] = old | mask;

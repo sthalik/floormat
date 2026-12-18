@@ -604,6 +604,9 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
             fm_debug3_assert(F[k].first_buffer_offset != (u32)-1);
             if (is_slab_empty<NumWords>(P, F[k], k))
                 give_back_slab<NumWords>(P, s, k);
+            // The single_threaded free fast path assumes the kept slab's emptied bit is set.
+            else if (!P.is_deallocation_lock_free() && s.kept_empty_slab == k)
+                s.kept_empty_slab = (u32)-1;
         }
     });
     // Under multi_threaded, the deallocate() that empties the kept slab sets no emptied bit, so the
