@@ -19,7 +19,7 @@ requires requires(T* p, Args&&... args) { ::new (static_cast<void*>(p)) T(forwar
 constexpr T* construct_at_fn::operator()(T* p, Args&&... args)
     noexcept(noexcept(::new (static_cast<void*>(p)) T(forward<Args>(args)...)))
 {
-    [[fm_msvc_cx_placement_new]] return ::new (static_cast<void*>(p)) T(forward<Args>(args)...);
+    return ::new (static_cast<void*>(p)) T(forward<Args>(args)...);
 }
 
 struct destroy_at_fn

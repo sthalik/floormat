@@ -82,12 +82,6 @@
 #define fm_lifetimebound
 #endif
 
-#ifdef _MSVC_CONSTEXPR_ATTRIBUTE
-#define fm_msvc_cx_placement_new msvc::constexpr
-#else
-#define fm_msvc_cx_placement_new
-#endif
-
 #ifdef __SANITIZE_ADDRESS__
 #define fm_ASAN 1
 #elifdef __has_feature
