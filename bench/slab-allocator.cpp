@@ -7,6 +7,7 @@
 #include "compat/virtual-memory.hpp"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <new>
 #include <random>
 #include <string>
@@ -737,6 +738,110 @@ void Slab_ShortLivedVector(benchmark::State& state)
     state.SetItemsProcessed(state.iterations());
 }
 
+template<typename Resource> constexpr bool has_arena = requires (const Resource& r) { r.arena(); };
+
+template<typename Resource>
+void* allocate_array(Resource& r, u32 bytes)
+{
+    void* const p = r.template allocate_array<alignof(u64)>(bytes);
+    ::new (p) u64{bytes};
+    return p;
+}
+
+template<typename Resource>
+void deallocate_array(Resource& r, void* p, u32 bytes) noexcept
+{
+    r.template deallocate_array<alignof(u64)>(p, bytes);
+}
+
+u32 random_array_extent_bytes(std::mt19937_64& rng)
+{
+    constexpr double min_bytes = slab::detail::max_array_size_class_bytes + 8;
+    constexpr double max_bytes = slab::tunables{}.max_array_extent_bytes;
+    std::uniform_real_distribution<double> exponent{0, std::log2(max_bytes / min_bytes)};
+    return (u32)(min_bytes * std::exp2(exponent(rng))) / 8 * 8;
+}
+
+template<typename Resource, u32 N>
+void Slab_RandomArrayReplacement(benchmark::State& state)
+{
+    constexpr u32 num_replacements_per_iteration = 64, num_iterations_before_repeat = 16;
+    constexpr u32 num_replacements = num_iterations_before_repeat * num_replacements_per_iteration;
+    Resource r;
+    std::mt19937_64 rng{0x9e3779b97f4a7c15};
+    Array<void*> arrays = mapped_array<void*>(N);
+    Array<u32> array_bytes = mapped_array<u32>(N);
+    for (u32 i = 0; i < N; i++)
+    {
+        array_bytes[i] = random_array_extent_bytes(rng);
+        arrays[i] = allocate_array(r, array_bytes[i]);
+    }
+    Array<u32> replaced_indices = mapped_array<u32>(num_replacements);
+    Array<u32> replacement_bytes = mapped_array<u32>(num_replacements);
+    for (u32 i = 0; i < num_replacements; i++)
+    {
+        replaced_indices[i] = std::uniform_int_distribution<u32>{0, N - 1}(rng);
+        replacement_bytes[i] = random_array_extent_bytes(rng);
+    }
+    u32 first = 0;
+    const auto replace_arrays = [&] [[fm_always_inline]] () {
+        for (u32 i = first; i < first + num_replacements_per_iteration; i++)
+        {
+            const u32 k = replaced_indices[i];
+            deallocate_array(r, arrays[k], array_bytes[k]);
+            array_bytes[k] = replacement_bytes[i];
+            arrays[k] = allocate_array(r, array_bytes[k]);
+        }
+        first = (first + num_replacements_per_iteration) % num_replacements;
+    };
+    replace_arrays();
+    for (auto _ : state)
+        replace_arrays();
+    u64 live_array_bytes = 0;
+    for (u32 i = 0; i < N; i++)
+    {
+        live_array_bytes += array_bytes[i];
+        deallocate_array(r, arrays[i], array_bytes[i]);
+    }
+    state.counters["live_array_mib"] = (double)live_array_bytes / (1 << 20);
+    if constexpr (has_arena<Resource>)
+        state.counters["bump_offset_mib"] = (double)r.arena().bump_offset * 16 / (1 << 20);
+    state.SetItemsProcessed(state.iterations() * num_replacements_per_iteration);
+}
+
+// The large arrays add up to freed_byte_decommit_threshold, so the last free of each iteration calls
+// decommit_extents_on_free_lists(), which visits the N freed small arrays.
+template<typename Resource, u32 N>
+void Slab_ArraysInFragmentedHeap(benchmark::State& state)
+{
+    constexpr u32 small_array_bytes = 40 << 10, large_array_bytes = 1 << 20;
+    constexpr u32 num_large_arrays = (u32)(slab::tunables{}.freed_byte_decommit_threshold / large_array_bytes);
+    Resource r;
+    Array<void*> small_arrays{NoInit, 2 * N};
+    for (void*& p : small_arrays)
+        p = allocate_array(r, small_array_bytes);
+    for (u32 i = 0; i < 2 * N; i += 2)
+        deallocate_array(r, small_arrays[i], small_array_bytes);
+    // Zeroes the setup's count of freed bytes, which would call decommit_extents_on_free_lists() too early.
+    if constexpr (has_arena<Resource>)
+        r.release_unused_memory();
+    Array<void*> large_arrays = mapped_array<void*>(num_large_arrays);
+    const auto allocate_then_deallocate_large_arrays = [&] [[fm_always_inline]] () {
+        for (void*& p : large_arrays)
+            p = allocate_array(r, large_array_bytes);
+        for (void* p : large_arrays)
+            deallocate_array(r, p, large_array_bytes);
+        if constexpr (has_arena<Resource>)
+            fm_assert(r.arena().net_bytes_freed_since_decommitting == 0);
+    };
+    allocate_then_deallocate_large_arrays();
+    for (auto _ : state)
+        allocate_then_deallocate_large_arrays();
+    for (u32 i = 1; i < 2 * N; i += 2)
+        deallocate_array(r, small_arrays[i], small_array_bytes);
+    state.SetItemsProcessed(state.iterations() * num_large_arrays);
+}
+
 template<typename Resource, u32 N>
 void register_read_cases_with_n(const std::string& name)
 {
@@ -800,6 +905,9 @@ void register_vector_push_back_cases(const std::string& name)
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_VectorPushBack/" + name + "/n:262144", &Slab_VectorPushBack<Resource, 262144>)
         ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_VectorPushBack/" + name + "/n:1048576",
+                                 &Slab_VectorPushBack<Resource, 1048576>)
+        ->Unit(benchmark::kMicrosecond);
 }
 
 template<typename Resource>
@@ -807,6 +915,34 @@ void register_short_lived_vector_cases(const std::string& name)
 {
     benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:8", &Slab_ShortLivedVector<Resource, 8>);
     benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:64", &Slab_ShortLivedVector<Resource, 64>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:524288",
+                                 &Slab_ShortLivedVector<Resource, 524288>)
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:2097152",
+                                 &Slab_ShortLivedVector<Resource, 2097152>)
+        ->Unit(benchmark::kMicrosecond);
+}
+
+template<typename Resource>
+void register_array_extent_cases(const std::string& name)
+{
+    benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:16",
+                                 &Slab_RandomArrayReplacement<Resource, 16>)
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:256",
+                                 &Slab_RandomArrayReplacement<Resource, 256>)
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0",
+                                 &Slab_ArraysInFragmentedHeap<Resource, 0>)
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:2000",
+                                 &Slab_ArraysInFragmentedHeap<Resource, 2000>)
+        ->Unit(benchmark::kMicrosecond);
+    // 40000 arrays of 40 KiB fill a 32-bit arena.
+    if constexpr (sizeof(void*) > 4)
+        benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:20000",
+                                     &Slab_ArraysInFragmentedHeap<Resource, 20000>)
+            ->Unit(benchmark::kMicrosecond);
 }
 
 template<typename Resource>
@@ -817,6 +953,7 @@ void register_cases(const std::string& name)
     benchmark::RegisterBenchmark("Slab_PairsThroughStdAllocator/" + name, &Slab_PairsThroughStdAllocator<Resource>);
     register_vector_push_back_cases<Resource>(name);
     register_short_lived_vector_cases<Resource>(name);
+    register_array_extent_cases<Resource>(name);
     register_cases_with_n<Resource, 4096>(name);
     register_cases_with_n<Resource, 262144>(name);
 }
