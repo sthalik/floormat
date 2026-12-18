@@ -23,7 +23,7 @@ enum class buffer_source : u8
 struct tunables
 {
     static constexpr u32 no_superpages = (u32)-1;
-    // As min_bytes_freed_before_decommitting, leaves decommitting free extents to release_unused_memory().
+    // As freed_byte_decommit_threshold, leaves decommitting free extents to release_unused_memory().
     static constexpr usize no_automatic_decommitting = (usize)-1;
 
     // A power of two, at most 64 GiB.
@@ -50,7 +50,7 @@ struct tunables
     usize emptied_slab_byte_reclaim_threshold = 2 << 20;
     // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
     // It skips extents freed since then, which stay committed until it next decommits.
-    usize min_bytes_freed_before_decommitting = 64 << 20;
+    usize freed_byte_decommit_threshold = 64 << 20;
     // Free extents smaller than this stay committed until release_unused_memory().
     // With the default max_slab_bytes, every slab holds at least 32 KiB.
     u32 min_decommitted_extent_bytes = 32 << 10;
@@ -126,7 +126,7 @@ struct arena
     // Bit i is set while superpage i is committed with MEM_LARGE_PAGES.
     u64* large_page_superpage_bitmap = nullptr;
 #endif
-    usize arena_reservation_bytes, min_bytes_freed_before_decommitting, emptied_slab_byte_reclaim_threshold;
+    usize arena_reservation_bytes, freed_byte_decommit_threshold, emptied_slab_byte_reclaim_threshold;
     u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
@@ -179,7 +179,7 @@ struct arena
 constexpr arena::arena(const tunables& tunables) noexcept:
     bytes_until_superpages{tunables.bytes_until_superpages},
     arena_reservation_bytes{tunables.arena_reservation_bytes},
-    min_bytes_freed_before_decommitting{tunables.min_bytes_freed_before_decommitting},
+    freed_byte_decommit_threshold{tunables.freed_byte_decommit_threshold},
     emptied_slab_byte_reclaim_threshold{tunables.emptied_slab_byte_reclaim_threshold},
     min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
     thread_model{tunables.thread_model},
@@ -195,7 +195,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
 // Under multi_threaded, it never decommits free extents, and the caller calls decommit_free_extents_if_due().
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
-// Decommits free extents when the arena freed min_bytes_freed_before_decommitting since it last did.
+// Decommits free extents when the bytes the arena freed since it last did reach freed_byte_decommit_threshold.
 void decommit_free_extents_if_due(arena& a);
 // Frees the array extent that allocate_extent() returned first for, as deallocate_extent() does under
 // multi_threaded. Any thread may call it.
