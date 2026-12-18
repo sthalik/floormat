@@ -20,18 +20,26 @@ template<typename... Ts>
     do {                                                                            \
         if (!(__VA_ARGS__)) /*NOLINT(*-simplify-boolean-expr)*/                     \
         {                                                                           \
-            if (std::is_constant_evaluated())                                       \
+            if consteval                                                            \
+            {                                                                       \
                 throw ::floormat::base_exception{};                                 \
+            }                                                                       \
             else                                                                    \
+            {                                                                       \
                 ::floormat::detail::throw_soft_assert(#__VA_ARGS__, __FILE__,       \
                                                       __LINE__);                    \
+            }                                                                       \
         }                                                                           \
     } while (false)
 
 #define fm_throw(...)                                                               \
     do {                                                                            \
-        if (std::is_constant_evaluated())                                           \
+        if consteval                                                                \
+        {                                                                           \
             throw ::floormat::base_exception{};                                     \
+        }                                                                           \
         else                                                                        \
+        {                                                                           \
             ::floormat::detail::throw_fmt(__VA_ARGS__);                             \
+        }                                                                           \
     } while (false)

@@ -33,8 +33,10 @@ template<usize N>
 constexpr std::array<char, N> binary_reader<It>::read() noexcept(false)
 {
     std::array<char, N> array;
-    if (std::is_constant_evaluated())
+    if consteval
+    {
         array = {};
+    }
     fm_soft_assert(N <= (usize)std::distance(it, end));
     num_bytes_read += N;
     for (auto i = 0uz; i < N; i++)
