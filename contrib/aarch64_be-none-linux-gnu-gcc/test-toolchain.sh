@@ -10,7 +10,8 @@ work_dir=$(mktemp -d)
 trap 'rm -rf "$work_dir"' EXIT
 
 # Patch 0003 changes code that GCC runs only for loops vectorized with Advanced SIMD vectors.
-flag_sets=("-O2" "-O3 --param aarch64-autovec-preference=asimd-only")
+# tests/sve-masked-store-fre.cpp fails without patch 0005 only with -O3.
+flag_sets=("-O2" "-O3" "-O3 --param aarch64-autovec-preference=asimd-only")
 num_failed_runs=0
 for src in "$test_dir"/*.cpp; do
     for flags in "${flag_sets[@]}"; do
