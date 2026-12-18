@@ -106,6 +106,12 @@ template<typename T, typename Resource>
     constexpr usize alignment = Resource::template min_buffer_alignment<alignof(T)>;
     if (__builtin_constant_p(n) && n == 1)
         return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
+    else if (__builtin_constant_p(n))
+    {
+        fm_assert(n <= (usize)-1 / sizeof(T));
+        return floormat::assume_aligned<alignment>(
+            static_cast<T*>(_resource->template allocate_array<alignof(T)>(n * sizeof(T))));
+    }
     else
         return floormat::assume_aligned<alignment>(allocate_slow(n));
 }
