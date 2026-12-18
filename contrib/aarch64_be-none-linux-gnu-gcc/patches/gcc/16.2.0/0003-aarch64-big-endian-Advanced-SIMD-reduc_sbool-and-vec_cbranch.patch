@@ -1,0 +1,52 @@
+aarch64: no SVE in Advanced SIMD boolean reductions and vec_cbranch on big-endian
+
+With SVE enabled, reduc_sbool_{and,ior,xor}_scal_<mode> and
+vec_cbranch_{any,all}<mode> for Advanced SIMD modes take the vector as the
+full SVE mode through force_lowpart_subreg and test its first lanes under a
+ptrue.  On big-endian the lowpart is the SVE vector's last bytes whenever the
+SVE vector is longer than the Advanced SIMD one, so the test reads lanes the
+vector doesn't occupy: GCC stores the vector with str q and reloads it with
+ldr z from 16 bytes lower.  A loop vectorized with 16-byte vectors that
+AND- or IOR-reduces a comparison then returns a bool computed from stack
+garbage at 256 and 512-bit SVE, and an early-break loop misses its exit.
+Take the code GCC uses without SVE.
+
+test-toolchain.sh runs tests/sve-bool-reduction.cpp and
+tests/sve-early-break.cpp.
+
+--- a/gcc/config/aarch64/aarch64-simd.md
++++ b/gcc/config/aarch64/aarch64-simd.md
+@@ -3536,7 +3536,7 @@
+ 		    UNSPEC_ANDV))]
+   "TARGET_SIMD"
+ {
+-  if (TARGET_SVE)
++  if (TARGET_SVE && !BYTES_BIG_ENDIAN)
+     {
+       machine_mode full_mode = aarch64_full_sve_mode (<VEL>mode).require ();
+       rtx in = force_lowpart_subreg (full_mode, operands[1], <MODE>mode);
+@@ -3599,7 +3599,7 @@
+ 		    UNSPEC_IORV))]
+   "TARGET_SIMD"
+ {
+-  if (TARGET_SVE)
++  if (TARGET_SVE && !BYTES_BIG_ENDIAN)
+     {
+       machine_mode full_mode = aarch64_full_sve_mode (<VEL>mode).require ();
+       rtx in = force_lowpart_subreg (full_mode, operands[1], <MODE>mode);
+@@ -3665,7 +3665,7 @@
+ 		    UNSPEC_XORV))]
+   "TARGET_SIMD"
+ {
+-  if (TARGET_SVE)
++  if (TARGET_SVE && !BYTES_BIG_ENDIAN)
+     {
+       machine_mode full_mode = aarch64_full_sve_mode (<VEL>mode).require ();
+       rtx in = force_lowpart_subreg (full_mode, operands[1], <MODE>mode);
+@@ -4238,5 +4238,5 @@
+ {
+   auto code = GET_CODE (operands[0]);
+-  if (TARGET_SVE)
++  if (TARGET_SVE && !BYTES_BIG_ENDIAN)
+     {
+       machine_mode full_mode = aarch64_full_sve_mode (<VEL>mode).require ();

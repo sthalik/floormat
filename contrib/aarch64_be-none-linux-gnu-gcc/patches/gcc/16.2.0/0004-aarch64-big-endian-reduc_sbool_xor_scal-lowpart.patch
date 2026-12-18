@@ -1,0 +1,23 @@
+aarch64: take the lowpart of reduc_sbool_xor_scal's count on big-endian
+
+reduc_sbool_xor_scal_<mode> for SVE predicates sets its QImode result to
+(subreg:QI (reg:DI) 0).  On big-endian validate_subreg accepts only byte 7,
+the lowpart, so gen_rtx_SUBREG ICEs for every loop the vectorizer turns into
+an XOR reduction of a comparison.  Use gen_lowpart.
+
+test-toolchain.sh runs tests/sve-bool-reduction.cpp.
+
+--- a/gcc/config/aarch64/aarch64-sve.md
++++ b/gcc/config/aarch64/aarch64-sve.md
+@@ -10204,9 +10204,10 @@
+ 		 (const_int 1)))
+     (set (match_operand:QI 0 "register_operand")
+-	 (subreg:QI (match_dup 4) 0))]
++	 (match_dup 5))]
+   "TARGET_SVE"
+   {
+     operands[2] = gen_reg_rtx (DImode);
+     operands[4] = gen_reg_rtx (DImode);
++    operands[5] = gen_lowpart (QImode, operands[4]);
+   }
+ )

@@ -30,8 +30,8 @@ if [ ! -x "$CTNG/ct-ng" ]; then
     (cd "$CTNG" && ./bootstrap && ./configure --enable-local && make)
 fi
 
-# On big-endian, GCC 16.2 takes element 0 of an SVE vector from the vector's end in VL1 masked loads and stores
-# and in extracts of Advanced SIMD vectors. patches/ fixes both, and test-toolchain.sh fails while either remains.
+# On big-endian, GCC 16.2 takes an SVE vector's last bytes as its first when converting between SVE and Advanced
+# SIMD or scalar modes, and ICEs on XOR reductions of predicates. patches/ fixes both.
 patch_dir=$script_dir/patches
 [ -d "$patch_dir" ] || { echo "no $patch_dir: run this script from a floormat checkout" >&2; exit 1; }
 
