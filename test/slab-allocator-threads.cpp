@@ -34,6 +34,7 @@ struct tag_slabs_emptied_while_pool_locked;
 struct tag_kept_slab_and_other_slab_emptied_at_once;
 struct tag_kept_slab_emptied_again_given_back;
 struct tag_kept_slab_emptied_after_empty_slab_check;
+struct tag_emptied_slab_bytes_with_deallocating_threads;
 struct tag_array_extents_freed_by_other_thread;
 struct tag_pools_per_type_created_by_threads;
 struct tag_array_freed_during_give_back;
@@ -658,7 +659,8 @@ void test_kept_slab_and_other_slab_emptied_at_once()
 // The second free empties the kept slab without merging, then another pool's slab creation finds no free extent.
 void test_kept_slab_emptied_again_given_back()
 {
-    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_kept_slab_emptied_again_given_back, settings>;
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
@@ -673,7 +675,8 @@ void test_kept_slab_emptied_again_given_back()
 // nor lists the pool.
 void test_kept_slab_emptied_after_empty_slab_check()
 {
-    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_kept_slab_emptied_after_empty_slab_check, settings>;
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
@@ -685,6 +688,94 @@ void test_kept_slab_emptied_after_empty_slab_check()
     fm_assert(s.num_slabs_created - s.num_given_back_slabs == 0);
     r.deallocate<32, 16>(q);
     r.deallocate<48, 16>(v);
+}
+
+template<bool IsEmptySlabGivenBack>
+void test_emptied_slab_bytes_with_deallocating_threads()
+{
+    constexpr slab::tunables settings{.max_first_slab_bytes = 64 << 10,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .is_empty_slab_given_back = IsEmptySlabGivenBack};
+    using R = slab::memory_resource<tag_emptied_slab_bytes_with_deallocating_threads, settings>;
+    constexpr u32 num_threads = 4, num_pools = 4, num_slabs_per_pool = 9, num_slabs_emptied_first = 7;
+    constexpr u32 slab_bytes = 65536;
+    static_assert(num_pools * num_slabs_emptied_first * slab_bytes <=
+                      settings.emptied_slab_byte_reclaim_threshold &&
+                  num_pools * num_slabs_per_pool * slab_bytes >
+                      settings.emptied_slab_byte_reclaim_threshold);
+    R r;
+    const slab::allocator<test_object<1024>, R> a{&r};
+    const slab::allocator<test_object<2048>, R> b{&r};
+    const slab::allocator<test_object<4096>, R> c{&r};
+    const slab::allocator<test_object<8192>, R> d{&r};
+    std::array<std::array<char*, num_slabs_per_pool * 64>, num_pools> buffers;
+    auto for_each_pool = [&](auto&& f) {
+        f(a, buffers[0], 64u);
+        f(b, buffers[1], 32u);
+        f(c, buffers[2], 16u);
+        f(d, buffers[3], 8u);
+    };
+    auto deallocate_buffers_of_slabs = [&](u32 from, u32 to) {
+        run_threads<num_threads>([&](u32 t) {
+            for_each_pool([&](const auto& alloc, const auto& p, u32 num_buffers_per_slab) {
+                for (u32 i = from * num_buffers_per_slab + t; i < to * num_buffers_per_slab; i += num_threads)
+                    alloc.deallocate(p[i]);
+            });
+        });
+    };
+    auto bytes_of_emptied_slabs = [&] {
+        const slab::detail::pool_state* const states[] = {r.template pool_state<1024, 1, test_object<1024>>(),
+                                                          r.template pool_state<2048, 1, test_object<2048>>(),
+                                                          r.template pool_state<4096, 1, test_object<4096>>(),
+                                                          r.template pool_state<8192, 1, test_object<8192>>()};
+        usize bytes = 0;
+        for (const slab::detail::pool_state* s : states)
+            for (u32 k = 0; k < s->num_slabs_created; k++)
+                if (s->emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64))
+                    bytes += slab_bytes;
+        return bytes;
+    };
+    auto check_slabs = [&](u32 num_emptied_slabs, u32 num_committed_slabs_per_pool) {
+        fm_assert(r.arena().emptied_slab_bytes == bytes_of_emptied_slabs());
+        for_each_pool([&](const auto& alloc, const auto&, u32) {
+            fm_assert(alloc.num_committed_slabs() == num_committed_slabs_per_pool);
+        });
+        fm_assert(r.arena().emptied_slab_bytes == bytes_of_emptied_slabs());
+        fm_assert(r.arena().emptied_slab_bytes == num_emptied_slabs * slab_bytes);
+    };
+    for_each_pool([](const auto& alloc, auto& p, u32 num_buffers_per_slab) {
+        for (u32 i = 0; i < num_slabs_per_pool * num_buffers_per_slab; i++)
+            p[i] = allocate_bytes(alloc);
+    });
+    deallocate_buffers_of_slabs(0, num_slabs_emptied_first);
+    if constexpr (IsEmptySlabGivenBack)
+        check_slabs(num_pools, num_slabs_per_pool - num_slabs_emptied_first + 1);
+    else
+        check_slabs(num_pools * num_slabs_emptied_first, num_slabs_per_pool);
+    const u32 bump_offset = r.arena().bump_offset;
+    void* const first_array = r.template allocate_array<16>(slab_bytes);
+    if constexpr (IsEmptySlabGivenBack)
+        check_slabs(num_pools, num_slabs_per_pool - num_slabs_emptied_first + 1);
+    else
+    {
+        fm_assert(r.arena().bump_offset > bump_offset);
+        check_slabs(num_pools * num_slabs_emptied_first, num_slabs_per_pool);
+    }
+    deallocate_buffers_of_slabs(num_slabs_emptied_first, num_slabs_per_pool);
+    if constexpr (IsEmptySlabGivenBack)
+        check_slabs(num_pools, 1);
+    else
+        check_slabs(num_pools * num_slabs_per_pool, num_slabs_per_pool);
+    const u32 bump_offset_before_second_array = r.arena().bump_offset;
+    void* const second_array = r.template allocate_array<16>(slab_bytes);
+    fm_assert(r.arena().bump_offset == bump_offset_before_second_array);
+    if constexpr (IsEmptySlabGivenBack)
+        check_slabs(num_pools, 1);
+    else
+        check_slabs(0, 0);
+    r.template deallocate_array<16>(first_array, slab_bytes);
+    r.template deallocate_array<16>(second_array, slab_bytes);
 }
 
 template<slab::thread_model Model, usize Align>
@@ -802,7 +893,8 @@ void test_committed_slab_count_during_creation()
     constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
-                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_committed_slab_count_during_creation, settings>;
     R r;
     void* p = r.allocate<16, 16>();
@@ -1118,7 +1210,10 @@ void free_array_then_give_back_empty_slabs(void* resource) noexcept
 template<slab::thread_model Model>
 void test_array_freed_during_give_back()
 {
-    using R = slab::memory_resource<tag_array_freed_during_give_back, without_guard_pages(Model)>;
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .emptied_slab_byte_reclaim_threshold = 0};
+    using R = slab::memory_resource<tag_array_freed_during_give_back, tunables>;
     constexpr u32 bytes = array_freed_during_give_back_bytes;
     R r;
     void* const object = r.template allocate<64, 8>();
@@ -1350,7 +1445,8 @@ template<slab::thread_model Model>
 void test_slab_emptied_after_give_back()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
-                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_slab_emptied_after_give_back, tunables>;
     constexpr u32 num_buffers_per_slab = 64, slab_bytes = 65536;
     R r;
@@ -1394,7 +1490,8 @@ void test_unused_new_slab_reclaimed()
     constexpr slab::tunables settings{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
-                                      .is_empty_slab_given_back = IsEmptySlabGivenBack};
+                                      .is_empty_slab_given_back = IsEmptySlabGivenBack,
+                                      .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<tag_unused_new_slab_reclaimed, settings>;
     R r;
     constexpr u32 num_buffers = R::template pool_constants<Size, 1>.num_buffers_in_first_slab;
@@ -2002,6 +2099,8 @@ void Test::test_slab_allocator_threads()
     test_kept_slab_and_other_slab_emptied_at_once();
     test_kept_slab_emptied_again_given_back();
     test_kept_slab_emptied_after_empty_slab_check();
+    test_emptied_slab_bytes_with_deallocating_threads<false>();
+    test_emptied_slab_bytes_with_deallocating_threads<true>();
     test_array_extent_sizes<single_threaded, 16>();
     test_array_extent_sizes<multi_threaded, 16>();
     test_array_extent_sizes<single_threaded, 8192>();
