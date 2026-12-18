@@ -270,14 +270,6 @@ struct alignas(hardware_destructive_interference_size) pool_state
 
     // Written only by the allocating side.
     alignas(hardware_destructive_interference_size) void* free_bitmaps = nullptr;
-    // A slab's bit in level 0 is the first pagemap unit starting inside it, set when the slab has a free buffer.
-    // Bit w of level i + 1 is set when word w of level i is nonzero.
-    u64* nonfull_slab_bitmap[pool_constants::max_nonfull_slab_bitmap_levels] = {};
-    // Bit k of level 0 is set when slab k went back to the arena and index k names no slab.
-    u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
-    // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs.
-    // The slab may have lost a buffer since.
-    u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     // (u32)-1 when no slab has a free buffer.
     u32 lowest_nonfull_slab = (u32)-1;
     // lowest_nonfull_slab's bit in nonfull_slab_bitmap.
@@ -287,10 +279,19 @@ struct alignas(hardware_destructive_interference_size) pool_state
     u32 num_given_back_slabs = 0;
     // The slab the pool kept when all its buffers were last free, or (u32)-1. It may have lost a buffer since.
     u32 kept_empty_slab = (u32)-1;
-    // The slab single_threaded deallocate() last freed into, and its first_buffer_offset, which is (u32)-1
+    // The slab single_threaded deallocate() last freed into, its first buffer's address and its bytes, which are 0
     // before the first deallocate() and after that slab went back to the arena.
     u32 slab_of_last_deallocation = (u32)-1;
-    u32 first_buffer_offset_of_last_deallocation = (u32)-1;
+    u32 slab_bytes_of_last_deallocation = 0;
+    char* first_buffer_address_of_last_deallocation = nullptr;
+    // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs.
+    // The slab may have lost a buffer since.
+    u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
+    // A slab's bit in level 0 is the first pagemap unit starting inside it, set when the slab has a free buffer.
+    // Bit w of level i + 1 is set when word w of level i is nonzero.
+    u64* nonfull_slab_bitmap[pool_constants::max_nonfull_slab_bitmap_levels] = {};
+    // Bit k of level 0 is set when slab k went back to the arena and index k names no slab.
+    u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     // Bit i is set when page i of header_memory is committed. Covers the pages of the slab bitmaps.
     alignas(8) u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
     // With an arena, holds the pool object, the nonfull, given-back and emptied slab bitmaps, and the free and
@@ -300,6 +301,9 @@ struct alignas(hardware_destructive_interference_size) pool_state
 
 struct pool
 {
+    // Null in a pool without slabs.
+    char* (*allocate_array_buffer)(pool&, usize bytes) noexcept = nullptr;
+    void (*deallocate_array_buffer)(pool&, void* p) noexcept = nullptr;
     pool_constants P;
     pool_state s;
 
@@ -360,6 +364,7 @@ struct no_guard_page_memory_resource {};
 
 constexpr inline u32 max_pool_per_type_indexes = 1 << 16;
 template<typename T> inline u32 pool_per_type_index = (u32)-1;
+template<u32 N> constinit inline void* null_pool_pointers[N] = {};
 u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcept;
 
 } // namespace floormat::slab::detail
@@ -383,11 +388,14 @@ class memory_resource final
     static constexpr u32 pool_pointers_per_page = 4096 / (u32)sizeof(void*);
 
     pool_type* find_pool(u32 index) const noexcept;
+    // Returns find_pool(index) for an index below num_pool_pointers_committed_at_reservation.
+    pool_type* find_size_class_pool(u32 index) const noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_pool() const noexcept;
     pool_type* find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_or_create_pool() noexcept;
     // Returns the pool pointers, reserving them at the first call.
     void** reserve_pool_pointers() noexcept;
+    void commit_pool_pointer_pages(u32 first_page, u32 end_page) noexcept;
     u64 load_committed_pool_pointer_pages(u32 word) const noexcept;
     // Calls f with each pool created, reading only committed pages of _pool_pointer_memory.
     template<typename F> void for_each_pool(F&& f) const noexcept;
@@ -396,15 +404,17 @@ class memory_resource final
     // Stored in arena::give_back_empty_slabs_of_all_pools.
     static void give_back_empty_slabs_of_all_pools(void* resource, bool is_held_lock_waited_for) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
+    template<usize Align> [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
+    template<usize Align> void deallocate_array_slowpath(void* p, usize bytes) noexcept;
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;
 
     detail::arena _arena{Tunables};
-    // The address of an array holding a pool_type* per size_class_index(), then under Tunables.has_pool_per_type
-    // one per pool_per_type_index value. Each is null before its pool's creation, once its page is committed.
-    void* _pools = nullptr;
+    // A pool_type* per size_class_index(), then one per pool_per_type_index value, or null_pool_pointers
+    // before the first pool's creation. Each is null before its pool's creation, once its page is committed.
+    void* _pools = detail::null_pool_pointers<num_pool_pointers_committed_at_reservation>;
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
     // Bit i is set when page i of _pool_pointer_memory is committed.
@@ -453,6 +463,15 @@ public:
     static constexpr u32 num_size_classes = first_size_class_index(14);
     static constexpr u32 num_pool_pointers =
         num_size_classes + (Tunables.has_pool_per_type ? detail::max_pool_per_type_indexes : 0);
+    // reserve_pool_pointers() commits the pages holding the pool pointers of 16-byte aligned array size classes.
+    // find_size_class_pool() reads these without testing _committed_pool_pointer_pages.
+    static constexpr u32 num_pool_pointers_committed_at_reservation = [] {
+        constexpr u32 bytes = Tunables.max_slab_bytes < detail::max_array_size_class_bytes
+                              ? (u32)Tunables.max_slab_bytes : detail::max_array_size_class_bytes;
+        constexpr u32 num_pages = (bytes / 16 + pool_pointers_per_page - 1) / pool_pointers_per_page;
+        constexpr u32 n = num_pages * pool_pointers_per_page;
+        return n < num_pool_pointers ? n : num_pool_pointers;
+    }();
 
     // Returns the size class of size bytes at alignment, a power of two up to max_alignment,
     // or (u32)-1 when size rounded up to a multiple of 16 and of alignment exceeds Tunables.max_slab_bytes.

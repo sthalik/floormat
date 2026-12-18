@@ -106,7 +106,7 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
         s.needs_decommit_check = 1;
     f.first_buffer_offset = (u32)-1;
     if (s.slab_of_last_deallocation == slab)
-        s.first_buffer_offset_of_last_deallocation = (u32)-1;
+        s.slab_bytes_of_last_deallocation = 0;
     if (s.kept_empty_slab == slab)
         atomic_store(&s.kept_empty_slab, (u32)-1, memory_order::relaxed);
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);

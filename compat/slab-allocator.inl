@@ -99,11 +99,9 @@ template<u32 NumWords>
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
     u32 k = is_slab_of_last_deallocation_cached ? s.slab_of_last_deallocation : (u32)-1;
-    u32 first_buffer_offset =
-        is_slab_of_last_deallocation_cached ? s.first_buffer_offset_of_last_deallocation : (u32)-1;
-    // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
-    u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-    if (!is_slab_of_last_deallocation_cached || offset_in_slab >= (k ? slab_bytes : P.first_slab_bytes))
+    u64 offset_in_slab = is_slab_of_last_deallocation_cached
+                         ? (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation) : 0;
+    if (!is_slab_of_last_deallocation_cached || offset_in_slab >= s.slab_bytes_of_last_deallocation)
     {
         fm_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
         const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
@@ -112,21 +110,20 @@ template<u32 NumWords>
             entry = load_value(s.pagemap[unit + 1]);
         k = entry >> arena::num_extent_start_bits;
         fm_assert(k < load_value(s.num_slabs_created));
-        first_buffer_offset = is_lock_free ? D[k].first_buffer_offset : F[k].first_buffer_offset;
+        const u32 first_buffer_offset = is_lock_free ? D[k].first_buffer_offset : F[k].first_buffer_offset;
+        const u32 bytes = k ? slab_bytes : P.first_slab_bytes;
+        // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
+        offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
+        fm_assert(offset_in_slab < bytes);
         if (is_slab_of_last_deallocation_cached)
         {
             s.slab_of_last_deallocation = k;
-            s.first_buffer_offset_of_last_deallocation = first_buffer_offset;
+            s.slab_bytes_of_last_deallocation = bytes;
+            s.first_buffer_address_of_last_deallocation = s.arena_base + (usize)first_buffer_offset * 16;
         }
-        offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-        fm_assert(offset_in_slab < (k ? slab_bytes : P.first_slab_bytes));
     }
-    else
-    {
-        // A given-back slab's cached first_buffer_offset is (u32)-1, so offsets from (u32)-1 * 16 on hit.
-        fm_assert((u64)offset < (u64)(u32)-1 * 16);
-    }
-    fm_debug3_assert(is_lock_free || first_buffer_offset == F[k].first_buffer_offset);
+    fm_debug3_assert(is_lock_free ||
+                     (char*)p - offset_in_slab == s.arena_base + (usize)F[k].first_buffer_offset * 16);
 
     const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
     fm_assert(i * buffer_bytes == offset_in_slab);
@@ -147,7 +144,7 @@ template<u32 NumWords>
             f.summary |= u64{1} << w;
         }
         if (!had_free_buffer)
-            add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(first_buffer_offset));
+            add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
         s.num_allocated_buffers--;
         bool is_slab_empty;
         if constexpr (NumWords > 1)
@@ -160,9 +157,13 @@ template<u32 NumWords>
         }
         if (is_slab_empty) [[unlikely]]
         {
+            const bool is_emptied_bit_set = s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64);
             if (is_empty_slab_given_back)
-                maybe_give_back_empty_slab<NumWords>(P, s, k);
-            else if (!(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64)))
+            {
+                if (s.kept_empty_slab != k || !is_emptied_bit_set)
+                    maybe_give_back_empty_slab<NumWords>(P, s, k);
+            }
+            else if (!is_emptied_bit_set)
                 add_to_emptied_slab_bitmap(P, s, k);
         }
     }
@@ -192,23 +193,95 @@ template<u32 NumWords>
 }
 
 template<u32 NumWords, bool IsDeallocationLockFree>
-[[fm_noinline]] char* allocate_buffer_in_pool(pool& pool, u32 buffer_bytes) noexcept
+[[fm_noinline]] char* allocate_buffer_in_pool(pool& pool, usize bytes) noexcept
 {
     if constexpr (IsDeallocationLockFree)
         lock_pool(pool.s);
-    char* const p = allocate_buffer<NumWords>(pool.P, pool.s, buffer_bytes, IsDeallocationLockFree);
+    char* const p = allocate_buffer<NumWords>(pool.P, pool.s, pool.P.buffer_bytes, IsDeallocationLockFree);
     if constexpr (IsDeallocationLockFree)
         unlock_pool(pool.P, pool.s);
+    unpoison_memory_region(p, bytes);
     return p;
 }
 
 template<u32 NumWords, bool IsDeallocationLockFree, bool IsSlabOfLastDeallocationCached, bool IsEmptySlabGivenBack>
-[[fm_noinline]] void deallocate_buffer_in_pool(const pool_constants& P, pool_state& s, void* p,
-                                               u32 buffer_bytes, u32 buffer_index_multiplier, u32 slab_bytes,
-                                               u32 num_buffers_per_slab) noexcept
+[[fm_noinline]] void deallocate_buffer_in_pool(pool& pool, void* p) noexcept
 {
-    deallocate_buffer<NumWords>(P, s, p, buffer_bytes, buffer_index_multiplier, slab_bytes, num_buffers_per_slab,
-                                IsDeallocationLockFree, IsSlabOfLastDeallocationCached, IsEmptySlabGivenBack);
+    const pool_constants& P = pool.P;
+    deallocate_buffer<NumWords>(P, pool.s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes,
+                                P.num_buffers_per_slab, IsDeallocationLockFree, IsSlabOfLastDeallocationCached,
+                                IsEmptySlabGivenBack);
+}
+
+// Returns allocate_buffer_in_pool<NumWords, false>(pool, bytes) for a single_threaded pool. Cases needing a call
+// go to that function, so in release builds the rest pushes no registers.
+template<u32 NumWords>
+char* allocate_buffer_in_pool_fastpath(pool& pool, usize bytes) noexcept
+{
+    pool_state& s = pool.s;
+    const u32 k = s.lowest_nonfull_slab;
+    if (k == (u32)-1) [[unlikely]]
+        [[fm_musttail]] return allocate_buffer_in_pool<NumWords, false>(pool, bytes);
+    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    u32 w = 0;
+    if constexpr (NumWords > 1)
+        w = (u32)std::countr_zero(f.summary);
+    const u64 word = f.words[w];
+    if (!(word & (word - 1))) [[unlikely]]
+        [[fm_musttail]] return allocate_buffer_in_pool<NumWords, false>(pool, bytes);
+    const u32 i = w * 64 + (u32)std::countr_zero(word);
+    char* const p = s.arena_base + (usize)f.first_buffer_offset * 16 + (usize)i * pool.P.buffer_bytes;
+    f.words[w] = word & (word - 1);
+    if constexpr (NumWords > 1)
+        f.num_allocated_buffers++;
+    s.num_allocated_buffers++;
+    unpoison_memory_region(p, bytes);
+    return p;
+}
+
+// Frees p as deallocate_buffer_in_pool<NumWords, false, true, IsEmptySlabGivenBack>(pool, p) would.
+template<u32 NumWords, bool IsEmptySlabGivenBack>
+void deallocate_buffer_in_pool_fastpath(pool& pool, void* p) noexcept
+{
+    const pool_constants& P = pool.P;
+    pool_state& s = pool.s;
+    const u64 offset_in_slab = (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
+    if (offset_in_slab >= s.slab_bytes_of_last_deallocation) [[unlikely]]
+        [[fm_musttail]] return deallocate_buffer_in_pool<NumWords, false, true, IsEmptySlabGivenBack>(pool, p);
+    const u32 k = s.slab_of_last_deallocation;
+    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    fm_debug3_assert(s.first_buffer_address_of_last_deallocation ==
+                     s.arena_base + (usize)f.first_buffer_offset * 16);
+    const u32 i = (u32)((offset_in_slab * P.buffer_index_multiplier) >> 32);
+    fm_assert(i * P.buffer_bytes == offset_in_slab);
+    const u32 w = i / 64;
+    const u64 mask = u64{1} << (i % 64);
+    const u64 old = f.words[w];
+    fm_assert(!(old & mask));
+    bool had_free_buffer, is_slab_emptied;
+    if constexpr (NumWords > 1)
+    {
+        had_free_buffer = f.summary != 0;
+        is_slab_emptied = f.num_allocated_buffers == 1;
+    }
+    else
+    {
+        had_free_buffer = old != 0;
+        const u32 num_buffers = k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
+        is_slab_emptied = (old | mask) == ~u64{0} >> (64 - num_buffers);
+    }
+    if (!had_free_buffer ||
+        (is_slab_emptied && ((IsEmptySlabGivenBack && s.kept_empty_slab != k) ||
+                             !(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64))))) [[unlikely]]
+        [[fm_musttail]] return deallocate_buffer_in_pool<NumWords, false, true, IsEmptySlabGivenBack>(pool, p);
+    poison_memory_region(p, P.buffer_bytes);
+    f.words[w] = old | mask;
+    if constexpr (NumWords > 1)
+    {
+        f.summary |= u64{1} << w;
+        f.num_allocated_buffers--;
+    }
+    s.num_allocated_buffers--;
 }
 
 template<typename F>
@@ -282,7 +355,7 @@ memory_resource<Tag, Tunables>::~memory_resource() noexcept
     for_each_pool([](pool_type* pool) { detail::destroy_pool(pool); });
 #if fm_LSAN
     if constexpr (!has_slabs)
-        if (_pools)
+        if (_pools != detail::null_pool_pointers<num_pool_pointers_committed_at_reservation>)
             __lsan_unregister_root_region(_pool_pointer_memory.data(), _pool_pointer_memory.size());
 #endif
 }
@@ -304,6 +377,20 @@ auto memory_resource<Tag, Tunables>::find_pool(u32 index) const noexcept -> pool
     if (!(load_committed_pool_pointer_pages(page / 64) & u64{1} << (page % 64)))
         return nullptr;
     else if constexpr (is_multi_threaded)
+    {
+        void** const table = static_cast<void**>(atomic_load(&_pools, memory_order::acquire));
+        return static_cast<pool_type*>(atomic_load(table + index, memory_order::acquire));
+    }
+    else
+        return static_cast<pool_type*>(static_cast<void**>(_pools)[index]);
+}
+
+template<typename Tag, tunables Tunables>
+[[fm_always_inline]] inline auto memory_resource<Tag, Tunables>::find_size_class_pool(u32 index) const noexcept
+    -> pool_type*
+{
+    fm_debug3_assert(index < num_pool_pointers_committed_at_reservation);
+    if constexpr (is_multi_threaded)
     {
         void** const table = static_cast<void**>(atomic_load(&_pools, memory_order::acquire));
         return static_cast<pool_type*>(atomic_load(table + index, memory_order::acquire));
@@ -343,7 +430,10 @@ auto memory_resource<Tag, Tunables>::find_pool() const noexcept -> pool_type*
     else
     {
         constexpr u32 index = size_class_index(Size, Align);
-        return find_pool(index);
+        if constexpr (index < num_pool_pointers_committed_at_reservation)
+            return find_size_class_pool(index);
+        else
+            return find_pool(index);
     }
 }
 
@@ -408,7 +498,7 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool() noexcept -> pool_type
 template<typename Tag, tunables Tunables>
 void** memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
 {
-    if (!_pools)
+    if (_pools == detail::null_pool_pointers<num_pool_pointers_committed_at_reservation>)
     {
         _pool_pointer_memory.reserve(num_pool_pointers * sizeof(void*));
 #if fm_LSAN
@@ -416,12 +506,32 @@ void** memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
         if constexpr (!has_slabs)
             __lsan_register_root_region(_pool_pointer_memory.data(), _pool_pointer_memory.size());
 #endif
+        commit_pool_pointer_pages(0, (num_pool_pointers_committed_at_reservation + pool_pointers_per_page - 1) /
+                                     pool_pointers_per_page);
         if constexpr (is_multi_threaded)
             atomic_store(&_pools, _pool_pointer_memory.data(), memory_order::release);
         else
             _pools = _pool_pointer_memory.data();
     }
     return static_cast<void**>(_pools);
+}
+
+template<typename Tag, tunables Tunables>
+void memory_resource<Tag, Tunables>::commit_pool_pointer_pages(u32 first_page, u32 end_page) noexcept
+{
+    const u32 first = first_page * pool_pointers_per_page;
+    const u32 end = end_page * pool_pointers_per_page < num_pool_pointers ? end_page * pool_pointers_per_page
+                                                                          : num_pool_pointers;
+    _pool_pointer_memory.commit((usize)first * sizeof(void*), (usize)(end - first) * sizeof(void*));
+    start_lifetime_as_array<void*>(reinterpret_cast<void**>(_pool_pointer_memory.data()) + first, end - first);
+    for (u32 page = first_page; page < end_page; page++)
+    {
+        u64& committed = _committed_pool_pointer_pages[page / 64];
+        if constexpr (Tunables.thread_model == thread_model::single_threaded)
+            committed |= u64{1} << (page % 64);
+        else
+            atomic_store(&committed, committed | u64{1} << (page % 64), memory_order::release);
+    }
 }
 
 template<typename Tag, tunables Tunables>
@@ -439,23 +549,9 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
                 std::this_thread::yield();
     }
     void** const table = reserve_pool_pointers();
-    {
-        const u32 page = index / pool_pointers_per_page;
-        u64& committed = _committed_pool_pointer_pages[page / 64];
-        const u64 mask = u64{1} << (page % 64);
-        if (!(committed & mask))
-        {
-            const u32 first = page * pool_pointers_per_page;
-            const u32 end = first + pool_pointers_per_page < num_pool_pointers ? first + pool_pointers_per_page
-                                                                               : num_pool_pointers;
-            _pool_pointer_memory.commit((usize)first * sizeof(void*), (usize)(end - first) * sizeof(void*));
-            start_lifetime_as_array<void*>(table + first, end - first);
-            if constexpr (Tunables.thread_model == thread_model::single_threaded)
-                committed |= mask;
-            else
-                atomic_store(&committed, committed | mask, memory_order::release);
-        }
-    }
+    if (const u32 page = index / pool_pointers_per_page;
+        !(_committed_pool_pointer_pages[page / 64] & u64{1} << (page % 64)))
+        commit_pool_pointer_pages(page, page + 1);
     auto* pool = static_cast<pool_type*>(table[index]);
     if (!pool)
     {
@@ -466,6 +562,26 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             detail::reserve_arena_addr_range(_arena);
             pool = detail::create_pool(P, &_arena);
             pool->s.pool_pointer_index = index;
+            detail::call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [pool](auto num_words) {
+                constexpr u32 N = decltype(num_words)::value;
+                constexpr bool is_empty_slab_given_back = Tunables.is_empty_slab_given_back;
+                if constexpr (Tunables.thread_model != thread_model::single_threaded)
+                {
+                    pool->allocate_array_buffer = &detail::allocate_buffer_in_pool<N, true>;
+                    pool->deallocate_array_buffer =
+                        &detail::deallocate_buffer_in_pool<N, true, false, is_empty_slab_given_back>;
+                }
+                else
+                {
+                    pool->allocate_array_buffer = &detail::allocate_buffer_in_pool_fastpath<N>;
+                    if constexpr (Tunables.is_slab_of_last_deallocation_cached)
+                        pool->deallocate_array_buffer =
+                            &detail::deallocate_buffer_in_pool_fastpath<N, is_empty_slab_given_back>;
+                    else
+                        pool->deallocate_array_buffer =
+                            &detail::deallocate_buffer_in_pool<N, false, false, is_empty_slab_given_back>;
+                }
+            });
         }
         if constexpr (is_multi_threaded)
             atomic_store(&table[index], pool, memory_order::release);
@@ -598,8 +714,27 @@ template<usize Align>
 [[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
+    if constexpr (has_slabs)
+    {
+        const auto _ = check_thread_collision();
+        if (bytes <= detail::max_array_size_class_bytes) [[likely]]
+        {
+            const u32 index = array_size_class_index<Align>(bytes);
+            pool_type* pool = nullptr;
+            if (index != (u32)-1) [[likely]]
+                pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
+            if (pool) [[likely]]
+                return assume_aligned<(Align < 16 ? 16 : Align)>(pool->allocate_array_buffer(*pool, bytes));
+        }
+    }
+    return allocate_array_slowpath<Align>(bytes);
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+[[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array_slowpath(usize bytes) noexcept
+{
     constexpr usize align = Align < 16 ? 16 : Align;
-    constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
     const auto _ = check_thread_collision();
     const u32 index = bytes <= detail::max_array_size_class_bytes ? array_size_class_index<Align>(bytes) : (u32)-1;
     if (index != (u32)-1)
@@ -615,15 +750,7 @@ template<usize Align>
             return assume_aligned<min_buffer_alignment<Align>>(p);
         }
         else
-        {
-            char* const p = detail::call_with_num_bitmap_words(
-                pool->P.num_bitmap_words_per_slab, [pool](auto num_words) {
-                    return detail::allocate_buffer_in_pool<decltype(num_words)::value, is_deallocation_lock_free>(
-                        *pool, pool->P.buffer_bytes);
-                });
-            detail::unpoison_memory_region(p, bytes);
-            return assume_aligned<align>(p);
-        }
+            return assume_aligned<align>(pool->allocate_array_buffer(*pool, bytes));
     }
     else if constexpr (!has_slabs)
     {
@@ -659,9 +786,27 @@ template<usize Align>
 [[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
-    constexpr bool is_deallocation_lock_free = Tunables.thread_model != thread_model::single_threaded;
-    constexpr bool is_slab_of_last_deallocation_cached =
-        !is_deallocation_lock_free && Tunables.is_slab_of_last_deallocation_cached;
+    if constexpr (has_slabs)
+    {
+        const auto _ = check_thread_collision();
+        if (bytes <= detail::max_array_size_class_bytes) [[likely]]
+        {
+            const u32 index = array_size_class_index<Align>(bytes);
+            if (index != (u32)-1) [[likely]]
+            {
+                pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
+                fm_assert(pool);
+                return pool->deallocate_array_buffer(*pool, p);
+            }
+        }
+    }
+    deallocate_array_slowpath<Align>(p, bytes);
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+[[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize bytes) noexcept
+{
     const auto _ = check_thread_collision();
     const u32 index = bytes <= detail::max_array_size_class_bytes ? array_size_class_index<Align>(bytes) : (u32)-1;
     if (index != (u32)-1)
@@ -674,15 +819,7 @@ template<usize Align>
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else
-        {
-            const detail::pool_constants& P = pool->P;
-            detail::call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
-                detail::deallocate_buffer_in_pool<decltype(num_words)::value, is_deallocation_lock_free,
-                                                  is_slab_of_last_deallocation_cached,
-                                                  Tunables.is_empty_slab_given_back>(
-                    P, pool->s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab);
-            });
-        }
+            pool->deallocate_array_buffer(*pool, p);
     }
     else if constexpr (!has_slabs)
     {

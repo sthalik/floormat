@@ -64,6 +64,15 @@
 #   define fm_flatten
 #endif
 
+// Clang requires the callee's parameter types, `this` included, and return type to match the caller's.
+#if __has_cpp_attribute(clang::musttail)
+#   define fm_musttail clang::musttail
+#elif __has_cpp_attribute(gnu::musttail)
+#   define fm_musttail gnu::musttail
+#else
+#   define fm_musttail
+#endif
+
 #ifdef _MSC_VER
 // standard version not supported in MSVC v14x ABI
 // see https://devblogs.microsoft.com/cppblog/msvc-cpp20-and-the-std-cpp20-switch/

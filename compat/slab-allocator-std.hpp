@@ -13,6 +13,7 @@ class std_allocator
     Resource* _resource;
 
     T* allocate_slow(usize n);
+    static T* allocate_buffer(Resource* resource);
     static void deallocate_buffer(Resource* resource, T* p) noexcept;
 
 public:
@@ -86,6 +87,12 @@ constexpr std_allocator<T, Resource>::std_allocator(const std_allocator<U, Resou
 }
 
 template<typename T, typename Resource>
+[[fm_noinline]] T* std_allocator<T, Resource>::allocate_buffer(Resource* resource)
+{
+    return static_cast<T*>(resource->template allocate<sizeof(T), alignof(T), T>());
+}
+
+template<typename T, typename Resource>
 [[fm_noinline]] void std_allocator<T, Resource>::deallocate_buffer(Resource* resource, T* p) noexcept
 {
     resource->template deallocate<sizeof(T), alignof(T), T>(p);
@@ -108,8 +115,8 @@ template<typename T, typename Resource>
 [[fm_noinline]] T* std_allocator<T, Resource>::allocate_slow(usize n)
 {
     static_assert(alignof(T) <= Resource::max_alignment);
-    if (n == 1)
-        return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
+    if (n == 1) [[unlikely]]
+        return allocate_buffer(_resource);
     else
     {
         fm_assert(n <= (usize)-1 / sizeof(T));
