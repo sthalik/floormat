@@ -105,6 +105,21 @@ extern "C" __attribute__((visibility("default"))) void fm_alloc_trace_stop()
     close(fd);
 }
 
+namespace {
+
+__attribute__((constructor)) void start_trace_at_load()
+{
+    const char* const path = getenv("FLOORMAT_ALLOC_TRACE_FILE");
+    if (path && *path)
+    {
+        if (atexit(fm_alloc_trace_stop))
+            abort();
+        fm_alloc_trace_start(path);
+    }
+}
+
+} // namespace
+
 extern "C" void* malloc(size_t bytes)
 {
     void* const p = __libc_malloc(bytes);
