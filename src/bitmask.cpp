@@ -42,7 +42,6 @@ template<bool IsDivisibleBy8>
 [[fm_always_inline]]
 void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 S)
 {
-    static_assert(amin >= 1 && amin <= 128);
     namespace hn = hwy::HWY_NAMESPACE;
     // A block's N bits, shifted left by up to 7, fit in acc.
     constexpr hn::CappedTag<u8, 32> d8;
@@ -51,11 +50,18 @@ void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 
     constexpr hn::Repartition<i32, decltype(d8)> di32;
     const auto N = (u32)hn::Lanes(d8);
 
-    // bias is added to the alpha byte only, whose bit 7 then holds alpha >= amin.
-    const auto bias = hn::Dup128VecFromValues(d8, 0, 0, 0, 128 - amin,
-                                                0, 0, 0, 128 - amin,
-                                                0, 0, 0, 128 - amin,
-                                                0, 0, 0, 128 - amin);
+    // Bit 7 of clamp(alpha + 128 - amin, 0, 255) holds alpha >= amin.
+    constexpr auto alpha_bias = (u8)(amin <= 128 ? 128 - amin : amin - 128);
+    const auto bias = hn::Dup128VecFromValues(d8, 0, 0, 0, alpha_bias,
+                                                0, 0, 0, alpha_bias,
+                                                0, 0, 0, alpha_bias,
+                                                0, 0, 0, alpha_bias);
+    const auto apply_bias = [&](auto px) {
+        if constexpr (amin <= 128)
+            return hn::SaturatedAdd(px, bias);
+        else
+            return hn::SaturatedSub(px, bias);
+    };
     // Alpha occupies the high byte on SVE and little-endian targets.
     constexpr auto alpha_high = [](auto v) {
         if constexpr (std::endian::native == std::endian::big && !HWY_TARGET_IS_SVE)
@@ -76,10 +82,10 @@ void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 
             for (; i + N <= W; i += N)
             {
                 const auto* q = row + (usize)i*4;
-                const auto v0 = alpha_high(hn::BitCast(di32, hn::SaturatedAdd(hn::LoadU(d8, q + 0*N), bias)));
-                const auto v1 = alpha_high(hn::BitCast(di32, hn::SaturatedAdd(hn::LoadU(d8, q + 1*N), bias)));
-                const auto v2 = alpha_high(hn::BitCast(di32, hn::SaturatedAdd(hn::LoadU(d8, q + 2*N), bias)));
-                const auto v3 = alpha_high(hn::BitCast(di32, hn::SaturatedAdd(hn::LoadU(d8, q + 3*N), bias)));
+                const auto v0 = alpha_high(hn::BitCast(di32, apply_bias(hn::LoadU(d8, q + 0*N))));
+                const auto v1 = alpha_high(hn::BitCast(di32, apply_bias(hn::LoadU(d8, q + 1*N))));
+                const auto v2 = alpha_high(hn::BitCast(di32, apply_bias(hn::LoadU(d8, q + 2*N))));
+                const auto v3 = alpha_high(hn::BitCast(di32, apply_bias(hn::LoadU(d8, q + 3*N))));
                 // Signed saturation keeps each lane's sign through both demotions.
                 const auto v = hn::OrderedDemote2To(di8, hn::OrderedDemote2To(di16, v0, v1),
                                                          hn::OrderedDemote2To(di16, v2, v3));

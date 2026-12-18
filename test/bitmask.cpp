@@ -70,8 +70,8 @@ void fill_pixels(unsigned char* buf, u32 W, u32 H, u32 seed)
         for (auto i = 0u; i < W; i++)
         {
             const auto h = pixel_hash(seed*0x9e3779b9u + j*65537u + i);
-            // Half the pixels straddle amin at 29..36, the rest spread over the whole range.
-            const auto a = (u8)(h & 1 ? h >> 24 : 29 + (h >> 8 & 7));
+            // Half the pixels straddle amin at amin - 3 to amin + 4, the rest spread over the whole range.
+            const auto a = (u8)(h & 1 ? h >> 24 : (u32)amin - 3 + (h >> 8 & 7));
             auto* p = buf + (j*W + i)*4;
             p[0] = p[1] = p[2] = (u8)(a >= amin ? 0x00 : 0xff);
             p[3] = a;
