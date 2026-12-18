@@ -19,6 +19,17 @@ namespace floormat::slab::detail {
 // instantiated first. The .inl specializes this as true. https://github.com/llvm/llvm-project/issues/20160
 template<typename Tag, typename = void> struct is_slab_allocator_inl_included : std::false_type {};
 
+constexpr u64 num_buffers_per_slab(u64 buffer_bytes, u64 max_slab_bytes)
+{
+    return max_slab_bytes / buffer_bytes < 4096 ? max_slab_bytes / buffer_bytes : 4096;
+}
+
+// A power of two, so that the slow paths need few instantiations.
+constexpr u32 num_bitmap_words_per_slab(u64 num_buffers_per_slab)
+{
+    return (u32)std::bit_ceil((num_buffers_per_slab + 63) / 64);
+}
+
 struct pool_constants
 {
     static constexpr u32 max_nonfull_slab_bitmap_levels = 4, max_given_back_slab_bitmap_levels = 4;
@@ -70,12 +81,9 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     buffer_bytes = to_u32(bytes);
     buffer_index_multiplier = to_u32(((u64{1} << 32) + bytes - 1) / bytes);
     buffer_align = to_u32(align);
-    const u64 num_buffers = tunables.max_slab_bytes / bytes < 4096 ? tunables.max_slab_bytes / bytes : 4096;
+    const u64 num_buffers = detail::num_buffers_per_slab(bytes, tunables.max_slab_bytes);
     num_buffers_per_slab = to_u32(num_buffers);
-    // A power of two, so that the slow paths need few instantiations.
-    num_bitmap_words_per_slab = 1;
-    while (num_bitmap_words_per_slab * u64{64} < num_buffers)
-        num_bitmap_words_per_slab *= 2;
+    num_bitmap_words_per_slab = detail::num_bitmap_words_per_slab(num_buffers);
     slab_bytes = to_u32(num_buffers * bytes);
     fm_assert(slab_bytes >= arena::bytes_per_pagemap_entry);
     const u64 first_num_buffers = tunables.max_first_slab_bytes / bytes;
@@ -404,8 +412,13 @@ class memory_resource final
     // Stored in arena::give_back_empty_slabs_of_all_pools.
     static void give_back_empty_slabs_of_all_pools(void* resource, bool should_wait_for_held_locks) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
+    template<usize Align> [[nodiscard]] void* allocate_array_fastpath(usize bytes) noexcept;
+    template<usize Align> void deallocate_array_fastpath(void* p, usize bytes) noexcept;
     template<usize Align> [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
     template<usize Align> void deallocate_array_slowpath(void* p, usize bytes) noexcept;
+    // Return the functions a pool whose slabs have NumWords bitmap words calls through its pointers.
+    template<u32 NumWords> static constexpr auto allocate_array_buffer_function();
+    template<u32 NumWords> static constexpr auto deallocate_array_buffer_function();
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.

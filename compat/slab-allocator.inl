@@ -537,6 +537,29 @@ void memory_resource<Tag, Tunables>::commit_pool_pointer_pages(u32 first_page, u
 }
 
 template<typename Tag, tunables Tunables>
+template<u32 NumWords>
+constexpr auto memory_resource<Tag, Tunables>::allocate_array_buffer_function()
+{
+    if constexpr (Tunables.thread_model != thread_model::single_threaded)
+        return &detail::allocate_buffer_in_pool<NumWords, true>;
+    else
+        return &detail::allocate_buffer_in_pool_fastpath<NumWords>;
+}
+
+template<typename Tag, tunables Tunables>
+template<u32 NumWords>
+constexpr auto memory_resource<Tag, Tunables>::deallocate_array_buffer_function()
+{
+    constexpr bool is_empty_slab_given_back = Tunables.is_empty_slab_given_back;
+    if constexpr (Tunables.thread_model != thread_model::single_threaded)
+        return &detail::deallocate_buffer_in_pool<NumWords, true, false, is_empty_slab_given_back>;
+    else if constexpr (Tunables.is_slab_of_last_deallocation_cached)
+        return &detail::deallocate_buffer_in_pool_fastpath<NumWords, is_empty_slab_given_back>;
+    else
+        return &detail::deallocate_buffer_in_pool<NumWords, false, false, is_empty_slab_given_back>;
+}
+
+template<typename Tag, tunables Tunables>
 [[fm_noinline]]
 auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept
     -> pool_type*
@@ -566,23 +589,8 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             pool->s.pool_pointer_index = index;
             detail::call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [pool](auto num_words) {
                 constexpr u32 N = decltype(num_words)::value;
-                constexpr bool is_empty_slab_given_back = Tunables.is_empty_slab_given_back;
-                if constexpr (Tunables.thread_model != thread_model::single_threaded)
-                {
-                    pool->allocate_array_buffer = &detail::allocate_buffer_in_pool<N, true>;
-                    pool->deallocate_array_buffer =
-                        &detail::deallocate_buffer_in_pool<N, true, false, is_empty_slab_given_back>;
-                }
-                else
-                {
-                    pool->allocate_array_buffer = &detail::allocate_buffer_in_pool_fastpath<N>;
-                    if constexpr (Tunables.is_slab_of_last_deallocation_cached)
-                        pool->deallocate_array_buffer =
-                            &detail::deallocate_buffer_in_pool_fastpath<N, is_empty_slab_given_back>;
-                    else
-                        pool->deallocate_array_buffer =
-                            &detail::deallocate_buffer_in_pool<N, false, false, is_empty_slab_given_back>;
-                }
+                pool->allocate_array_buffer = allocate_array_buffer_function<N>();
+                pool->deallocate_array_buffer = deallocate_array_buffer_function<N>();
             });
         }
         if constexpr (is_multi_threaded)
@@ -711,10 +719,38 @@ template<usize Size, usize Align, typename T>
     }
 }
 
+// With a constant bytes, the size class and the functions its pool calls are known at compile time.
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcept
+[[fm_always_inline]] inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
+{
+    if (!has_slabs || !__builtin_constant_p(bytes) || bytes > detail::max_array_size_class_bytes ||
+        array_size_class_index<Align>(bytes) == (u32)-1)
+        return allocate_array_fastpath<Align>(bytes);
+    else
+    {
+        const auto _ = check_thread_collision();
+        const u32 index = array_size_class_index<Align>(bytes);
+        pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
+        if (!pool) [[unlikely]]
+            return allocate_array_slowpath<Align>(bytes);
+        else
+        {
+            const u32 num_words = detail::num_bitmap_words_per_slab(detail::num_buffers_per_slab(
+                Align <= 16 ? ((usize)index + 1) * 16 : detail::array_size_class_bytes(bytes, Align),
+                Tunables.max_slab_bytes));
+            return detail::call_with_num_bitmap_words(num_words, [pool, bytes](auto n) {
+                constexpr auto allocate_array_buffer = allocate_array_buffer_function<decltype(n)::value>();
+                return assume_aligned<(Align < 16 ? 16 : Align)>(allocate_array_buffer(*pool, bytes));
+            });
+        }
+    }
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+[[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array_fastpath(usize bytes) noexcept
 {
     if constexpr (has_slabs)
     {
@@ -785,8 +821,31 @@ template<usize Align>
 
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
+[[fm_always_inline]] inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
+{
+    if (!has_slabs || !__builtin_constant_p(bytes) || bytes > detail::max_array_size_class_bytes ||
+        array_size_class_index<Align>(bytes) == (u32)-1)
+        deallocate_array_fastpath<Align>(p, bytes);
+    else
+    {
+        const auto _ = check_thread_collision();
+        const u32 index = array_size_class_index<Align>(bytes);
+        pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
+        fm_debug3_assert(pool);
+        const u32 num_words = detail::num_bitmap_words_per_slab(detail::num_buffers_per_slab(
+            Align <= 16 ? ((usize)index + 1) * 16 : detail::array_size_class_bytes(bytes, Align),
+            Tunables.max_slab_bytes));
+        detail::call_with_num_bitmap_words(num_words, [pool, p](auto n) {
+            constexpr auto deallocate_array_buffer = deallocate_array_buffer_function<decltype(n)::value>();
+            deallocate_array_buffer(*pool, p);
+        });
+    }
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+[[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array_fastpath(void* p, usize bytes) noexcept
 {
     if constexpr (has_slabs)
     {
