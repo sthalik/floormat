@@ -103,7 +103,9 @@ template<u32 NumWords>
                          ? (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation) : 0;
     if (!is_slab_of_last_deallocation_cached || offset_in_slab >= s.slab_bytes_of_last_deallocation)
     {
-        fm_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
+        fm_debug3_assert(offset < (usize)load_value(s.arena->bump_offset) * 16);
+        // A free at or past a given-back slab's first_buffer_offset of (u32)-1 could pass the checks below.
+        fm_assert(offset / 16 < (u32)-1);
         const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
         u32 entry = load_value(s.pagemap[unit]);
         if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
