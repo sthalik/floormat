@@ -696,7 +696,7 @@ template<usize Size, usize Align, typename T>
     {
         constexpr auto& P = pool_constants<Size, Align>;
         pool_type* const pool = find_pool<Size, Align, T>();
-        fm_assert(pool);
+        fm_debug3_assert(pool);
         if constexpr (!has_slabs)
         {
             deallocate_without_slabs(p, Size, min_buffer_alignment<Align>);
@@ -795,7 +795,7 @@ template<usize Align>
             if (index != (u32)-1) [[likely]]
             {
                 pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
-                fm_assert(pool);
+                fm_debug3_assert(pool);
                 return pool->deallocate_array_buffer(*pool, p);
             }
         }
@@ -812,7 +812,7 @@ template<usize Align>
     if (index != (u32)-1)
     {
         pool_type* const pool = find_pool(index);
-        fm_assert(pool);
+        fm_debug3_assert(pool);
         if constexpr (!has_slabs)
         {
             deallocate_without_slabs(p, bytes, min_buffer_alignment<Align>);
