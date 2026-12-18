@@ -1,0 +1,26 @@
+tree-ssa-sccvn: don't take a masked store's value on big-endian
+
+vn_reference_lookup_3 turns each run of set elements in a .MASK_STORE's
+constant mask into a partial definition whose rhs_off is the run's bit
+offset into the stored vector.  push_partial_def encodes the vector from
+that offset to its end and, on big-endian, aligns the last encoded byte
+with the end of the partial definition, so a run that ends before the
+last lane gets the vector's last lanes.  The .LEN_STORE branch has a
+big-endian rhs_off for this (PR107617); the mask branch has none.  On
+big-endian, treat a .MASK_STORE that overlaps the load as a clobber.
+
+test-toolchain.sh runs tests/sve-masked-store-fre.cpp.
+
+--- a/gcc/tree-ssa-sccvn.cc
++++ b/gcc/tree-ssa-sccvn.cc
+@@ -3542,6 +3542,10 @@
+ 		= tree_to_uhwi (TYPE_SIZE (TREE_TYPE (vectype)));
+ 	      if (mask)
+ 		{
++		  /* On big-endian, push_partial_def would take the lanes
++		     from the end of the vector.  */
++		  if (BYTES_BIG_ENDIAN)
++		    return (void *)-1;
+ 		  HOST_WIDE_INT start = 0, length = 0;
+ 		  unsigned mask_idx = 0;
+ 		  do

@@ -31,7 +31,7 @@ if [ ! -x "$CTNG/ct-ng" ]; then
 fi
 
 # On big-endian, GCC 16.2 takes an SVE vector's last bytes as its first when converting between SVE and Advanced
-# SIMD or scalar modes, and ICEs on XOR reductions of predicates. patches/ fixes both.
+# SIMD or scalar modes or forwarding a masked store to a load, and ICEs on XOR reductions of predicates.
 patch_dir=$script_dir/patches
 [ -d "$patch_dir" ] || { echo "no $patch_dir: run this script from a floormat checkout" >&2; exit 1; }
 
