@@ -219,7 +219,7 @@ struct visitor_ : visitor_base<IsNewest>
     template<Enum E, typename F> requires (!IsWriter) static CORRADE_ALWAYS_INLINE void visit(E& x, F&& f)
     { using U = std::underlying_type_t<std::remove_cvref_t<E>>; auto xʹ = U(0); f(xʹ); x = E(xʹ); }
     template<Enum E, typename F> requires (IsWriter) static CORRADE_ALWAYS_INLINE void visit(E x, F&& f)
-    { using U = std::underlying_type_t<E>; f(static_cast<U>(x)); }
+    { f(std::to_underlying(x)); }
 
     template<Vector T, typename F> static void visit(T&& x, F&& f)
     {
