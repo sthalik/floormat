@@ -4,7 +4,7 @@
 #include "compat/assert.hpp"
 #include <mg/Functions.h>
 
-#ifdef __GNUC__
+#if defined __GNUC__ || defined __clang__
 #pragma GCC diagnostic push
 #endif
 #ifdef __clang__
@@ -717,6 +717,6 @@ auto RTree<ELEMTYPE, MAXNODES>::ContainingBranches(const Node& node, const Rect&
 
 } // namespace floormat
 
-#ifdef __GNUC__
+#if defined __GNUC__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif

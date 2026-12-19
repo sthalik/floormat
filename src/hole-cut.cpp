@@ -5,7 +5,7 @@
 #include "compat/map.hpp"
 #include <mg/Range.h>
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic ignored "-Wswitch-default"
 //#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif

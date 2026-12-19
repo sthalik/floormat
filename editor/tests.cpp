@@ -7,14 +7,14 @@
 #include "floormat/main.hpp"
 #include "floormat/events.hpp"
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-default"
 #endif
 
 #include <imgui_internal.h>
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif
 
