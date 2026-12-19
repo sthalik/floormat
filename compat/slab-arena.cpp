@@ -238,6 +238,16 @@ void store_pagemap_entry(arena& a, u32 unit, u32 entry)
     atomic_store(&a.pagemap[unit], entry, memory_order::relaxed);
 }
 
+// Stores entry into the entries of units lying wholly in [start, end).
+// Clang 23 reloads a.pagemap after each atomic store through it unless it's copied to a local.
+void store_pagemap_entries(arena& a, usize start, usize end, u32 entry)
+{
+    u32* const pagemap = a.pagemap;
+    for (u32 u = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+         u < end / bytes_per_pagemap_entry; u++)
+        atomic_store(&pagemap[u], entry, memory_order::relaxed);
+}
+
 u32 slab_index(u32 entry)
 {
     return entry >> arena::num_extent_start_bits;
@@ -282,9 +292,7 @@ usize extent_start_in_unit(u32 entry, u32 unit)
 void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 {
     const u32 entry = slab << arena::num_extent_start_bits;
-    for (u32 u = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-         u < end / bytes_per_pagemap_entry; u++)
-        store_pagemap_entry(a, u, entry);
+    store_pagemap_entries(a, start, end, entry);
     if (end % bytes_per_pagemap_entry)
         store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
                             entry | (u32)(end % bytes_per_pagemap_entry / 16));
@@ -470,9 +478,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
             state.is_freed_since_decommitting = h.state.is_freed_since_decommitting;
         remove_from_free_list(a, (u32)(end / 16));
     }
-    for (u32 u = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-         u < end / bytes_per_pagemap_entry; u++)
-        store_pagemap_entry(a, u, free_entry);
+    store_pagemap_entries(a, start, end, free_entry);
     if (end % bytes_per_pagemap_entry)
         store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
                             free_entry | (merged_end == end ? (u32)(end % bytes_per_pagemap_entry / 16) : 0));
