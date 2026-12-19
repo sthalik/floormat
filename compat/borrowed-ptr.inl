@@ -2,7 +2,7 @@
 #include "borrowed-ptr.hpp"
 #include "assert.hpp"
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
@@ -182,6 +182,6 @@ auto basic_bptr<T, P>::use_count() const noexcept -> count_type
 
 } // namespace floormat
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif
