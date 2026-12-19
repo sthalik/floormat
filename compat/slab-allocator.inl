@@ -230,7 +230,14 @@ char* allocate_buffer_in_pool_fastpath(pool& pool, usize bytes) noexcept
         w = (u32)std::countr_zero(f.summary);
     const u64 word = f.words[w];
     if (!(word & (word - 1))) [[unlikely]]
-        [[fm_musttail]] return allocate_buffer_in_pool<NumWords, false>(pool, bytes);
+    {
+        if constexpr (NumWords == 1)
+            [[fm_musttail]] return allocate_buffer_in_pool<NumWords, false>(pool, bytes);
+        else if (!(f.summary & (f.summary - 1)))
+            [[fm_musttail]] return allocate_buffer_in_pool<NumWords, false>(pool, bytes);
+        else
+            f.summary &= f.summary - 1;
+    }
     const u32 i = w * 64 + (u32)std::countr_zero(word);
     char* const p = s.arena_base + (usize)f.first_buffer_offset * 16 + (usize)i * pool.P.buffer_bytes;
     f.words[w] = word & (word - 1);
