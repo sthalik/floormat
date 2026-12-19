@@ -30,6 +30,12 @@ constexpr u32 num_bitmap_words_per_slab(u64 num_buffers_per_slab)
     return (u32)std::bit_ceil((num_buffers_per_slab + 63) / 64);
 }
 
+// Returns m for which (offset * m) >> 32 is offset / buffer_bytes, for multiples of buffer_bytes within a slab.
+constexpr u64 buffer_index_multiplier(u64 buffer_bytes)
+{
+    return ((u64{1} << 32) + buffer_bytes - 1) / buffer_bytes;
+}
+
 struct pool_constants
 {
     static constexpr u32 max_nonfull_slab_bitmap_levels = 4, max_given_back_slab_bitmap_levels = 4;
@@ -79,7 +85,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     const u64 bytes = round_up(size ? size : 1, align);
     fm_assert(bytes <= tunables.max_slab_bytes);
     buffer_bytes = to_u32(bytes);
-    buffer_index_multiplier = to_u32(((u64{1} << 32) + bytes - 1) / bytes);
+    buffer_index_multiplier = to_u32(detail::buffer_index_multiplier(bytes));
     buffer_align = to_u32(align);
     const u64 num_buffers = detail::num_buffers_per_slab(bytes, tunables.max_slab_bytes);
     num_buffers_per_slab = to_u32(num_buffers);
