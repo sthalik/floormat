@@ -456,12 +456,12 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES AND FLOORMAT_SUBMODULE-HWY)
         target_compile_definitions(floormat-hwy PUBLIC HWY_WANT_SSE4=1)
     endif()
     # -msse4.2: Highway's ops are always_inline with target("sse4.2"). A caller compiled without it
-    # fails to build. MSVC has no target attributes.
+    # fails to build. cl.exe has no target attributes.
     # A universal build compiles every CMAKE_OSX_ARCHITECTURES entry in one clang call.
     if(APPLE AND "x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
         target_compile_options(floormat-hwy PUBLIC "SHELL:-Xarch_x86_64 -msse4.2")
-    elseif(NOT MSVC AND NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SIZEOF_VOID_P EQUAL 8
-           AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    elseif(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND NOT CMAKE_OSX_ARCHITECTURES
+           AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
         target_compile_options(floormat-hwy PUBLIC -msse4.2)
     endif()
 

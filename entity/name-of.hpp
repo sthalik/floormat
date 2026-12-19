@@ -42,7 +42,7 @@ constexpr bool strip_suffix(StringView& s, StringView suffix)
 
 } // namespace floormat::detail::name_of_impl
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnrvo"
 #endif
@@ -114,7 +114,7 @@ static constexpr auto _fm_internal_enumerator_name_of() // NOLINT(bugprone-reser
     return s;
 }
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif
 

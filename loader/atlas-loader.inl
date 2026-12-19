@@ -11,7 +11,7 @@
 #include <cr/Optional.h>
 #include <cr/GrowableArray.h>
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-default"
 #endif
@@ -230,6 +230,6 @@ void atlas_loader<ATLAS, TRAITS>::register_cell(Cell&& c)
 
 } // namespace floormat::detail::loader
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif

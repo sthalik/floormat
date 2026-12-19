@@ -1,7 +1,7 @@
 #pragma once
 #include "weak-borrowed-ptr.hpp"
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
@@ -112,6 +112,6 @@ template<typename T, typename P> bool basic_weak_bptr<T, P>::operator==(const ba
 
 } // namespace floormat
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif

@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wfloat-equal"
 #pragma GCC diagnostic ignored "-Wzero-as-null-pointer-constant"
@@ -1536,6 +1536,6 @@ bool OLD_RTREE_QUAL::Iterator::FindNextData()
 #undef RTREE_DEBUG
 #undef ASSERT
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif

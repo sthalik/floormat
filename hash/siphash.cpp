@@ -1,7 +1,7 @@
 #include "hash-impl.hpp"
 #include <bit>
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic ignored "-Wcast-align"
 #pragma GCC diagnostic ignored "-Wsign-conversion"
 #endif

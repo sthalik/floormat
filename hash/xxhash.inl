@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC system_header
 #elifdef _MSC_VER
 #pragma system_header

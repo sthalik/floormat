@@ -6,7 +6,7 @@
 #include <cr/Algorithms.h>
 #include <mg/Functions.h>
 
-#ifdef __GNUC__
+#if defined __GNUC__ || defined __clang__
 #pragma GCC diagnostic push
 #endif
 #ifdef __clang__
@@ -226,6 +226,6 @@ u32 spatial_index<ELEMTYPE, max_entries_before_tree>::FindEntry(const Rect& rect
 
 } // namespace floormat
 
-#ifdef __GNUC__
+#if defined __GNUC__ || defined __clang__
 #pragma GCC diagnostic pop
 #endif

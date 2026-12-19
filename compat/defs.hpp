@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef _MSC_VER
+#if defined _MSC_VER && !defined __clang__
 #   define fm_FUNCTION_NAME __FUNCSIG__
 #else
 #   define fm_FUNCTION_NAME __PRETTY_FUNCTION__
@@ -50,7 +50,7 @@
     fm_DISABLE_COPY(type);                                                      \
     fm_DISABLE_MOVE(type)
 
-#ifdef _MSC_VER
+#if defined _MSC_VER && !defined __clang__
 #   define fm_noinline msvc::noinline
 #   define fm_always_inline msvc::forceinline
 #else
@@ -58,7 +58,7 @@
 #   define fm_always_inline gnu::always_inline
 #endif
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #   define fm_flatten gnu::flatten
 #else
 #   define fm_flatten

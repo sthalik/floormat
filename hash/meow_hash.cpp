@@ -3,7 +3,7 @@
 #include "meow_hash_x64_aesni.h"
 #include "compat/assert.hpp"
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic ignored "-Wsign-conversion"
 #pragma GCC diagnostic ignored "-Wunused-macros"
 #endif

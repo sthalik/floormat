@@ -36,7 +36,7 @@ namespace floormat {
 
 } // namespace floormat
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-macros"
 #endif
@@ -111,6 +111,6 @@ namespace floormat {
         }                                                               \
         })(__VA_ARGS__)
 
-#ifdef __GNUG__
+#if defined __GNUG__ || defined __clang__
 #   pragma GCC diagnostic pop
 #endif
