@@ -36,7 +36,10 @@
 #include <cr/StringView.h>
 #include <benchmark/benchmark.h>
 #ifdef __linux__
+#include <cstdio>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace floormat {
@@ -190,9 +193,9 @@ void slab_replayer<Resource>::deallocate(void* p, const replay_event& e) noexcep
 }
 
 template<typename Replayer>
-void replay_events(Replayer& h, const replay_trace& t, void** slots)
+void replay_events(Replayer& h, ArrayView<const replay_event> events, void** slots)
 {
-    for (const replay_event& e : t.events)
+    for (const replay_event& e : events)
         switch (e.op)
         {
         case replay_op::new_object:
@@ -210,6 +213,31 @@ void replay_events(Replayer& h, const replay_trace& t, void** slots)
         }
 }
 
+#ifdef __linux__
+struct resident_bytes { double rss, rss_less_lazy_free; };
+
+// LazyFree counts pages marked MADV_FREE and not written since, which Rss includes.
+resident_bytes read_resident_bytes()
+{
+    const int fd = open("/proc/self/smaps_rollup", O_RDONLY | O_CLOEXEC);
+    fm_assert(fd != -1);
+    char buf[4096];
+    usize len = 0;
+    for (ssize_t n; len < sizeof buf - 1 && (n = read(fd, buf + len, sizeof buf - 1 - len)) > 0;)
+        len += (usize)n;
+    close(fd);
+    buf[len] = '\0';
+    const char* const rss = std::strstr(buf, "\nRss:");
+    const char* const lazy_free = std::strstr(buf, "\nLazyFree:");
+    unsigned long long rss_kib = 0, lazy_free_kib = 0;
+    fm_assert(rss && lazy_free && std::sscanf(rss, "\nRss: %llu", &rss_kib) == 1 &&
+              std::sscanf(lazy_free, "\nLazyFree: %llu", &lazy_free_kib) == 1);
+    return {(double)rss_kib * 1024, (double)(rss_kib - lazy_free_kib) * 1024};
+}
+#endif
+
+template<typename Replayer> constexpr bool is_slab_replayer = requires (const Replayer& h) { h.r.arena(); };
+
 template<typename Replayer>
 void Slab_ReplayTrace(benchmark::State& state, const char* workload)
 {
@@ -221,12 +249,57 @@ void Slab_ReplayTrace(benchmark::State& state, const char* workload)
     else
     {
         Array<void*> slots{ValueInit, t->num_slots};
+#ifdef __linux__
+        const resident_bytes before_replayer = read_resident_bytes();
+#endif
         Replayer h;
+        // Untimed, so the timed replays measure a heap in its steady state.
+        replay_events(h, t->events, slots.data());
+        u64 num_passes_before = 0, num_extents_decommitted_before = 0;
+        if constexpr (is_slab_replayer<Replayer>)
+        {
+            num_passes_before = h.r.arena().num_automatic_decommit_passes;
+            num_extents_decommitted_before = h.r.arena().num_extents_decommitted;
+        }
         for (auto _ : state)
         {
-            replay_events(h, *t, slots.data());
+            replay_events(h, t->events, slots.data());
             benchmark::ClobberMemory();
         }
+        double num_passes = 0, num_extents_decommitted = 0;
+        if constexpr (is_slab_replayer<Replayer>)
+        {
+            num_passes = (double)(h.r.arena().num_automatic_decommit_passes - num_passes_before);
+            num_extents_decommitted =
+                (double)(h.r.arena().num_extents_decommitted - num_extents_decommitted_before);
+        }
+        state.counters["automatic_decommit_passes"] =
+            benchmark::Counter{num_passes, benchmark::Counter::kAvgIterations};
+        state.counters["extents_decommitted"] = benchmark::Counter{num_extents_decommitted,
+                                                                    benchmark::Counter::kAvgIterations};
+#ifdef __linux__
+        constexpr usize num_samples = 64;
+        const usize num_events = t->events.size(), events_per_sample = (num_events + num_samples - 1) / num_samples;
+        double rss_sum = 0, rss_peak = 0, rss_less_lazy_free_sum = 0, rss_less_lazy_free_peak = 0;
+        usize num_samples_taken = 0;
+        for (usize i = 0; i < num_events; i += events_per_sample)
+        {
+            replay_events(h, t->events.slice(i, std::min(num_events, i + events_per_sample)), slots.data());
+            const resident_bytes b = read_resident_bytes();
+            const double rss = b.rss - before_replayer.rss;
+            const double rss_less_lazy_free = b.rss_less_lazy_free - before_replayer.rss_less_lazy_free;
+            rss_sum += rss;
+            rss_peak = std::max(rss_peak, rss);
+            rss_less_lazy_free_sum += rss_less_lazy_free;
+            rss_less_lazy_free_peak = std::max(rss_less_lazy_free_peak, rss_less_lazy_free);
+            num_samples_taken++;
+        }
+        state.counters["mean_rss_mib"] = rss_sum / (double)num_samples_taken / (1 << 20);
+        state.counters["peak_rss_mib"] = rss_peak / (1 << 20);
+        state.counters["mean_rss_less_lazy_free_mib"] =
+            rss_less_lazy_free_sum / (double)num_samples_taken / (1 << 20);
+        state.counters["peak_rss_less_lazy_free_mib"] = rss_less_lazy_free_peak / (1 << 20);
+#endif
         state.SetItemsProcessed(state.iterations() * (i64)t->events.size());
         state.counters["events"] = (double)t->events.size();
         state.counters["allocations"] = t->num_allocations;
@@ -239,13 +312,20 @@ void Slab_ReplayTrace(benchmark::State& state, const char* workload)
 
 struct trace_tag;
 
-constexpr slab::tunables trace_tunables(slab::thread_model thread_model)
+constexpr slab::tunables trace_tunables(slab::thread_model thread_model, usize freed_byte_decommit_threshold,
+                                        bool is_free_extent_decommitted_lazily)
 {
-    return {.thread_model = thread_model, .buffer_source = slab::buffer_source::slabs};
+    slab::tunables tunables = {.thread_model = thread_model, .buffer_source = slab::buffer_source::slabs};
+    tunables.freed_byte_decommit_threshold = freed_byte_decommit_threshold;
+    tunables.is_free_extent_decommitted_lazily = is_free_extent_decommitted_lazily;
+    return tunables;
 }
 
-template<slab::thread_model ThreadModel>
-using trace_resource = slab::memory_resource<trace_tag, trace_tunables(ThreadModel)>;
+template<slab::thread_model ThreadModel,
+         usize FreedByteDecommitThreshold = slab::tunables{}.freed_byte_decommit_threshold,
+         bool IsFreeExtentDecommittedLazily = slab::tunables{}.is_free_extent_decommitted_lazily>
+using trace_resource = slab::memory_resource<
+    trace_tag, trace_tunables(ThreadModel, FreedByteDecommitThreshold, IsFreeExtentDecommittedLazily)>;
 
 constexpr const char* workload_names[] = {
     "world_load_proto_31", "world_load_proto_32", "world_load_generated",
@@ -461,6 +541,28 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         benchmark::RegisterBenchmark("Slab_ReplayTrace/multi_threaded" + suffix,
                                      &Slab_ReplayTrace<slab_replayer<trace_resource<multi_threaded>>>,
                                      workload)
+            ->Unit(benchmark::kMicrosecond);
+        constexpr usize never = slab::tunables::no_automatic_decommitting;
+        benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded/automatic_decommitting:off" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, never>>>,
+                                     workload)
+            ->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded/freed_byte_decommit_threshold:8mib" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, 8 << 20>>>,
+                                     workload)
+            ->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded/freed_byte_decommit_threshold:1mib" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, 1 << 20>>>,
+                                     workload)
+            ->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded/freed_byte_decommit_threshold:0" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, 0>>>,
+                                     workload)
+            ->Unit(benchmark::kMicrosecond);
+        constexpr usize default_threshold = slab::tunables{}.freed_byte_decommit_threshold;
+        benchmark::RegisterBenchmark(
+            "Slab_ReplayTrace/single_threaded/free_extent_decommitted_lazily:off" + suffix,
+            &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, default_threshold, false>>>, workload)
             ->Unit(benchmark::kMicrosecond);
     }
     return 0;

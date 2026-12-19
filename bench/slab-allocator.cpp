@@ -131,6 +131,17 @@ template<slab::thread_model ThreadModel>
 using slab_resource_with_superpages_from_arena_base =
     slab::memory_resource<bench_tag, with_superpages_from_arena_base(ThreadModel)>;
 
+constexpr slab::tunables without_automatic_decommitting(slab::thread_model thread_model)
+{
+    slab::tunables tunables = without_guard_pages(thread_model);
+    tunables.freed_byte_decommit_threshold = slab::tunables::no_automatic_decommitting;
+    return tunables;
+}
+
+template<slab::thread_model ThreadModel>
+using slab_resource_without_automatic_decommitting =
+    slab::memory_resource<bench_tag, without_automatic_decommitting(ThreadModel)>;
+
 #ifdef _WIN32
 template<typename T>
 double share_on_superpages(const Array<T*>& objects)
@@ -1180,6 +1191,13 @@ void register_large_heap_cases(const std::string& name)
     register_random_read_cases<slab_resource_with_superpages_from_arena_base<single_threaded>>(
         "single_threaded/superpages:from_arena_base");
     register_random_read_cases<slab_resource_without_superpages<single_threaded>>("single_threaded/superpages:off");
+    using churn_resource_without_decommitting = slab_resource_without_automatic_decommitting<single_threaded>;
+    benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/single_threaded/automatic_decommitting:off/n:16",
+                                 &Slab_RandomArrayReplacement<churn_resource_without_decommitting, 16>)
+        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/single_threaded/automatic_decommitting:off/n:256",
+                                 &Slab_RandomArrayReplacement<churn_resource_without_decommitting, 256>)
+        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 4096>(
         "single_threaded/pool_per_type:off");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 262144>(
