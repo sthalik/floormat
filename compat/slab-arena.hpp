@@ -153,9 +153,13 @@ struct arena
         // In 16-byte units from base. Valid while the list's bit is set.
         u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
     } free_extent_lists;
-    // Lists of freed array extents, starting here in 16-byte units from base. A list is empty at (u32)-1, which
-    // reserve_arena_addr_range() sets. allocate_extent() coalesces the extents before growing the arena.
-    u32 first_uncoalesced_array_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
+    // Lists of freed array extents. allocate_extent() coalesces the extents before growing the arena.
+    struct {
+        // Bit j of element i is set when list j of first-level index i holds an extent.
+        u32 second_level_bitmaps[num_first_level_indexes] = {};
+        // In 16-byte units from base. Valid while the list's bit is set.
+        u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
+    } uncoalesced_array_extent_lists;
     u32 num_uncoalesced_array_extents = 0;
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;

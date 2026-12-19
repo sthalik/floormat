@@ -8,6 +8,7 @@
 #include "stl/thread.hpp"
 #include <bit>
 #include <cstring>
+#include <utility>
 #include <cr/ArrayView.h>
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
@@ -699,10 +700,12 @@ usize push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
     __asan_poison_memory_region(a.base + e.start, e.end - e.start);
 #endif
     const auto [fl, sl] = free_list_of_size(bytes / 16);
-    u32& head = a.first_uncoalesced_array_extents[fl][sl];
+    auto& lists = a.uncoalesced_array_extent_lists;
+    const u32 next = lists.second_level_bitmaps[fl] & 1u << sl ? lists.first_extents[fl][sl] : (u32)-1;
     store_into_free_extent(a.base + first_byte,
-                           uncoalesced_array_extent_header{head, (u32)(e.start / 16), (u32)(e.end / 16)});
-    head = first;
+                           uncoalesced_array_extent_header{next, (u32)(e.start / 16), (u32)(e.end / 16)});
+    lists.first_extents[fl][sl] = first;
+    lists.second_level_bitmaps[fl] |= 1u << sl;
     a.num_uncoalesced_array_extents++;
     a.uncoalesced_array_extent_bytes += e.end - e.start;
     return e.end - e.start;
@@ -716,7 +719,10 @@ constexpr u32 max_uncoalesced_array_extents_tested = 8;
 u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_unused]] u32 array_bytes)
 {
     const auto [fl, sl] = free_list_of_size(bytes / 16);
-    u32 previous = (u32)-1, current = a.first_uncoalesced_array_extents[fl][sl];
+    auto& lists = a.uncoalesced_array_extent_lists;
+    if (!(lists.second_level_bitmaps[fl] & 1u << sl))
+        return (u32)-1;
+    u32 previous = (u32)-1, current = lists.first_extents[fl][sl];
     for (u32 i = 0; i < max_uncoalesced_array_extents_tested && current != (u32)-1; i++)
     {
         const usize freed_first_byte = (usize)current * 16;
@@ -732,7 +738,11 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
         else
         {
             if (previous == (u32)-1)
-                a.first_uncoalesced_array_extents[fl][sl] = h.next;
+            {
+                lists.first_extents[fl][sl] = h.next;
+                if (h.next == (u32)-1)
+                    lists.second_level_bitmaps[fl] &= ~(1u << sl);
+            }
             else
             {
                 char* const p = a.base + (usize)previous * 16;
@@ -758,11 +768,11 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
 
 void coalesce_array_extents(arena& a)
 {
+    auto& lists = a.uncoalesced_array_extent_lists;
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
-        for (u32 sl = 0; sl < arena::num_free_lists_per_first_level_index; sl++)
+        for (u32 bits = std::exchange(lists.second_level_bitmaps[fl], 0u); bits; bits &= bits - 1)
         {
-            u32 first = a.first_uncoalesced_array_extents[fl][sl];
-            a.first_uncoalesced_array_extents[fl][sl] = (u32)-1;
+            u32 first = lists.first_extents[fl][(u32)std::countr_zero(bits)];
             while (first != (u32)-1)
             {
                 const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + (usize)first * 16);
@@ -1264,9 +1274,6 @@ void reserve_arena_addr_range(arena& a)
                 a.pagemap_memory.data() + pagemap_bytes + bitmap_bytes, bitmap_bytes / sizeof(u64));
 #endif
         }
-        for (auto& lists : a.first_uncoalesced_array_extents)
-            for (u32& first : lists)
-                first = (u32)-1;
         atomic_store(&a.reservation_state, 2u, memory_order::release);
     }
 }
