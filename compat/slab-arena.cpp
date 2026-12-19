@@ -859,8 +859,18 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
         const u32 first = (u32)(round_up(start - a.bytes_until_superpages, superpage_bytes)
                                  / superpage_bytes);
         const u32 last = (u32)((end - a.bytes_until_superpages) / superpage_bytes);
+        u32 first_superpage_in_run = last;
+        const auto decommit_run_lazily = [&](u32 end_superpage) {
+            if (first_superpage_in_run < end_superpage)
+                a.memory.decommit_lazily(base_offset + a.bytes_until_superpages
+                                         + (usize)first_superpage_in_run * superpage_bytes,
+                                         (usize)(end_superpage - first_superpage_in_run) * superpage_bytes);
+            first_superpage_in_run = last;
+        };
         for (u32 i = first; i < last; i++)
-            if (is_superpage_committed(a, i))
+            if (!is_superpage_committed(a, i))
+                decommit_run_lazily(i);
+            else
             {
                 char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
                 const u64 bit = u64{1} << (i % 64);
@@ -874,9 +884,15 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
                 if (is_lazy && !is_large_page)
                 {
                     // Its bit stays set, since it needn't be committed again.
-                    a.memory.decommit_lazily((usize)(p - a.memory.data()), superpage_bytes);
+                    if (first_superpage_in_run == last)
+                        first_superpage_in_run = i;
+#ifdef _WIN32
+                    // Superpages are separate allocations, and MEM_RESET isn't documented to span allocations.
+                    decommit_run_lazily(i + 1);
+#endif
                     continue;
                 }
+                decommit_run_lazily(i);
 #ifdef _WIN32
                 if (!VirtualFree(p, superpage_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
                     abort_with_win32_error("decommit superpage", superpage_bytes);
@@ -889,6 +905,7 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
                 fm_assert(old_word & bit);
                 has_decommitted_pages = true;
             }
+        decommit_run_lazily(last);
     }
 #if !defined _WIN32 && fm_ASAN
     __asan_poison_memory_region(a.base + begin, end - begin);
