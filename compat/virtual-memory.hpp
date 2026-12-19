@@ -11,6 +11,8 @@ class virtual_memory
     usize _size = 0;
 
 public:
+    struct page_range { usize offset, bytes; };
+
     constexpr virtual_memory() noexcept = default;
     // Takes ownership of bytes reserved at data. On Windows the destructor releases only the allocation at data.
     explicit virtual_memory(char* data, usize bytes) noexcept;
@@ -29,6 +31,8 @@ public:
     // Like decommit(), but when is_lazy_decommit_supported() the system frees the pages only when it needs memory.
     // They stay accessible, and until a page is written it holds zeros or its old bytes.
     void decommit_lazily(usize offset, usize bytes);
+    // Decommits each range like decommit_lazily(offset, bytes), in one system call where the system allows.
+    void decommit_lazily(ArrayView<const page_range> ranges);
     static bool is_lazy_decommit_supported();
     // The new mapping has none of the old one's madvise() advice.
     static bool is_mapping_replaced_by_decommit();
