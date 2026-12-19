@@ -724,7 +724,8 @@ void Slab_VectorPushBack(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * N);
 }
 
-template<typename Resource, u32 N>
+// With IsSizeHidden the compiler can't see N, so allocation takes the path for sizes known only at run time.
+template<typename Resource, u32 N, bool IsSizeHidden>
 void Slab_ShortLivedVector(benchmark::State& state)
 {
     using allocator = slab::std_allocator<u64, Resource>;
@@ -732,8 +733,26 @@ void Slab_ShortLivedVector(benchmark::State& state)
     std::vector<u64, allocator>(N, allocator{&r});
     for (auto _ : state)
     {
-        std::vector<u64, allocator> v(N, allocator{&r});
+        u32 n = N;
+        if constexpr (IsSizeHidden)
+            benchmark::DoNotOptimize(n);
+        std::vector<u64, allocator> v(n, allocator{&r});
         benchmark::DoNotOptimize(v.data());
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+template<typename Resource, u32 N>
+void Slab_ShortLivedArray(benchmark::State& state)
+{
+    constexpr usize bytes = N * sizeof(u64);
+    Resource r;
+    r.template deallocate_array<alignof(u64)>(r.template allocate_array<alignof(u64)>(bytes), bytes);
+    for (auto _ : state)
+    {
+        void* p = r.template allocate_array<alignof(u64)>(bytes);
+        benchmark::DoNotOptimize(p);
+        r.template deallocate_array<alignof(u64)>(p, bytes);
     }
     state.SetItemsProcessed(state.iterations());
 }
@@ -913,14 +932,21 @@ void register_vector_push_back_cases(const std::string& name)
 template<typename Resource>
 void register_short_lived_vector_cases(const std::string& name)
 {
-    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:8", &Slab_ShortLivedVector<Resource, 8>);
-    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:64", &Slab_ShortLivedVector<Resource, 64>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:8", &Slab_ShortLivedVector<Resource, 8, false>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:64",
+                                 &Slab_ShortLivedVector<Resource, 64, false>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:8/size:hidden",
+                                 &Slab_ShortLivedVector<Resource, 8, true>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:64/size:hidden",
+                                 &Slab_ShortLivedVector<Resource, 64, true>);
     benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:524288",
-                                 &Slab_ShortLivedVector<Resource, 524288>)
+                                 &Slab_ShortLivedVector<Resource, 524288, false>)
         ->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:2097152",
-                                 &Slab_ShortLivedVector<Resource, 2097152>)
+                                 &Slab_ShortLivedVector<Resource, 2097152, false>)
         ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:8", &Slab_ShortLivedArray<Resource, 8>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:64", &Slab_ShortLivedArray<Resource, 64>);
 }
 
 template<typename Resource>
