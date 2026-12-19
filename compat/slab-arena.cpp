@@ -181,13 +181,20 @@ struct free_extent_state
     bool has_lazily_decommitted_pages = false;
 };
 
-// The first 16 bytes of a free extent, whose last 16 hold its start. Offsets and sizes are in 16-byte units.
+// The first 16 bytes of a free extent. Offsets and sizes are in 16-byte units.
 struct free_extent_header
 {
     u32 size, prev, next;
     free_extent_state state;
 };
 static_assert(sizeof(free_extent_header) == 16);
+
+// The last 16 bytes of a free extent. Offsets are in 16-byte units. arena::decommit_worklist_head's list
+// links extents by their ends, since an end locates the footer holding the links.
+struct free_extent_footer
+{
+    u32 start, prev_end, next_end;
+};
 
 // In bytes from the arena's base.
 struct extent_bounds
@@ -361,6 +368,68 @@ void store_free_extent_header(arena& a, u32 start, const free_extent_header& h)
     store_into_free_extent(a.base + (usize)start * 16, h);
 }
 
+free_extent_footer load_free_extent_footer(const arena& a, u32 end)
+{
+    return load_from_free_extent<free_extent_footer>(a.base + (usize)end * 16 - 16);
+}
+
+void store_free_extent_footer(arena& a, u32 end, const free_extent_footer& f)
+{
+    store_into_free_extent(a.base + (usize)end * 16 - 16, f);
+}
+
+// end is in bytes.
+bool is_free_extent_kept_committed(const arena& a, usize end)
+{
+    return a.is_free_superpage_kept_committed && a.bytes_until_superpages != no_superpages &&
+           end > a.bytes_until_superpages;
+}
+
+// Returns whether automatic decommitting visits the free extent [start, end), in 16-byte units, with this state.
+bool is_on_decommit_worklist(const arena& a, u32 start, u32 end, free_extent_state state)
+{
+    return a.freed_byte_decommit_threshold != tunables::no_automatic_decommitting &&
+           (state.is_freed_since_decommitting ||
+            state.has_committed_pages && (u64)(end - start) * 16 >= a.min_decommitted_extent_bytes &&
+            !is_free_extent_kept_committed(a, (usize)end * 16));
+}
+
+void push_onto_decommit_worklist(arena& a, u32 start, u32 end)
+{
+    const u32 next_end = a.decommit_worklist_head;
+    store_free_extent_footer(a, end, {start, no_free_extent, next_end});
+    if (next_end != no_free_extent)
+    {
+        free_extent_footer next = load_free_extent_footer(a, next_end);
+        next.prev_end = end;
+        store_free_extent_footer(a, next_end, next);
+    }
+    a.decommit_worklist_head = end;
+}
+
+void remove_from_decommit_worklist(arena& a, u32 end)
+{
+    const free_extent_footer f = load_free_extent_footer(a, end);
+    if (f.prev_end != no_free_extent)
+    {
+        free_extent_footer prev = load_free_extent_footer(a, f.prev_end);
+        fm_debug3_assert(prev.next_end == end);
+        prev.next_end = f.next_end;
+        store_free_extent_footer(a, f.prev_end, prev);
+    }
+    else
+    {
+        fm_debug3_assert(a.decommit_worklist_head == end);
+        a.decommit_worklist_head = f.next_end;
+    }
+    if (f.next_end != no_free_extent)
+    {
+        free_extent_footer next = load_free_extent_footer(a, f.next_end);
+        next.prev_end = f.prev_end;
+        store_free_extent_footer(a, f.next_end, next);
+    }
+}
+
 // The bounds are in 16-byte units.
 void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state = {})
 {
@@ -368,7 +437,10 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
     const bool is_list_empty = !(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl);
     const u32 next = is_list_empty ? no_free_extent : a.free_extent_lists.first_extents[fl][sl];
     store_free_extent_header(a, start, {end - start, no_free_extent, next, state});
-    store_into_free_extent(a.base + (usize)end * 16 - 16, start);
+    if (is_on_decommit_worklist(a, start, end, state))
+        push_onto_decommit_worklist(a, start, end);
+    else
+        store_into_free_extent(a.base + (usize)end * 16 - 16, start);
     if (next != no_free_extent)
     {
         free_extent_header h = load_free_extent_header(a, next);
@@ -384,6 +456,8 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
 void remove_from_free_list(arena& a, u32 start)
 {
     const free_extent_header h = load_free_extent_header(a, start);
+    if (is_on_decommit_worklist(a, start, start + h.size, h.state))
+        remove_from_decommit_worklist(a, start + h.size);
     a.free_extent_bytes -= (u64)h.size * 16;
     const auto [fl, sl] = free_list_of_size(h.size);
     if (h.prev != no_free_extent)
@@ -811,6 +885,35 @@ bool has_decommittable_page(const arena& a, usize begin, usize end)
     }
 }
 
+#ifndef FM_NO_DEBUG3
+void assert_decommit_worklist_matches_free_lists(const arena& a)
+{
+    u32 num_on_decommit_worklist = 0;
+    for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
+        for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
+            for (u32 start = a.free_extent_lists.first_extents[fl][(u32)std::countr_zero(lists)];
+                 start != no_free_extent; )
+            {
+                const auto h = load_free_extent_header(a, start);
+                num_on_decommit_worklist += is_on_decommit_worklist(a, start, start + h.size, h.state);
+                start = h.next;
+            }
+    u32 num_linked = 0;
+    for (u32 end = a.decommit_worklist_head, prev_end = no_free_extent; end != no_free_extent; num_linked++)
+    {
+        const auto f = load_free_extent_footer(a, end);
+        const auto h = load_free_extent_header(a, f.start);
+        const u32 unit = (u32)(((usize)f.start * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+        fm_assert(num_linked < num_on_decommit_worklist && f.prev_end == prev_end && f.start + h.size == end);
+        fm_assert(is_on_decommit_worklist(a, f.start, end, h.state) &&
+                  slab_index(load_pagemap_entry(a, unit)) == arena::free_extent_marker);
+        prev_end = end;
+        end = f.next_end;
+    }
+    fm_assert(num_linked == num_on_decommit_worklist);
+}
+#endif
+
 // Without is_forced, decommits lazily and skips recently freed extents and those under
 // min_decommitted_extent_bytes. The caller holds the lock, which is released during the system calls.
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
@@ -820,47 +923,58 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     const bool is_lazy = !is_forced && a.is_free_extent_decommitted_lazily &&
                          virtual_memory::is_lazy_decommit_supported();
     u32 first_unlisted = no_free_extent;
-    for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
-        for (u32 sl = 0; sl < arena::num_free_lists_per_first_level_index; sl++)
+    const auto visit_free_extent = [&](u32 first, free_extent_header h) {
+        const u32 end_offset = first + h.size;
+        const usize start = (usize)first * 16, end = (usize)end_offset * 16;
+        const bool was_on_decommit_worklist = is_on_decommit_worklist(a, first, end_offset, h.state);
+        if (h.state.is_freed_since_decommitting && !is_forced)
         {
-            if (!(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl))
-                continue;
-            u32 first = a.free_extent_lists.first_extents[fl][sl];
-            while (first != no_free_extent)
+            h.state.is_freed_since_decommitting = false;
+            store_free_extent_header(a, first, h);
+            if (!is_on_decommit_worklist(a, first, end_offset, h.state))
+                remove_from_decommit_worklist(a, end_offset);
+        }
+        else if ((h.state.has_committed_pages || is_forced && h.state.has_lazily_decommitted_pages) &&
+                 (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes &&
+                               !is_free_extent_kept_committed(a, end)))
+        {
+            if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) / page * page))
             {
-                auto h = load_free_extent_header(a, first);
-                const u32 next = h.next;
-                const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-                const bool is_kept_committed = a.is_free_superpage_kept_committed &&
-                                               a.bytes_until_superpages != no_superpages &&
-                                               end > a.bytes_until_superpages;
-                if (h.state.is_freed_since_decommitting && !is_forced)
-                {
-                    h.state.is_freed_since_decommitting = false;
-                    store_free_extent_header(a, first, h);
-                }
-                else if ((h.state.has_committed_pages || is_forced && h.state.has_lazily_decommitted_pages) &&
-                         (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes && !is_kept_committed))
-                {
-                    if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) / page * page))
-                    {
-                        remove_from_free_list(a, first);
-                        mark_unlisted_free_extent(a, start, end, arena::extent_decommit_marker);
-                        h.next = first_unlisted;
-                        first_unlisted = first;
-                        a.num_extents_decommitted++;
-                        a.num_extents_being_decommitted_automatically += !is_forced;
-                    }
-                    else
-                    {
-                        h.state.has_committed_pages = false;
-                        h.state.is_freed_since_decommitting = false;
-                        h.state.has_lazily_decommitted_pages = false;
-                    }
-                    store_free_extent_header(a, first, h);
-                }
-                first = next;
+                remove_from_free_list(a, first);
+                mark_unlisted_free_extent(a, start, end, arena::extent_decommit_marker);
+                h.next = first_unlisted;
+                first_unlisted = first;
+                a.num_extents_decommitted++;
+                a.num_extents_being_decommitted_automatically += !is_forced;
             }
+            else
+            {
+                h.state.has_committed_pages = false;
+                h.state.is_freed_since_decommitting = false;
+                h.state.has_lazily_decommitted_pages = false;
+                if (was_on_decommit_worklist)
+                    remove_from_decommit_worklist(a, end_offset);
+            }
+            store_free_extent_header(a, first, h);
+        }
+    };
+    if (is_forced)
+        for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
+            for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
+                for (u32 first = a.free_extent_lists.first_extents[fl][(u32)std::countr_zero(lists)];
+                     first != no_free_extent; )
+                {
+                    const auto h = load_free_extent_header(a, first);
+                    const u32 next = h.next;
+                    visit_free_extent(first, h);
+                    first = next;
+                }
+    else
+        for (u32 end_offset = a.decommit_worklist_head; end_offset != no_free_extent; )
+        {
+            const free_extent_footer f = load_free_extent_footer(a, end_offset);
+            end_offset = f.next_end;
+            visit_free_extent(f.start, load_free_extent_header(a, f.start));
         }
     a.net_bytes_freed_since_decommitting = 0;
     if (first_unlisted == no_free_extent)
@@ -900,7 +1014,12 @@ void maybe_decommit_free_extents(arena& a)
     if (a.net_bytes_freed_since_decommitting >= a.freed_byte_decommit_threshold &&
         a.freed_byte_decommit_threshold != tunables::no_automatic_decommitting &&
         a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= a.freed_byte_decommit_threshold)
+    {
         decommit_extents_on_free_lists(a, false);
+#ifndef FM_NO_DEBUG3
+        assert_decommit_worklist_matches_free_lists(a);
+#endif
+    }
 }
 
 // Retries are bounded by the extents allocated when the caller last took the lock,
@@ -1367,6 +1486,9 @@ void release_unused_memory(arena& a)
         lock_arena(a);
     }
     decommit_extents_on_free_lists(a, true);
+#ifndef FM_NO_DEBUG3
+    assert_decommit_worklist_matches_free_lists(a);
+#endif
     unlock_arena(a);
 }
 

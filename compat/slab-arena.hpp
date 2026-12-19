@@ -140,6 +140,9 @@ struct arena
     // Free extents on no list while a thread commits or decommits pages without the lock.
     u32 num_unlisted_free_extents = 0;
     u32 num_extents_being_decommitted_automatically = 0;
+    // In 16-byte units, the end of the first free extent automatic decommitting visits, or (u32)-1. It visits
+    // those freed since it last ran, and those it may decommit.
+    u32 decommit_worklist_head = (u32)-1;
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
