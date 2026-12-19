@@ -786,6 +786,8 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
 {
     constexpr u32 num_replacements_per_iteration = 64, num_iterations_before_repeat = 16;
     constexpr u32 num_replacements = num_iterations_before_repeat * num_replacements_per_iteration;
+    // Both allocators take thousands of iterations to reach a steady time per iteration.
+    constexpr u32 num_warmup_iterations = 192 * num_iterations_before_repeat;
     Resource r;
     std::mt19937_64 rng{0x9e3779b97f4a7c15};
     Array<void*> arrays = mapped_array<void*>(N);
@@ -813,7 +815,8 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
         }
         first = (first + num_replacements_per_iteration) % num_replacements;
     };
-    replace_arrays();
+    for (u32 i = 0; i < num_warmup_iterations; i++)
+        replace_arrays();
     for (auto _ : state)
         replace_arrays();
     u64 live_array_bytes = 0;
@@ -823,8 +826,11 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
         deallocate_array(r, arrays[i], array_bytes[i]);
     }
     state.counters["live_array_mib"] = (double)live_array_bytes / (1 << 20);
+    // The CSV header lists only the first row's counters, so new_delete rows report 0.
     if constexpr (has_arena<Resource>)
         state.counters["bump_offset_mib"] = (double)r.arena().bump_offset * 16 / (1 << 20);
+    else
+        state.counters["bump_offset_mib"] = 0;
     state.SetItemsProcessed(state.iterations() * num_replacements_per_iteration);
 }
 
@@ -952,12 +958,13 @@ void register_short_lived_vector_cases(const std::string& name)
 template<typename Resource>
 void register_array_extent_cases(const std::string& name)
 {
+    // Each call repeats the warm-up, so a fixed count avoids the calls that pick one to fill min_time.
     benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:16",
                                  &Slab_RandomArrayReplacement<Resource, 16>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:256",
                                  &Slab_RandomArrayReplacement<Resource, 256>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0",
                                  &Slab_ArraysInFragmentedHeap<Resource, 0>)
         ->Unit(benchmark::kMicrosecond);
