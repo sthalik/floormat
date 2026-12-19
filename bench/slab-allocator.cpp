@@ -877,6 +877,53 @@ void Slab_ArraysInFragmentedHeap(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * num_large_arrays);
 }
 
+// glibc raises its mmap and trim thresholds on freeing an mmapped chunk larger than the mmap threshold.
+// Running each large-array workload once first gives every new_delete row the thresholds they all reach.
+void warm_up_new_delete(const benchmark::State&)
+{
+    static bool is_done = false;
+    if (!is_done)
+    {
+        is_done = true;
+        using allocator = slab::std_allocator<u64, new_delete_resource>;
+        new_delete_resource r;
+        {
+            std::vector<u64, allocator> v{allocator{&r}};
+            for (u32 i = 0; i < 1048576; i++)
+                v.push_back(i);
+            benchmark::DoNotOptimize(v.data());
+        }
+        benchmark::DoNotOptimize(std::vector<u64, allocator>(2097152, allocator{&r}).data());
+        // Draws sizes from Slab_RandomArrayReplacement<n>'s seed in its order, so they match the sizes it allocates.
+        for (const u32 n : {16u, 256u})
+        {
+            std::mt19937_64 rng{0x9e3779b97f4a7c15};
+            void* arrays[256];
+            u32 array_bytes[256];
+            for (u32 i = 0; i < n; i++)
+            {
+                array_bytes[i] = random_array_extent_bytes(rng);
+                arrays[i] = allocate_array(r, array_bytes[i]);
+            }
+            for (u32 i = 0; i < 1024; i++)
+            {
+                const u32 k = std::uniform_int_distribution<u32>{0, n - 1}(rng);
+                deallocate_array(r, arrays[k], array_bytes[k]);
+                array_bytes[k] = random_array_extent_bytes(rng);
+                arrays[k] = allocate_array(r, array_bytes[k]);
+            }
+            for (u32 i = 0; i < n; i++)
+                deallocate_array(r, arrays[i], array_bytes[i]);
+        }
+        constexpr u32 large_array_bytes = 1 << 20;
+        void* large_arrays[slab::tunables{}.freed_byte_decommit_threshold / large_array_bytes];
+        for (void*& p : large_arrays)
+            p = allocate_array(r, large_array_bytes);
+        for (void* p : large_arrays)
+            deallocate_array(r, p, large_array_bytes);
+    }
+}
+
 template<typename Resource, u32 N>
 void register_read_cases_with_n(const std::string& name)
 {
@@ -937,12 +984,12 @@ template<typename Resource>
 void register_vector_push_back_cases(const std::string& name)
 {
     benchmark::RegisterBenchmark("Slab_VectorPushBack/" + name + "/n:100000", &Slab_VectorPushBack<Resource, 100000>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_VectorPushBack/" + name + "/n:262144", &Slab_VectorPushBack<Resource, 262144>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_VectorPushBack/" + name + "/n:1048576",
                                  &Slab_VectorPushBack<Resource, 1048576>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
 }
 
 template<typename Resource>
@@ -957,10 +1004,10 @@ void register_short_lived_vector_cases(const std::string& name)
                                  &Slab_ShortLivedVector<Resource, 64, true>);
     benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:524288",
                                  &Slab_ShortLivedVector<Resource, 524288, false>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ShortLivedVector/" + name + "/n:2097152",
                                  &Slab_ShortLivedVector<Resource, 2097152, false>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:8", &Slab_ShortLivedArray<Resource, 8>);
     benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:64", &Slab_ShortLivedArray<Resource, 64>);
 }
@@ -971,21 +1018,21 @@ void register_array_extent_cases(const std::string& name)
     // Each call repeats the warm-up, so a fixed count avoids the calls that pick one to fill min_time.
     benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:16",
                                  &Slab_RandomArrayReplacement<Resource, 16>)
-        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Iterations(1024)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:256",
                                  &Slab_RandomArrayReplacement<Resource, 256>)
-        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Iterations(1024)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0",
                                  &Slab_ArraysInFragmentedHeap<Resource, 0>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:2000",
                                  &Slab_ArraysInFragmentedHeap<Resource, 2000>)
-        ->Unit(benchmark::kMicrosecond);
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     // 40000 arrays of 40 KiB fill a 32-bit arena.
     if constexpr (sizeof(void*) > 4)
         benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:20000",
                                      &Slab_ArraysInFragmentedHeap<Resource, 20000>)
-            ->Unit(benchmark::kMicrosecond);
+            ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
 }
 
 template<typename Resource>
