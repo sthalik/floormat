@@ -394,6 +394,7 @@ class memory_resource final
 
     static constexpr u32 first_size_class_index(u32 alignment_shift);
     static constexpr u32 pool_pointers_per_page = 4096 / (u32)sizeof(void*);
+    static constexpr u32 num_pool_pointer_copies = 32;
 
     pool_type* find_pool(u32 index) const noexcept;
     // Returns find_pool(index) for an index below num_pool_pointers_committed_at_reservation.
@@ -428,6 +429,9 @@ class memory_resource final
     // A pool_type* per size_class_index(), then one per pool_per_type_index value, or null_pool_pointers
     // before the first pool's creation. Each is null before its pool's creation, once its page is committed.
     void* _pools = detail::null_pool_pointers<num_pool_pointers_committed_at_reservation>;
+    // The first entries of _pools, for size classes up to 512 bytes, which find_size_class_pool() reads from here
+    // with one load.
+    void* _pool_pointer_copies[num_pool_pointer_copies] = {};
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
     // Bit i is set when page i of _pool_pointer_memory is committed.

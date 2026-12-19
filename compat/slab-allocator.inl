@@ -400,7 +400,14 @@ template<typename Tag, tunables Tunables>
     -> pool_type*
 {
     fm_debug3_assert(index < num_pool_pointers_committed_at_reservation);
-    if constexpr (is_multi_threaded)
+    if (index < num_pool_pointer_copies)
+    {
+        if constexpr (is_multi_threaded)
+            return static_cast<pool_type*>(atomic_load(&_pool_pointer_copies[index], memory_order::acquire));
+        else
+            return static_cast<pool_type*>(_pool_pointer_copies[index]);
+    }
+    else if constexpr (is_multi_threaded)
     {
         void** const table = static_cast<void**>(atomic_load(&_pools, memory_order::acquire));
         return static_cast<pool_type*>(atomic_load(table + index, memory_order::acquire));
@@ -605,6 +612,13 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             atomic_store(&table[index], pool, memory_order::release);
         else
             table[index] = pool;
+        if (index < num_pool_pointer_copies)
+        {
+            if constexpr (is_multi_threaded)
+                atomic_store(&_pool_pointer_copies[index], pool, memory_order::release);
+            else
+                _pool_pointer_copies[index] = pool;
+        }
     }
     if constexpr (is_multi_threaded)
         atomic_store(&_is_pool_creation_in_progress, 0u, memory_order::release);
