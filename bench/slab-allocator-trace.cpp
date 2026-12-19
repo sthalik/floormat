@@ -250,6 +250,10 @@ using trace_resource = slab::memory_resource<trace_tag, trace_tunables(ThreadMod
 constexpr const char* workload_names[] = {
     "world_load_proto_31", "world_load_proto_32", "world_load_generated",
     "world_save_proto_32", "world_save_generated", "json_atlas_defs",
+    // contrib/memory-replay-to-alloc-trace.py writes these from AOSP's memory_replay traces.
+    "android_angry_birds2", "android_candy_crush_saga", "android_pubg", "android_camera", "android_gmail",
+    "android_maps", "android_photos", "android_youtube", "android_surfaceflinger", "android_system_server",
+    "android_systemui",
 };
 
 #ifdef __linux__
