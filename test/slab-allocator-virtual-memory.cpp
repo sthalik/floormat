@@ -3,6 +3,7 @@
 #include "slab-allocator-tests.hpp"
 #include "compat/superpage.hpp"
 #include "compat/virtual-memory.hpp"
+#include "random/random.hpp"
 #include <utility>
 #include <cr/Array.h>
 #ifdef _WIN32
@@ -1281,6 +1282,44 @@ void test_slabs_given_back_by_merge_decommitted()
     fm_assert(r.arena().num_extents_decommitted > 0);
 }
 
+struct tag_random_arrays_with_frequent_automatic_decommitting;
+
+// The arena checks its decommit worklist after each pass, in Debug3 builds only.
+template<slab::thread_model Model, u32 BytesUntilSuperpages, bool IsFreeSuperpageKeptCommitted>
+void test_random_arrays_with_frequent_automatic_decommitting()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 512 << 20,
+                                      .max_array_extent_bytes = 4 << 20,
+                                      .bytes_until_superpages = BytesUntilSuperpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .freed_byte_decommit_threshold = 1 << 20,
+                                      .is_free_superpage_kept_committed = IsFreeSuperpageKeptCommitted};
+    using R = slab::memory_resource<tag_random_arrays_with_frequent_automatic_decommitting, tunables>;
+    constexpr u32 num_arrays = 64, num_replacements = 2048, min_bytes = 33 << 10, max_bytes = 2 << 20;
+    R r;
+    Random::splitmix64 rng;
+    const auto random_bytes = [&] { return min_bytes + (u32)(next(rng) % (max_bytes - min_bytes)) / 16 * 16; };
+    char* arrays[num_arrays];
+    u32 bytes[num_arrays];
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        bytes[i] = random_bytes();
+        arrays[i] = static_cast<char*>(r.template allocate_array<16>(bytes[i]));
+    }
+    for (u32 k = 0; k < num_replacements; k++)
+    {
+        const u32 i = (u32)(next(rng) % num_arrays);
+        r.template deallocate_array<16>(arrays[i], bytes[i]);
+        bytes[i] = random_bytes();
+        arrays[i] = static_cast<char*>(r.template allocate_array<16>(bytes[i]));
+    }
+    fm_assert(r.arena().num_extents_decommitted > 0);
+    r.release_unused_memory();
+    for (u32 i = 0; i < num_arrays; i++)
+        r.template deallocate_array<16>(arrays[i], bytes[i]);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
 struct tag_small_reservation_with_superpages;
 
 template<u32 BytesUntilSuperpages>
@@ -1378,6 +1417,9 @@ void run_slab_allocator_virtual_memory_tests()
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();
+    test_random_arrays_with_frequent_automatic_decommitting<single_threaded, slab::tunables::no_superpages, false>();
+    test_random_arrays_with_frequent_automatic_decommitting<multi_threaded, 1 << 20, false>();
+    test_random_arrays_with_frequent_automatic_decommitting<single_threaded, 1 << 20, true>();
     test_arrays_above_largest_slab();
 }
 
