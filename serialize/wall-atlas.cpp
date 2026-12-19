@@ -208,7 +208,7 @@ Group read_group_metadata(const nlohmann_json& jgroup)
     if (jgroup.contains("pixel-size"))
         val.pixel_size = jgroup["pixel-size"];
     if (jgroup.contains("mirrored"))
-        val.mirrored = !!jgroup["mirrored"];
+        val.mirrored = jgroup["mirrored"];
     if (jgroup.contains("from-rotation") && !jgroup["from-rotation"].is_null())
         val.from_rotation = direction_index_from_name(jgroup["from-rotation"]);
 

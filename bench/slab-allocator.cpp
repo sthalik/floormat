@@ -90,17 +90,12 @@ constexpr slab::tunables without_guard_pages(slab::thread_model thread_model)
     return {.thread_model = thread_model, .buffer_source = slab::buffer_source::slabs};
 }
 
-constexpr slab::tunables without_guard_pages_or_superpages(slab::thread_model thread_model)
-{
-    return {.bytes_until_superpages = slab::tunables::no_superpages, .thread_model = thread_model,
-            .buffer_source = slab::buffer_source::slabs};
-}
-
 template<slab::thread_model ThreadModel>
 using slab_resource = slab::memory_resource<bench_tag, without_guard_pages(ThreadModel)>;
 template<slab::thread_model ThreadModel>
-using slab_resource_without_superpages =
-    slab::memory_resource<bench_tag, without_guard_pages_or_superpages(ThreadModel)>;
+using slab_resource_without_superpages = slab::memory_resource<bench_tag, slab::tunables{
+    .bytes_until_superpages = slab::tunables::no_superpages, .thread_model = ThreadModel,
+    .buffer_source = slab::buffer_source::slabs}>;
 
 constexpr slab::tunables with_arrays_mapped_above_largest_slab(slab::thread_model thread_model)
 {

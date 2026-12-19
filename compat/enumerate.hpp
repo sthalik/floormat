@@ -10,7 +10,7 @@ template<typename V>
 concept indexed = sized_range<V> && random_access_range<V>;
 
 // x86 addresses begin[index] in one instruction for element sizes 1, 2, 4 and 8. For other sizes the iterator
-// advances as well, because MSVC would compute index * size at every access.
+// advances as well.
 template<typename V, usize Size = sizeof(*detail::range::declval<iterator_t<V>&>())>
 constexpr bool scaled_index = indexed<V> && (Size == 1 || Size == 2 || Size == 4 || Size == 8);
 
@@ -191,7 +191,7 @@ template<typename V>
 constexpr bool iterator<V>::operator==(const end_type<V>& end) const noexcept
 {
     if constexpr (ends_on_index<V>)
-        return _e._index >= end.size;
+        return _e._index == end.size;
     else
         return _e._it == end;
 }
