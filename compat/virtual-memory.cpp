@@ -1,6 +1,8 @@
 #include "virtual-memory.hpp"
+#include "array-size.hpp"
 #include "assert.hpp"
 #include "strerror.hpp"
+#include <cr/ArrayView.h>
 #include <cr/StringView.h>
 #include <utility>
 
@@ -16,7 +18,12 @@
 #ifdef __linux__
 #include <cstdio>
 #include <fcntl.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/utsname.h>
+#if __has_include(<sys/pidfd.h>)
+#include <sys/pidfd.h>
+#endif
 #elifdef __FreeBSD__
 #include <sys/sysctl.h>
 #endif
@@ -80,6 +87,26 @@ constexpr unsigned min_linux_version[] = {4, fm_TSAN ? 17u : 5u};
                  min_linux_version[0], min_linux_version[1]);
     return true;
 }();
+
+#if defined SYS_process_madvise && defined PIDFD_SELF
+// process_madvise() takes any advice for the calling process from Linux 6.13, and PIDFD_SELF from 6.15.
+bool is_process_madvise_on_self_supported()
+{
+    static const bool ret = [] {
+        const usize page = virtual_memory::page_size();
+        void* const p = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED)
+            abort_with_os_error("map", page);
+        iovec iov{p, page};
+        const bool is_supported =
+            syscall(SYS_process_madvise, PIDFD_SELF, &iov, (usize)1, MADV_FREE, 0u) == (long)page;
+        if (munmap(p, page) != 0)
+            abort_with_os_error("unmap", page);
+        return is_supported;
+    }();
+    return ret;
+}
+#endif
 #elifdef __FreeBSD__
 // Bit 0 of vm.overcommit makes allocations fail once reserved swap exceeds swap_total.
 bool is_swap_reservation_enforced()
@@ -228,6 +255,47 @@ void virtual_memory::decommit_lazily(usize offset, usize bytes)
         if (bytes > 0 && madvise(_data + offset, bytes, MADV_FREE) != 0)
             abort_with_os_error("lazy decommit", bytes);
 #endif
+    }
+}
+
+void virtual_memory::decommit_lazily(ArrayView<const page_range> ranges)
+{
+#if defined __linux__ && defined SYS_process_madvise && defined PIDFD_SELF
+    if (ranges.size() > 1 && is_lazy_decommit_supported() && is_process_madvise_on_self_supported())
+    {
+        const auto page = page_size();
+        // One process_madvise() call advises less than 2 GiB and returns a short count for longer ranges.
+        constexpr usize max_bytes_per_call = usize{1} << 30;
+        iovec iov[64];
+        for (usize i = 0; i < ranges.size(); )
+        {
+            u32 num_iovecs = 0;
+            usize bytes = 0;
+            for (; num_iovecs < array_size(iov) && i < ranges.size(); i++)
+            {
+                const auto [offset, range_bytes] = ranges[i];
+                fm_assert(offset % page == 0 && range_bytes % page == 0);
+                fm_assert(offset <= _size && range_bytes <= _size - offset);
+                if (range_bytes > max_bytes_per_call - bytes)
+                    break;
+                iov[num_iovecs++] = {_data + offset, range_bytes};
+                bytes += range_bytes;
+            }
+            if (num_iovecs == 0)
+            {
+                decommit_lazily(ranges[i].offset, ranges[i].bytes);
+                i++;
+            }
+            else if (syscall(SYS_process_madvise, PIDFD_SELF, iov, (usize)num_iovecs, MADV_FREE, 0u) !=
+                     (long)bytes)
+                abort_with_os_error("lazy decommit", bytes);
+        }
+    }
+    else
+#endif
+    {
+        for (const page_range& r : ranges)
+            decommit_lazily(r.offset, r.bytes);
     }
 }
 
