@@ -1,4 +1,5 @@
 #include "slab-arena.hpp"
+#include "array-size.hpp"
 #include "assert.hpp"
 #include "atomic.hpp"
 #include "start-lifetime-as.hpp"
@@ -7,6 +8,7 @@
 #include "stl/thread.hpp"
 #include <bit>
 #include <cstring>
+#include <cr/ArrayView.h>
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
 #endif
@@ -832,9 +834,32 @@ void unlock_arena_without_decommitting(arena& a)
             free_pending_extents(a);
 }
 
+// Page ranges for one virtual_memory::decommit_lazily() call. Their extents stay unlisted until flush().
+struct lazy_decommit_batch
+{
+    virtual_memory::page_range ranges[64];
+    u32 num_ranges = 0;
+
+    void add(virtual_memory& memory, usize offset, usize bytes);
+    void flush(virtual_memory& memory);
+};
+
+void lazy_decommit_batch::add(virtual_memory& memory, usize offset, usize bytes)
+{
+    if (num_ranges == array_size(ranges))
+        flush(memory);
+    ranges[num_ranges++] = {offset, bytes};
+}
+
+void lazy_decommit_batch::flush(virtual_memory& memory)
+{
+    memory.decommit_lazily({ranges, num_ranges});
+    num_ranges = 0;
+}
+
 // Returns true when it decommitted a page that must be committed again before use,
 // which with is_lazy holds only for Windows large pages.
-bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
+bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy, lazy_decommit_batch& batch)
 {
     bool has_decommitted_pages = !is_lazy;
     const usize base_offset = (usize)(a.base - a.memory.data());
@@ -843,7 +868,7 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
     if (begin < end_below_superpages)
     {
         if (is_lazy)
-            a.memory.decommit_lazily(base_offset + begin, end_below_superpages - begin);
+            batch.add(a.memory, base_offset + begin, end_below_superpages - begin);
         else
             a.memory.decommit(base_offset + begin, end_below_superpages - begin);
         // MADV_NOHUGEPAGE needs Linux 2.6.38.
@@ -862,9 +887,9 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy)
         u32 first_superpage_in_run = last;
         const auto decommit_run_lazily = [&](u32 end_superpage) {
             if (first_superpage_in_run < end_superpage)
-                a.memory.decommit_lazily(base_offset + a.bytes_until_superpages
-                                         + (usize)first_superpage_in_run * superpage_bytes,
-                                         (usize)(end_superpage - first_superpage_in_run) * superpage_bytes);
+                batch.add(a.memory,
+                          base_offset + a.bytes_until_superpages + (usize)first_superpage_in_run * superpage_bytes,
+                          (usize)(end_superpage - first_superpage_in_run) * superpage_bytes);
             first_superpage_in_run = last;
         };
         for (u32 i = first; i < last; i++)
@@ -1039,17 +1064,19 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     if (a.decommit_test_hook)
         a.decommit_test_hook(a.resource);
 #endif
+    lazy_decommit_batch batch;
     for (u32 first = first_unlisted; first != no_free_extent; )
     {
         auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        if (decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page, is_lazy))
+        if (decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page, is_lazy, batch))
         {
             h.state.has_decommitted_pages = true;
             store_free_extent_header(a, first, h);
         }
         first = h.next;
     }
+    batch.flush(a.memory);
     lock_arena(a);
     for (u32 first = first_unlisted; first != no_free_extent; )
     {

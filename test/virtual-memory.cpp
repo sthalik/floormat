@@ -4,6 +4,7 @@
 #include "compat/assert.hpp"
 #include <cstring>
 #include <utility>
+#include <cr/ArrayView.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -150,6 +151,39 @@ void test_decommit_lazily()
     fm_assert(p[page + 1] == 0 || is_lazy && p[page + 1] == 83);
 }
 
+#if defined __linux__ && __SIZEOF_POINTER__ == 8
+void test_decommit_lazily_over_2_gib()
+{
+    // Without lazy decommit, 4 GiB may exceed the system's commit limit.
+    if (!virtual_memory::is_lazy_decommit_supported())
+        return;
+    const auto page = virtual_memory::page_size();
+    constexpr usize gib = usize{1} << 30;
+    auto m = virtual_memory{};
+    m.reserve(4*gib);
+    m.commit(0, 4*gib);
+    char* const p = m.data();
+    const virtual_memory::page_range ranges[] = {
+        {page, gib - 2*page}, {gib, 2*gib}, {3*gib + page, gib - 2*page},
+    };
+    const usize kept_offsets[] = {0, gib - page, 3*gib, 4*gib - page};
+    for (const usize offset : kept_offsets)
+        p[offset] = 101;
+    for (const auto [offset, bytes] : ranges)
+        p[offset] = p[offset + bytes - 1] = 103;
+    m.decommit_lazily(ranges);
+    for (const usize offset : kept_offsets)
+        fm_assert(p[offset] == 101);
+    for (const auto [offset, bytes] : ranges)
+    {
+        fm_assert(p[offset] == 0 || p[offset] == 103);
+        fm_assert(p[offset + bytes - 1] == 0 || p[offset + bytes - 1] == 103);
+        p[offset] = 107;
+        fm_assert(p[offset] == 107);
+    }
+}
+#endif
+
 void test_start_lifetime_as_array()
 {
     const auto page = virtual_memory::page_size();
@@ -223,6 +257,9 @@ void Test::test_virtual_memory()
 
     test_decommit();
     test_decommit_lazily();
+#if defined __linux__ && __SIZEOF_POINTER__ == 8
+    test_decommit_lazily_over_2_gib();
+#endif
     test_start_lifetime_as_array();
     test_map_pages();
 }
