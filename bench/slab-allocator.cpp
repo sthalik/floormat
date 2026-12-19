@@ -817,8 +817,23 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
     };
     for (u32 i = 0; i < num_warmup_iterations; i++)
         replace_arrays();
+    u64 num_passes_before = 0, num_extents_decommitted_before = 0;
+    if constexpr (has_arena<Resource>)
+    {
+        num_passes_before = r.arena().num_automatic_decommit_passes;
+        num_extents_decommitted_before = r.arena().num_extents_decommitted;
+    }
     for (auto _ : state)
         replace_arrays();
+    double num_passes = 0, num_extents_decommitted = 0;
+    if constexpr (has_arena<Resource>)
+    {
+        num_passes = (double)(r.arena().num_automatic_decommit_passes - num_passes_before);
+        num_extents_decommitted = (double)(r.arena().num_extents_decommitted - num_extents_decommitted_before);
+    }
+    state.counters["automatic_decommit_passes"] = benchmark::Counter{num_passes, benchmark::Counter::kAvgIterations};
+    state.counters["extents_decommitted"] = benchmark::Counter{num_extents_decommitted,
+                                                                benchmark::Counter::kAvgIterations};
     u64 live_array_bytes = 0;
     for (u32 i = 0; i < N; i++)
     {
