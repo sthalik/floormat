@@ -1298,26 +1298,39 @@ void test_random_arrays_with_frequent_automatic_decommitting()
     constexpr u32 num_arrays = 64, num_replacements = 2048, min_bytes = 33 << 10, max_bytes = 2 << 20;
     R r;
     Random::splitmix64 rng;
-    const auto random_bytes = [&] { return min_bytes + (u32)(next(rng) % (max_bytes - min_bytes)) / 16 * 16; };
     char* arrays[num_arrays];
     u32 bytes[num_arrays];
-    for (u32 i = 0; i < num_arrays; i++)
-    {
-        bytes[i] = random_bytes();
+    u64 tags[num_arrays];
+    const auto allocate_tagged_array = [&](u32 i) {
+        bytes[i] = min_bytes + (u32)(next(rng) % (max_bytes - min_bytes)) / 16 * 16;
         arrays[i] = static_cast<char*>(r.template allocate_array<16>(bytes[i]));
-    }
+        tags[i] = next(rng);
+        std::memcpy(arrays[i], &tags[i], sizeof(u64));
+        std::memcpy(arrays[i] + bytes[i] - sizeof(u64), &tags[i], sizeof(u64));
+    };
+    const auto deallocate_tagged_array = [&](u32 i) {
+        u64 first_tag, last_tag;
+        std::memcpy(&first_tag, arrays[i], sizeof(u64));
+        std::memcpy(&last_tag, arrays[i] + bytes[i] - sizeof(u64), sizeof(u64));
+        fm_assert(first_tag == tags[i] && last_tag == tags[i]);
+        r.template deallocate_array<16>(arrays[i], bytes[i]);
+    };
+    for (u32 i = 0; i < num_arrays; i++)
+        allocate_tagged_array(i);
     for (u32 k = 0; k < num_replacements; k++)
     {
         const u32 i = (u32)(next(rng) % num_arrays);
-        r.template deallocate_array<16>(arrays[i], bytes[i]);
-        bytes[i] = random_bytes();
-        arrays[i] = static_cast<char*>(r.template allocate_array<16>(bytes[i]));
+        deallocate_tagged_array(i);
+        allocate_tagged_array(i);
     }
     fm_assert(r.arena().num_extents_decommitted > 0);
     r.release_unused_memory();
     for (u32 i = 0; i < num_arrays; i++)
-        r.template deallocate_array<16>(arrays[i], bytes[i]);
+        deallocate_tagged_array(i);
     fm_assert(r.arena().num_allocated_array_extents == 0);
+    r.release_unused_memory();
+    // Extent bounds read from a stale pagemap entry would leave bytes outside every free extent.
+    fm_assert(r.arena().free_extent_bytes == (u64)r.arena().bump_offset * 16);
 }
 
 struct tag_small_reservation_with_superpages;

@@ -167,6 +167,7 @@ void commit_arena_bytes(arena& a, usize begin, usize end, u32 first_superpage, u
 constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
 constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
 constexpr u32 no_free_extent = (u32)-1;
+constexpr u32 free_extent_entry = arena::free_extent_marker << arena::num_extent_start_bits;
 constexpr u32 min_free_extent_size_log2 = std::countr_zero(bytes_per_pagemap_entry / 16);
 constexpr u32 num_free_lists_per_first_level_index_log2 =
     std::countr_zero(arena::num_free_lists_per_first_level_index);
@@ -255,10 +256,42 @@ void store_pagemap_entries(arena& a, usize start, usize end, u32 entry)
         atomic_store(&pagemap[u], entry, memory_order::relaxed);
 }
 
+// Stores entry into the entries of the first two and last two units whose first byte lies in [start, end),
+// adding end's offset in its unit to the last. Readers of array and free extents read no other entries.
+void store_extent_boundary_entries(arena& a, usize start, usize end, u32 entry)
+{
+    u32* const pagemap = a.pagemap;
+    const u32 first_unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+    const u32 last_unit = (u32)((end - 1) / bytes_per_pagemap_entry);
+    if (last_unit > first_unit)
+        atomic_store(&pagemap[first_unit], entry, memory_order::relaxed);
+    if (last_unit > first_unit + 1)
+        atomic_store(&pagemap[first_unit + 1], entry, memory_order::relaxed);
+    if (last_unit > first_unit + 2)
+        atomic_store(&pagemap[last_unit - 1], entry, memory_order::relaxed);
+    atomic_store(&pagemap[last_unit], entry | (u32)(end % bytes_per_pagemap_entry / 16), memory_order::relaxed);
+}
+
 u32 slab_index(u32 entry)
 {
     return entry >> arena::num_extent_start_bits;
 }
+
+#ifndef FM_NO_DEBUG3
+void assert_extent_boundary_entries(const arena& a, usize start, usize end, u32 entry)
+{
+    const u32 first_unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+    const u32 last_unit = (u32)((end - 1) / bytes_per_pagemap_entry);
+    const u32 units[] = {first_unit, first_unit + 1, last_unit - 1, last_unit};
+    for (const u32 unit : units)
+        if (unit >= first_unit && unit <= last_unit)
+            fm_assert(load_pagemap_entry(a, unit) ==
+                      (unit == last_unit ? entry | (u32)(end % bytes_per_pagemap_entry / 16) : entry));
+    if (start % bytes_per_pagemap_entry)
+        fm_assert((load_pagemap_entry(a, (u32)(start / bytes_per_pagemap_entry)) & extent_start_mask)
+                  == start % bytes_per_pagemap_entry / 16);
+}
+#endif
 
 // Keeps the entry's low bits, which write_extent_pagemap_entries() may change meanwhile.
 u32 exchange_slab_index(arena& a, u32 unit, u32 slab)
@@ -294,15 +327,20 @@ usize extent_start_in_unit(u32 entry, u32 unit)
     return start ? (usize)unit * bytes_per_pagemap_entry + start * 16 : 0;
 }
 
-// Writes slab into the entries of units whose first byte lies in [start, end), and marks where the extent begins
-// and ends. A lock-free deallocate() may read an entry at any time, so each store writes its final value.
+// Writes slab into the entries of the extent [start, end), only near its boundaries unless slab is a slab index.
+// A lock-free deallocate() may read an entry at any time, so each store writes its final value.
 void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 {
     const u32 entry = slab << arena::num_extent_start_bits;
-    store_pagemap_entries(a, start, end, entry);
-    if (end % bytes_per_pagemap_entry)
-        store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
-                            entry | (u32)(end % bytes_per_pagemap_entry / 16));
+    if (slab < arena::array_extent_size_high_bit_marker)
+    {
+        store_pagemap_entries(a, start, end, entry);
+        if (end % bytes_per_pagemap_entry)
+            store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
+                                entry | (u32)(end % bytes_per_pagemap_entry / 16));
+    }
+    else
+        store_extent_boundary_entries(a, start, end, entry);
     if (start % bytes_per_pagemap_entry)
     {
         // Keeps the slab index, which a lock-free push_pending_array_extent() may change meanwhile.
@@ -456,6 +494,9 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
 void remove_from_free_list(arena& a, u32 start)
 {
     const free_extent_header h = load_free_extent_header(a, start);
+#ifndef FM_NO_DEBUG3
+    assert_extent_boundary_entries(a, (usize)start * 16, ((usize)start + h.size) * 16, free_extent_entry);
+#endif
     if (is_on_decommit_worklist(a, start, start + h.size, h.state))
         remove_from_decommit_worklist(a, start + h.size);
     a.free_extent_bytes -= (u64)h.size * 16;
@@ -520,7 +561,6 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
 #if fm_ASAN
     __asan_poison_memory_region(a.base + start, end - start);
 #endif
-    constexpr u32 free_entry = arena::free_extent_marker << arena::num_extent_start_bits;
     usize merged_start = start, merged_end = end, largest_part_bytes = end - start;
     // The largest part decides is_freed_since_decommitting, so small frees can't keep a large extent committed.
     // Free extents keep their end pages committed, so a merged extent has committed pages at each old boundary.
@@ -552,12 +592,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
             state.is_freed_since_decommitting = h.state.is_freed_since_decommitting;
         remove_from_free_list(a, (u32)(end / 16));
     }
-    store_pagemap_entries(a, start, end, free_entry);
-    if (end % bytes_per_pagemap_entry)
-        store_pagemap_entry(a, (u32)(end / bytes_per_pagemap_entry),
-                            free_entry | (merged_end == end ? (u32)(end % bytes_per_pagemap_entry / 16) : 0));
-    if (start % bytes_per_pagemap_entry && merged_start < start)
-        store_pagemap_entry(a, (u32)(start / bytes_per_pagemap_entry), free_entry);
+    store_extent_boundary_entries(a, merged_start, merged_end, free_extent_entry);
     insert_into_free_list(a, (u32)(merged_start / 16), (u32)(merged_end / 16), state);
 }
 
@@ -898,19 +933,21 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
                 num_on_decommit_worklist += is_on_decommit_worklist(a, start, start + h.size, h.state);
                 start = h.next;
             }
-    u32 num_linked = 0;
-    for (u32 end = a.decommit_worklist_head, prev_end = no_free_extent; end != no_free_extent; num_linked++)
+    u32 num_linked_extents = 0;
+    for (u32 end = a.decommit_worklist_head, prev_end = no_free_extent; end != no_free_extent;
+         num_linked_extents++)
     {
         const auto f = load_free_extent_footer(a, end);
         const auto h = load_free_extent_header(a, f.start);
         const u32 unit = (u32)(((usize)f.start * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-        fm_assert(num_linked < num_on_decommit_worklist && f.prev_end == prev_end && f.start + h.size == end);
+        fm_assert(num_linked_extents < num_on_decommit_worklist);
+        fm_assert(f.prev_end == prev_end && f.start + h.size == end);
         fm_assert(is_on_decommit_worklist(a, f.start, end, h.state) &&
                   slab_index(load_pagemap_entry(a, unit)) == arena::free_extent_marker);
         prev_end = end;
         end = f.next_end;
     }
-    fm_assert(num_linked == num_on_decommit_worklist);
+    fm_assert(num_linked_extents == num_on_decommit_worklist);
 }
 #endif
 
@@ -1248,6 +1285,11 @@ allocate_from_free_extent:
             if (!f.state.has_decommitted_pages && f.state.is_freed_since_decommitting)
                 subtract_from_net_bytes_freed(a, end - start);
             write_extent_pagemap_entries(a, start, end, slab);
+            // The remainders' boundary units lay inside f, where entries may be stale.
+            if (start > f.start)
+                store_extent_boundary_entries(a, f.start, start, free_extent_entry);
+            if (end < f.end)
+                store_extent_boundary_entries(a, end, f.end, free_extent_entry);
 #ifndef FM_NO_DEBUG3
             if (slab == arena::array_extent_marker)
                 store_array_extent_size(a, (u32)(first / 16), array_bytes);

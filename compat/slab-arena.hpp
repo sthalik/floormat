@@ -94,8 +94,8 @@ struct arena
     // A pagemap entry holds a slab index above its low bits, and in them where in its unit the next extent
     // begins, in 16-byte units, or 0 when no extent begins inside the unit.
     static constexpr u32 num_extent_start_bits = 8;
-    // A marker is a value pagemap entries hold in place of a slab index. These mark units whose first byte lies
-    // in a free extent, in an array, or in free bytes beside an extent that allocate_extent() is committing.
+    // A marker is a value pagemap entries hold in place of a slab index. The first two and last two units
+    // starting inside a free extent, an array, or free bytes beside an extent being committed hold one.
     static constexpr u32 free_extent_marker = (1u << (32 - num_extent_start_bits)) - 1;
     static constexpr u32 array_extent_marker = free_extent_marker - 1;
     static constexpr u32 extent_commit_marker = free_extent_marker - 2;
