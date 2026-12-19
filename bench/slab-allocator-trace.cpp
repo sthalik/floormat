@@ -254,6 +254,8 @@ constexpr const char* workload_names[] = {
     "android_angry_birds2", "android_candy_crush_saga", "android_pubg", "android_camera", "android_gmail",
     "android_maps", "android_photos", "android_youtube", "android_surfaceflinger", "android_system_server",
     "android_systemui",
+    // bench/alloc-trace-shim records these from mimalloc-bench's cfrac, espresso, gs and z3.
+    "cfrac", "espresso", "gs", "z3",
 };
 
 #ifdef __linux__
