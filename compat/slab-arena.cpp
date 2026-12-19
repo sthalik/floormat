@@ -955,6 +955,7 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
 // min_decommitted_extent_bytes. The caller holds the lock, which is released during the system calls.
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
+    a.num_automatic_decommit_passes += !is_forced;
     coalesce_array_extents(a);
     const usize page = virtual_memory::page_size();
     const bool is_lazy = !is_forced && a.is_free_extent_decommitted_lazily &&
