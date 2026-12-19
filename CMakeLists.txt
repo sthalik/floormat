@@ -190,12 +190,13 @@ endif()
 
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-EHsc>)
-    add_compile_options(-permissive-)
-    add_compile_options( -Zc:inline -Zc:__cplusplus)
-    add_compile_options(-external:W0)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang\$")
+        add_compile_options(-permissive-)
+        add_compile_options( -Zc:inline -Zc:__cplusplus)
+        add_compile_options(-external:W0)
         add_compile_options(-external:anglebrackets)
         add_compile_options(-Zc:preprocessor -Zc:lambda -Zc:throwingNew)
+        add_definitions(-utf-8)
     endif()
     add_compile_options(
         #-wd4244 # warning C4244: 'argument': conversion from 'int' to 'float', possible loss of data
@@ -209,7 +210,6 @@ if(MSVC)
         -wd4197  # warning C4197: 'volatile int': top-level volatile in cast is ignored
         -wd4324  # warning C4324: 'x': structure was padded due to alignment specifier
     )
-    add_definitions(-utf-8)
     add_link_options(-DYNAMICBASE -NXCOMPAT)
     if(CMAKE_SIZEOF_VOID_P GREATER 4)
         add_link_options(-HIGHENTROPYVA)
