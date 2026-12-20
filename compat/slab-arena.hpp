@@ -82,8 +82,13 @@ struct tunables
     // The pass decommits extents put on a free list longest ago first, until those left hold at most this
     // fraction of allocated extents' bytes and at most the high watermark.
     fixed_point_fraction committed_free_byte_low_watermark_fraction = .5;
-    // Automatic passes that skip a newly freed extent before one may decommit it. At most 31.
+    // Automatic passes that skip a newly freed extent before one may decommit it. At most 31. Higher on Windows,
+    // where decommitting isn't lazy, so reusing a decommitted extent costs a commit call.
+#ifdef _WIN32
+    u8 decommit_delay_in_passes = 16;
+#else
     u8 decommit_delay_in_passes = 0;
+#endif
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
