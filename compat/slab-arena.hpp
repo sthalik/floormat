@@ -1,4 +1,5 @@
 #pragma once
+#include "assert.hpp"
 #include "defs.hpp"
 #include "integer-types.hpp"
 #include "virtual-memory.hpp"
@@ -25,7 +26,24 @@ enum class decommit_policy : u8
     // Leaves decommitting free extents to release_unused_memory().
     none,
     freed_byte_threshold,
+    committed_free_byte_watermarks,
 };
+
+// A fraction from 0 to 1. The constructor takes only a constant expression, and a value outside that range
+// doesn't compile.
+struct fixed_point_fraction
+{
+    static constexpr u32 denominator = 1 << 24;
+    u32 numerator;
+
+    consteval fixed_point_fraction(double value);
+};
+
+consteval fixed_point_fraction::fixed_point_fraction(double value):
+    numerator{(u32)(value * denominator + .5)}
+{
+    fm_assert(value >= 0 && value <= 1);
+}
 
 struct tunables
 {
@@ -57,6 +75,13 @@ struct tunables
     // Under freed_byte_threshold, the arena decommits free extents once it has freed this many bytes since it last
     // did, less those reused. It skips extents freed since then, which stay committed until it next decommits.
     usize freed_byte_decommit_threshold = 64 << 20;
+    // Under committed_free_byte_watermarks, a pass starts once free extents it may decommit hold more bytes than
+    // this fraction of allocated extents' bytes, and more than min_committed_free_byte_high_watermark.
+    fixed_point_fraction committed_free_byte_high_watermark_fraction = .5;
+    usize min_committed_free_byte_high_watermark = 8 << 20;
+    // The pass decommits extents put on a free list longest ago first, until those left hold at most this
+    // fraction of allocated extents' bytes and at most the high watermark.
+    fixed_point_fraction committed_free_byte_low_watermark_fraction = .25;
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
@@ -136,13 +161,17 @@ struct arena
     u64* large_page_superpage_bitmap = nullptr;
 #endif
     usize arena_reservation_bytes, freed_byte_decommit_threshold, emptied_slab_byte_reclaim_threshold;
-    usize uncoalesced_byte_coalesce_threshold;
+    usize uncoalesced_byte_coalesce_threshold, min_committed_free_byte_high_watermark;
     u32 min_decommitted_extent_bytes;
+    fixed_point_fraction committed_free_byte_high_watermark_fraction, committed_free_byte_low_watermark_fraction;
     slab::thread_model thread_model;
     slab::decommit_policy decommit_policy;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
+    // Bytes of listed free extents an automatic pass may decommit, 0 under decommit_policy::none.
+    // A merged extent counts whole, decommitted parts included.
+    u64 decommittable_free_extent_bytes = 0;
     // Bytes of the extents freed since free extents were last decommitted, minus the bytes allocations took back
     // from those extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
     u64 net_bytes_freed_since_decommitting = 0;
@@ -153,9 +182,9 @@ struct arena
     // Free extents on no list while a thread commits or decommits pages without the lock.
     u32 num_unlisted_free_extents = 0;
     u32 num_extents_being_decommitted_automatically = 0;
-    // In 16-byte units, the end of the first free extent automatic decommitting visits, or (u32)-1. It visits
-    // those freed since it last ran, and those it may decommit.
-    u32 decommit_worklist_head = (u32)-1;
+    // The decommit worklist holds free extents freed since the last automatic pass and those a pass may decommit.
+    // Its head was put on it last. Both are extent ends in 16-byte units, or (u32)-1.
+    u32 decommit_worklist_head = (u32)-1, decommit_worklist_tail = (u32)-1;
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
@@ -202,7 +231,10 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     freed_byte_decommit_threshold{tunables.freed_byte_decommit_threshold},
     emptied_slab_byte_reclaim_threshold{tunables.emptied_slab_byte_reclaim_threshold},
     uncoalesced_byte_coalesce_threshold{tunables.uncoalesced_byte_coalesce_threshold},
+    min_committed_free_byte_high_watermark{tunables.min_committed_free_byte_high_watermark},
     min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
+    committed_free_byte_high_watermark_fraction{tunables.committed_free_byte_high_watermark_fraction},
+    committed_free_byte_low_watermark_fraction{tunables.committed_free_byte_low_watermark_fraction},
     thread_model{tunables.thread_model},
     decommit_policy{tunables.decommit_policy},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
@@ -217,7 +249,7 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
 // Under multi_threaded, it never decommits free extents, and the caller calls decommit_free_extents_if_due().
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
-// Decommits free extents when the bytes the arena freed since it last did reach freed_byte_decommit_threshold.
+// Runs an automatic decommit pass when the arena's decommit_policy calls for one.
 void decommit_free_extents_if_due(arena& a);
 // Frees the array extent that allocate_extent() returned first for, as deallocate_extent() does under
 // multi_threaded. Any thread may call it.
