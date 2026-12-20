@@ -929,6 +929,7 @@ usize push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
     store_into_free_extent(a.base + e.start, uncoalesced_array_extent_header{next, (u32)(e.end / 16), false});
     lists.first_extents[fl][sl] = (u32)(e.start / 16);
     lists.second_level_bitmaps[fl] |= 1u << sl;
+    lists.first_level_bitmap |= 1u << fl;
     a.num_uncoalesced_array_extents++;
     a.uncoalesced_array_extent_bytes += e.end - e.start;
     return e.end - e.start;
@@ -969,7 +970,11 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
                 {
                     lists.first_extents[fl][sl] = h.next;
                     if (h.next == (u32)-1)
+                    {
                         lists.second_level_bitmaps[fl] &= ~(1u << sl);
+                        if (!lists.second_level_bitmaps[fl])
+                            lists.first_level_bitmap &= ~(1u << fl);
+                    }
                 }
                 else
                 {
@@ -1021,28 +1026,25 @@ u32 reverse_uncoalesced_array_extent_list(arena& a, u32 first)
     return reversed;
 }
 
-// Returns whether slab marks an array coalesce_array_extents() merges. Without is_every_freed_array_merged,
-// it merges only those the last automatic pass kept on their lists.
-bool is_marker_of_array_to_merge(const arena& a, u32 slab, bool is_every_freed_array_merged)
+bool is_marker_of_array_to_merge(u32 slab, const u32 (&markers_of_arrays_to_merge)[2])
 {
-    const u32 pass_parity = (u32)(a.num_automatic_decommit_passes & 1);
-    return slab == arena::freed_array_extent_markers[pass_parity ^ 1] ||
-           is_every_freed_array_merged && slab == arena::freed_array_extent_markers[pass_parity];
+    return slab == markers_of_arrays_to_merge[0] || slab == markers_of_arrays_to_merge[1];
 }
 
 // start is an extent boundary in bytes.
-bool is_uncoalesced_array_extent_at(const arena& a, usize start, bool is_every_freed_array_merged)
+bool is_uncoalesced_array_extent_at(const arena& a, usize start, const u32 (&markers_of_arrays_to_merge)[2])
 {
     const u32 unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
     return start < (usize)a.bump_offset * 16 &&
-           is_marker_of_array_to_merge(a, slab_index(load_pagemap_entry(a, unit)), is_every_freed_array_merged);
+           is_marker_of_array_to_merge(slab_index(load_pagemap_entry(a, unit)), markers_of_arrays_to_merge);
 }
 
-bool is_preceded_by_uncoalesced_array_extent(const arena& a, usize start, bool is_every_freed_array_merged)
+bool is_preceded_by_uncoalesced_array_extent(const arena& a, usize start,
+                                             const u32 (&markers_of_arrays_to_merge)[2])
 {
     const u32 unit = (u32)((start - 1) / bytes_per_pagemap_entry);
     return start > 0 &&
-           is_marker_of_array_to_merge(a, slab_index(load_pagemap_entry(a, unit)), is_every_freed_array_merged);
+           is_marker_of_array_to_merge(slab_index(load_pagemap_entry(a, unit)), markers_of_arrays_to_merge);
 }
 
 // Puts each run of adjacent uncoalesced array extents on a free list as one extent. Without
@@ -1054,6 +1056,11 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
     const bool is_oldest_extent_listed_first =
         DecommitPolicy == decommit_policy::committed_free_byte_watermarks;
     const u32 pass_parity = (u32)(a.num_automatic_decommit_passes & 1);
+    // Both are the marker of the arrays the last automatic pass kept when the others stay listed.
+    const u32 markers_of_arrays_to_merge[2] = {
+        arena::freed_array_extent_markers[pass_parity ^ 1],
+        arena::freed_array_extent_markers[pass_parity ^ !is_every_freed_array_merged],
+    };
     // The arrays the last automatic pass kept, freed longer ago, go first.
     for (u32 j = 0; j < 1u + is_every_freed_array_merged; j++)
     {
@@ -1062,8 +1069,13 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
         // Runs of the arrays the last automatic pass kept count as visited by it.
         free_extent_state state;
         state.num_decommit_passes_since_freed = parity != pass_parity;
+        u32 num_extents_taken_off_lists = 0;
+        usize bytes_taken_off_lists = 0;
         // put_extent_on_free_list() overwrites no header this loop reads later.
-        for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
+        for (u32 first_level_bits = std::exchange(lists.first_level_bitmap, 0u); first_level_bits;
+             first_level_bits &= first_level_bits - 1)
+        {
+            const u32 fl = (u32)std::countr_zero(first_level_bits);
             for (u32 bits = std::exchange(lists.second_level_bitmaps[fl], 0u); bits; bits &= bits - 1)
             {
                 u32 first = lists.first_extents[fl][(u32)std::countr_zero(bits)];
@@ -1075,15 +1087,15 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
                     const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
                     if (h.next != (u32)-1)
                         __builtin_prefetch(a.base + (usize)h.next * 16);
-                    a.num_uncoalesced_array_extents--;
-                    a.uncoalesced_array_extent_bytes -= (usize)h.end * 16 - start;
+                    num_extents_taken_off_lists++;
+                    bytes_taken_off_lists += (usize)h.end * 16 - start;
                     // Only a run's first extent puts it on a free list. That can change the pagemap entry read for
                     // the second extent, so the walk flags the extents it merges.
                     if (!h.is_merged_into_free_extent &&
-                        !is_preceded_by_uncoalesced_array_extent(a, start, is_every_freed_array_merged))
+                        !is_preceded_by_uncoalesced_array_extent(a, start, markers_of_arrays_to_merge))
                     {
                         usize end = (usize)h.end * 16;
-                        while (is_uncoalesced_array_extent_at(a, end, is_every_freed_array_merged))
+                        while (is_uncoalesced_array_extent_at(a, end, markers_of_arrays_to_merge))
                         {
                             auto successor = load_from_free_extent<uncoalesced_array_extent_header>(a.base + end);
                             successor.is_merged_into_free_extent = true;
@@ -1096,6 +1108,9 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
                     first = h.next;
                 }
             }
+        }
+        a.num_uncoalesced_array_extents -= num_extents_taken_off_lists;
+        a.uncoalesced_array_extent_bytes -= bytes_taken_off_lists;
     }
 }
 
