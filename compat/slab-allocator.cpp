@@ -20,7 +20,8 @@ u64 mask_trailing_ones(u32 n) { return n ? ~u64{0} >> (64 - n) : 0; }
 
 // Commits the pages holding slab's bitmap in the header array at region_offset.
 // The bitmaps below it must be committed.
-void commit_pages_holding_bitmap(pool_state& s, u32 region_offset, u32 element_bytes, u32 slab)
+template<thread_model ThreadModel>
+void commit_pages_holding_bitmap(pool_state<ThreadModel>& s, u32 region_offset, u32 element_bytes, u32 slab)
 {
     const usize first = (usize)region_offset + (usize)slab * element_bytes;
     const usize begin = slab ? round_up(first, page_bytes) : first / page_bytes * page_bytes;
@@ -29,14 +30,16 @@ void commit_pages_holding_bitmap(pool_state& s, u32 region_offset, u32 element_b
         s.header_memory.commit(begin, end - begin);
 }
 
-bool is_slab_bitmap_page_committed(const pool_state& s, const u64* word)
+template<thread_model ThreadModel>
+bool is_slab_bitmap_page_committed(const pool_state<ThreadModel>& s, const u64* word)
 {
     const u32 page = (u32)((uptr)word - (uptr)s.header_memory.data()) / page_bytes;
     return (atomic_load(&s.committed_slab_bitmap_pages[page / 64], memory_order::acquire) &
             u64{1} << (page % 64)) != 0;
 }
 
-void commit_slab_bitmap_page(pool_state& s, const u64* word)
+template<thread_model ThreadModel>
+void commit_slab_bitmap_page(pool_state<ThreadModel>& s, const u64* word)
 {
     if (!is_slab_bitmap_page_committed(s, word))
     {
@@ -48,7 +51,8 @@ void commit_slab_bitmap_page(pool_state& s, const u64* word)
 }
 
 // The levels must lie in the pages that committed_slab_bitmap_pages tracks.
-void set_bit_with_summaries([[maybe_unused]] pool_state& s, u64* const* levels, u32 num_levels, u32 i)
+template<thread_model ThreadModel>
+void set_bit_with_summaries([[maybe_unused]] pool_state<ThreadModel>& s, u64* const* levels, u32 num_levels, u32 i)
 {
     for (u32 level = 0; level < num_levels; level++, i /= 64)
     {
@@ -97,41 +101,46 @@ bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f,
     }
 }
 
-void add_to_emptied_slab_bytes(const pool_constants& P, pool_state& s, u32 slab)
+template<thread_model ThreadModel>
+void add_to_emptied_slab_bytes(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab)
 {
     const usize bytes = slab ? P.slab_bytes : P.first_slab_bytes;
-    if (P.is_deallocation_lock_free())
+    if constexpr (ThreadModel == thread_model::multi_threaded)
         atomic_fetch_add(&s.arena->emptied_slab_bytes, bytes, memory_order::relaxed);
     else
         s.arena->emptied_slab_bytes += bytes;
 }
 
-void subtract_from_emptied_slab_bytes(const pool_constants& P, pool_state& s, u32 slab)
+template<thread_model ThreadModel>
+void subtract_from_emptied_slab_bytes(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab)
 {
     const usize bytes = slab ? P.slab_bytes : P.first_slab_bytes;
     usize& n = s.arena->emptied_slab_bytes;
-    [[maybe_unused]] const usize old = P.is_deallocation_lock_free()
-                                           ? atomic_fetch_sub(&n, bytes, memory_order::relaxed)
-                                           : std::exchange(n, n - bytes);
+    [[maybe_unused]] usize old;
+    if constexpr (ThreadModel == thread_model::multi_threaded)
+        old = atomic_fetch_sub(&n, bytes, memory_order::relaxed);
+    else
+        old = std::exchange(n, n - bytes);
     fm_debug3_assert(old >= bytes);
 }
 
-template<u32 NumWords>
-void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
+template<u32 NumWords, thread_model ThreadModel>
+void give_back_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab)
 {
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
     remove_from_nonfull_slab_bitmap(P, s, nonfull_slab_bitmap_index(f.first_buffer_offset));
     deallocate_extent(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes, slab);
-    if (P.is_deallocation_lock_free())
-        s.needs_decommit_check = 1;
     f.first_buffer_offset = (u32)-1;
-    if (s.slab_of_last_deallocation == slab)
-        s.slab_bytes_of_last_deallocation = 0;
     if (s.kept_empty_slab == slab)
         atomic_store(&s.kept_empty_slab, (u32)-1, memory_order::relaxed);
-    auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
-    if (P.is_deallocation_lock_free())
+    if constexpr (ThreadModel == thread_model::multi_threaded)
+    {
+        s.needs_decommit_check = 1;
+        auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
         D[slab].first_buffer_offset = (u32)-1;
+    }
+    else if (s.slab_of_last_deallocation == slab)
+        s.slab_bytes_of_last_deallocation = 0;
     if (s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64))
         subtract_from_emptied_slab_bytes(P, s, slab);
     clear_bit_with_summaries(s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
@@ -139,15 +148,17 @@ void give_back_slab(const pool_constants& P, pool_state& s, u32 slab)
     s.num_given_back_slabs++;
 }
 
-void commit_bitmap_pages(pool_state& s, u64* const* levels, u32 num_levels, u32 i)
+template<thread_model ThreadModel>
+void commit_bitmap_pages(pool_state<ThreadModel>& s, u64* const* levels, u32 num_levels, u32 i)
 {
     for (u32 level = 0; level < num_levels; level++, i /= 64)
         commit_slab_bitmap_page(s, &levels[level][i / 64]);
 }
 
-template<u32 NumWords>
-void create_slab(const pool_constants& P, pool_state& s)
+template<u32 NumWords, thread_model ThreadModel>
+void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
 {
+    constexpr bool is_multi_threaded = ThreadModel == thread_model::multi_threaded;
     u32 k;
     const bool all_slab_indexes_in_use = !s.num_given_back_slabs;
     if (!all_slab_indexes_in_use)
@@ -161,7 +172,7 @@ void create_slab(const pool_constants& P, pool_state& s)
         if (k == P.max_slabs) [[unlikely]]
             fm_abort("slab::memory_resource: %zu-byte reservation used up", s.arena->arena_reservation_bytes);
     }
-    if (P.is_deallocation_lock_free())
+    if constexpr (is_multi_threaded)
     {
         atomic_store(&s.is_slab_creation_in_progress, 1u, memory_order::relaxed);
         unlock_pool(P, s);
@@ -169,7 +180,7 @@ void create_slab(const pool_constants& P, pool_state& s)
     if (all_slab_indexes_in_use)
     {
         commit_pages_holding_bitmap(s, P.free_bitmap_offset, P.free_bitmap_bytes, k);
-        if (P.is_deallocation_lock_free())
+        if constexpr (is_multi_threaded)
             commit_pages_holding_bitmap(s, P.deallocation_bitmap_offset, P.deallocation_bitmap_bytes, k);
     }
     // Buffers get at least the alignment they would have in a slab starting a cache line.
@@ -186,7 +197,7 @@ void create_slab(const pool_constants& P, pool_state& s)
                         nonfull_slab_bitmap_index(first));
     commit_bitmap_pages(s, s.given_back_slab_bitmap, P.num_given_back_slab_bitmap_levels, k);
     commit_bitmap_pages(s, s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, k);
-    if (P.is_deallocation_lock_free())
+    if constexpr (is_multi_threaded)
         lock_pool(s);
 
     auto* const f = construct_at(static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k);
@@ -200,7 +211,7 @@ void create_slab(const pool_constants& P, pool_state& s)
         f->summary = mask_trailing_ones((b + 63) / 64);
         f->num_allocated_buffers = 0;
     }
-    if (P.is_deallocation_lock_free())
+    if constexpr (is_multi_threaded)
     {
         auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
         fm_debug3_assert(P.deallocation_bitmap_bytes == sizeof(*D));
@@ -224,7 +235,7 @@ void create_slab(const pool_constants& P, pool_state& s)
     add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(first));
     if (!all_slab_indexes_in_use)
         s.num_given_back_slabs--;
-    if (P.is_deallocation_lock_free())
+    if constexpr (is_multi_threaded)
     {
         // Takes back buffers freed while the pool was unlocked, which come before slab k when in lower slabs.
         merge_deallocated_bits<NumWords>(P, s);
@@ -240,7 +251,8 @@ void create_slab(const pool_constants& P, pool_state& s)
 }
 
 // Retries are bounded by the buffers allocated when the caller took the lock, since allocate() waits for it.
-[[fm_noinline]] void unlock_pool_slowpath(const pool_constants& P, pool_state& s, u32 word) noexcept
+[[fm_noinline]]
+void unlock_pool_slowpath(const pool_constants& P, pool_state<thread_model::multi_threaded>& s, u32 word) noexcept
 {
     bool needs_decommit_check = false;
     call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
@@ -281,7 +293,7 @@ void unpoison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usi
 
 // TODO: yield or block in the kernel after spinning a while. With more runnable threads than cores,
 // a preempted holder costs each waiter up to a time slice of spinning.
-[[fm_always_inline]] void lock_pool(pool_state& s) noexcept
+[[fm_always_inline]] void lock_pool(pool_state<thread_model::multi_threaded>& s) noexcept
 {
     constexpr u32 max_cpu_relax_calls_per_load = 64;
     u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
@@ -300,7 +312,7 @@ void unpoison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usi
             return;
 }
 
-bool try_lock_pool(pool_state& s) noexcept
+bool try_lock_pool(pool_state<thread_model::multi_threaded>& s) noexcept
 {
     u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
     while (!(word & pool_lock_bit))
@@ -310,7 +322,8 @@ bool try_lock_pool(pool_state& s) noexcept
     return false;
 }
 
-[[fm_always_inline]] void unlock_pool(const pool_constants& P, pool_state& s) noexcept
+[[fm_always_inline]]
+void unlock_pool(const pool_constants& P, pool_state<thread_model::multi_threaded>& s) noexcept
 {
     u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
     if ((word & slab_emptied_while_locked_bit) || s.needs_decommit_check ||
@@ -319,11 +332,12 @@ bool try_lock_pool(pool_state& s) noexcept
         unlock_pool_slowpath(P, s, word);
 }
 
-template<u32 NumWords> void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state& s);
+template<u32 NumWords>
+void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state<thread_model::multi_threaded>& s);
 
 template<u32 NumWords>
-[[fm_noinline]] void push_slab_to_merge(const pool_constants& P, pool_state& s, u32 slab,
-                                        bool is_slab_emptied) noexcept
+[[fm_noinline]] void push_slab_to_merge(const pool_constants& P, pool_state<thread_model::multi_threaded>& s,
+                                        u32 slab, bool is_slab_emptied) noexcept
 {
     auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[slab];
     atomic_fetch_add(&s.num_slab_pushes_in_progress, 1u, memory_order::relaxed);
@@ -362,7 +376,8 @@ template<u32 NumWords>
 }
 
 // The caller set s.needs_empty_slab_check while it was clear, or took s off the arena's list with it still set.
-void push_pool_needing_empty_slab_check(pool_state& s) noexcept
+template<thread_model ThreadModel>
+void push_pool_needing_empty_slab_check(pool_state<ThreadModel>& s) noexcept
 {
     u32* const first = &s.arena->first_pool_needing_empty_slab_check;
     u32 top = atomic_load(first, memory_order::relaxed);
@@ -371,7 +386,8 @@ void push_pool_needing_empty_slab_check(pool_state& s) noexcept
     while (!atomic_compare_exchange_weak(first, top, s.pool_pointer_index, memory_order::release));
 }
 
-void set_needs_empty_slab_check(pool_state& s) noexcept
+template<thread_model ThreadModel>
+void set_needs_empty_slab_check(pool_state<ThreadModel>& s) noexcept
 {
     if (!s.needs_empty_slab_check)
     {
@@ -382,7 +398,7 @@ void set_needs_empty_slab_check(pool_state& s) noexcept
 
 // The slab must not have gone back to the arena.
 template<u32 NumWords>
-void merge_deallocated_bits_of_slab(const pool_constants& P, pool_state& s, u32 slab)
+void merge_deallocated_bits_of_slab(const pool_constants& P, pool_state<thread_model::multi_threaded>& s, u32 slab)
 {
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
     auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[slab];
@@ -431,7 +447,7 @@ void merge_deallocated_bits_of_slab(const pool_constants& P, pool_state& s, u32 
 // Merges the bits of every deallocate() that happened before the call, whether or not its slab is listed.
 // Costs one load per created slab.
 template<u32 NumWords>
-void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state& s)
+void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state<thread_model::multi_threaded>& s)
 {
     const auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     const auto* const D = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps);
@@ -448,28 +464,29 @@ void merge_deallocated_bits_of_every_slab(const pool_constants& P, pool_state& s
     }
 }
 
-template<u32 NumWords>
-u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s)
+template<u32 NumWords, thread_model ThreadModel>
+u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<ThreadModel>& s)
 {
     while (s.lowest_nonfull_slab == (u32)-1)
     {
-        if (P.is_deallocation_lock_free())
+        if constexpr (ThreadModel == thread_model::multi_threaded)
         {
             // Loaded before the merge, since a push that ends after it can list a slab the merge missed.
             const bool is_slab_push_in_progress = atomic_load(&s.num_slab_pushes_in_progress, memory_order::acquire);
             merge_deallocated_bits<NumWords>(P, s);
             if (s.lowest_nonfull_slab == (u32)-1 && is_slab_push_in_progress)
                 merge_deallocated_bits_of_every_slab<NumWords>(P, s);
-        }
-        if (s.lowest_nonfull_slab != (u32)-1)
-            break;
-        else if (P.is_deallocation_lock_free() &&
-                 atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
-        {
-            unlock_pool(P, s);
-            while (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
-                std::this_thread::yield();
-            lock_pool(s);
+            if (s.lowest_nonfull_slab != (u32)-1)
+                break;
+            else if (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
+            {
+                unlock_pool(P, s);
+                while (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
+                    std::this_thread::yield();
+                lock_pool(s);
+            }
+            else
+                create_slab<NumWords>(P, s);
         }
         else
             create_slab<NumWords>(P, s);
@@ -478,7 +495,7 @@ u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state& s)
 }
 
 template<u32 NumWords>
-void merge_deallocated_bits(const pool_constants& P, pool_state& s)
+void merge_deallocated_bits(const pool_constants& P, pool_state<thread_model::multi_threaded>& s)
 {
     constexpr u32 locked_with_empty_list = pool_lock_bit | no_slab_to_merge;
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
@@ -520,7 +537,9 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
     }
 }
 
-[[fm_noinline]] void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab, u32 unit)
+template<thread_model ThreadModel>
+[[fm_noinline]]
+void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab, u32 unit)
 {
     set_bit_with_summaries(s, s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
     if (s.lowest_nonfull_slab == (u32)-1 || unit < s.lowest_nonfull_slab_unit)
@@ -530,7 +549,9 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
     }
 }
 
-[[fm_noinline]] void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state& s, u32 unit)
+template<thread_model ThreadModel>
+[[fm_noinline]]
+void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 unit)
 {
     clear_bit_with_summaries(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
     if (unit == s.lowest_nonfull_slab_unit)
@@ -542,23 +563,28 @@ void merge_deallocated_bits(const pool_constants& P, pool_state& s)
             s.lowest_nonfull_slab = (u32)-1;
         else
         {
-            const u32 entry = P.is_deallocation_lock_free() ? atomic_load(&s.pagemap[lowest], memory_order::relaxed)
-                                                            : s.pagemap[lowest];
+            u32 entry;
+            if constexpr (ThreadModel == thread_model::multi_threaded)
+                entry = atomic_load(&s.pagemap[lowest], memory_order::relaxed);
+            else
+                entry = s.pagemap[lowest];
             s.lowest_nonfull_slab = entry >> arena::num_extent_start_bits;
             s.lowest_nonfull_slab_unit = lowest;
         }
     }
 }
 
-[[fm_noinline]] void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state& s, u32 slab)
+template<thread_model ThreadModel>
+[[fm_noinline]]
+void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab)
 {
     set_bit_with_summaries(s, s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
     add_to_emptied_slab_bytes(P, s, slab);
     set_needs_empty_slab_check(s);
 }
 
-template<u32 NumWords>
-void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab)
+template<u32 NumWords, thread_model ThreadModel>
+void maybe_give_back_empty_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab)
 {
     auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
     const u32 kept = s.kept_empty_slab;
@@ -566,7 +592,7 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
     if (!is_slab_kept && !is_slab_empty<NumWords>(P, F[kept], kept))
     {
         is_slab_kept = true;
-        if (P.is_deallocation_lock_free())
+        if constexpr (ThreadModel == thread_model::multi_threaded)
         {
             // Either the deallocate() that empties kept loads slab here and merges, or this load sees its count.
             atomic_store(&s.kept_empty_slab, slab, memory_order::seq_cst);
@@ -588,7 +614,8 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state& s, u32 slab
         give_back_slab<NumWords>(P, s, slab);
 }
 
-void give_back_empty_slabs(const pool_constants& P, pool_state& s)
+template<thread_model ThreadModel>
+void give_back_empty_slabs(const pool_constants& P, pool_state<ThreadModel>& s)
 {
     u64* const* const levels = s.emptied_slab_bitmap;
     const u32 num_levels = P.num_given_back_slab_bitmap_levels;
@@ -605,21 +632,27 @@ void give_back_empty_slabs(const pool_constants& P, pool_state& s)
             fm_debug3_assert(F[k].first_buffer_offset != (u32)-1);
             if (is_slab_empty<NumWords>(P, F[k], k))
                 give_back_slab<NumWords>(P, s, k);
-            // The single_threaded free fast path assumes the kept slab's emptied bit is set.
-            else if (!P.is_deallocation_lock_free() && s.kept_empty_slab == k)
-                s.kept_empty_slab = (u32)-1;
+            else if constexpr (ThreadModel == thread_model::single_threaded)
+            {
+                // The single_threaded free fast path assumes the kept slab's emptied bit is set.
+                if (s.kept_empty_slab == k)
+                    s.kept_empty_slab = (u32)-1;
+            }
         }
     });
-    // Under multi_threaded, the deallocate() that empties the kept slab sets no emptied bit, so the
-    // kept slab's bit stays set until the slab goes back to the arena.
-    if (P.is_deallocation_lock_free() && s.kept_empty_slab != (u32)-1)
+    if constexpr (ThreadModel == thread_model::multi_threaded)
     {
-        set_bit_with_summaries(s, levels, num_levels, s.kept_empty_slab);
-        add_to_emptied_slab_bytes(P, s, s.kept_empty_slab);
+        // The deallocate() that empties the kept slab sets no emptied bit, so the kept slab's bit stays set
+        // until the slab goes back to the arena.
+        if (s.kept_empty_slab != (u32)-1)
+        {
+            set_bit_with_summaries(s, levels, num_levels, s.kept_empty_slab);
+            add_to_emptied_slab_bytes(P, s, s.kept_empty_slab);
+        }
     }
 }
 
-void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s)
+void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state<thread_model::multi_threaded>& s)
 {
     call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
         constexpr u32 NumWords = decltype(num_words)::value;
@@ -633,16 +666,19 @@ void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state& s)
         give_back_empty_slabs(P, s);
 }
 
-pool::pool(const pool_constants& P) noexcept: P{P} {}
+template<thread_model ThreadModel>
+pool<ThreadModel>::pool(const pool_constants& P) noexcept: P{P} {}
 
-pool* create_pool(const pool_constants& P, arena* arena)
+template<thread_model ThreadModel>
+pool<ThreadModel>* create_pool(const pool_constants& P, arena* arena)
 {
-    static_assert(sizeof(pool) <= pool_constants::pool_object_bytes);
+    using pool_type = detail::pool<ThreadModel>;
+    static_assert(sizeof(pool_type) <= pool_constants::pool_object_bytes);
     if (!arena)
     {
-        auto* const pool = new (std::nothrow) detail::pool{P};
+        auto* const pool = new (std::nothrow) pool_type{P};
         if (!pool) [[unlikely]]
-            fm_abort("slab::memory_resource: operator new of a %zu-byte pool failed", sizeof(detail::pool));
+            fm_abort("slab::memory_resource: operator new of a %zu-byte pool failed", sizeof(pool_type));
         return pool;
     }
     else
@@ -653,8 +689,8 @@ pool* create_pool(const pool_constants& P, arena* arena)
         char* const base = header_memory.data();
         constexpr u32 pool_object_offset = pool_constants::header_page_offset;
         constexpr u32 pool_object_end = pool_object_offset + pool_constants::pool_object_bytes;
-        auto* const pool = construct_at(reinterpret_cast<detail::pool*>(base + pool_object_offset), P);
-        pool_state& s = pool->s;
+        auto* const pool = construct_at(reinterpret_cast<pool_type*>(base + pool_object_offset), P);
+        pool_state<ThreadModel>& s = pool->s;
         s.arena = arena;
         s.arena_base = arena->base;
         s.pagemap = arena->pagemap;
@@ -669,24 +705,28 @@ pool* create_pool(const pool_constants& P, arena* arena)
         }
         s.committed_slab_bitmap_pages[0] = 1;
         s.free_bitmaps = base + P.free_bitmap_offset;
-        if (P.is_deallocation_lock_free())
+        if constexpr (ThreadModel == thread_model::multi_threaded)
             s.deallocation_bitmaps = base + P.deallocation_bitmap_offset;
         s.header_memory = move(header_memory);
         return pool;
     }
 }
 
-void destroy_pool(pool* pool) noexcept
+template<thread_model ThreadModel>
+void destroy_pool(pool<ThreadModel>* pool) noexcept
 {
     const pool_constants& P = pool->P;
-    pool_state& s = pool->s;
-    if (s.arena && P.is_deallocation_lock_free())
+    pool_state<ThreadModel>& s = pool->s;
+    if constexpr (ThreadModel == thread_model::multi_threaded)
     {
-        lock_pool(s);
-        call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
-            merge_deallocated_bits<decltype(num_words)::value>(P, s);
-        });
-        unlock_pool(P, s);
+        if (s.arena)
+        {
+            lock_pool(s);
+            call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
+                merge_deallocated_bits<decltype(num_words)::value>(P, s);
+            });
+            unlock_pool(P, s);
+        }
     }
     fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);
     if (!s.arena)
@@ -761,40 +801,88 @@ u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcep
     }
 }
 
-template u32 find_or_create_nonfull_slab<1>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<2>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<4>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<8>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<16>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<32>(const pool_constants& P, pool_state& s);
-template u32 find_or_create_nonfull_slab<64>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<1>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<2>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<4>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<8>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<16>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<32>(const pool_constants& P, pool_state& s);
-template void merge_deallocated_bits<64>(const pool_constants& P, pool_state& s);
-template void maybe_give_back_empty_slab<1>(const pool_constants& P, pool_state& s, u32 slab);
-template void maybe_give_back_empty_slab<2>(const pool_constants& P, pool_state& s, u32 slab);
-template void maybe_give_back_empty_slab<4>(const pool_constants& P, pool_state& s, u32 slab);
-template void maybe_give_back_empty_slab<8>(const pool_constants& P, pool_state& s, u32 slab);
-template void maybe_give_back_empty_slab<16>(const pool_constants& P, pool_state& s, u32 slab);
-template void maybe_give_back_empty_slab<32>(const pool_constants& P, pool_state& s, u32 slab);
-template void maybe_give_back_empty_slab<64>(const pool_constants& P, pool_state& s, u32 slab);
-template void push_slab_to_merge<1>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
-template void push_slab_to_merge<2>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
-template void push_slab_to_merge<4>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
-template void push_slab_to_merge<8>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
-template void push_slab_to_merge<16>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
-template void push_slab_to_merge<32>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
-template void push_slab_to_merge<64>(const pool_constants& P, pool_state& s, u32 slab,
-                                     bool is_slab_emptied) noexcept;
+template u32 find_or_create_nonfull_slab<1>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<2>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<4>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<8>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<16>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<32>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<64>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template u32 find_or_create_nonfull_slab<1>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template u32 find_or_create_nonfull_slab<2>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template u32 find_or_create_nonfull_slab<4>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template u32 find_or_create_nonfull_slab<8>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template u32 find_or_create_nonfull_slab<16>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template u32 find_or_create_nonfull_slab<32>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template u32 find_or_create_nonfull_slab<64>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void maybe_give_back_empty_slab<1>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                            u32);
+template void maybe_give_back_empty_slab<2>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                            u32);
+template void maybe_give_back_empty_slab<4>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                            u32);
+template void maybe_give_back_empty_slab<8>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                            u32);
+template void maybe_give_back_empty_slab<16>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                             u32);
+template void maybe_give_back_empty_slab<32>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                             u32);
+template void maybe_give_back_empty_slab<64>(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                             u32);
+template void maybe_give_back_empty_slab<1>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32);
+template void maybe_give_back_empty_slab<2>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32);
+template void maybe_give_back_empty_slab<4>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32);
+template void maybe_give_back_empty_slab<8>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32);
+template void maybe_give_back_empty_slab<16>(const pool_constants&, pool_state<thread_model::multi_threaded>&,
+                                             u32);
+template void maybe_give_back_empty_slab<32>(const pool_constants&, pool_state<thread_model::multi_threaded>&,
+                                             u32);
+template void maybe_give_back_empty_slab<64>(const pool_constants&, pool_state<thread_model::multi_threaded>&,
+                                             u32);
+template void merge_deallocated_bits<1>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void merge_deallocated_bits<2>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void merge_deallocated_bits<4>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void merge_deallocated_bits<8>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void merge_deallocated_bits<16>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void merge_deallocated_bits<32>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void merge_deallocated_bits<64>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void push_slab_to_merge<1>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                    bool) noexcept;
+template void push_slab_to_merge<2>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                    bool) noexcept;
+template void push_slab_to_merge<4>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                    bool) noexcept;
+template void push_slab_to_merge<8>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                    bool) noexcept;
+template void push_slab_to_merge<16>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                     bool) noexcept;
+template void push_slab_to_merge<32>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                     bool) noexcept;
+template void push_slab_to_merge<64>(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                     bool) noexcept;
+template struct pool<thread_model::single_threaded>;
+template pool<thread_model::single_threaded>* create_pool<thread_model::single_threaded>(const pool_constants&,
+                                                                                         arena*);
+template void destroy_pool(pool<thread_model::single_threaded>*) noexcept;
+template void give_back_empty_slabs(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void add_to_nonfull_slab_bitmap(const pool_constants&, pool_state<thread_model::single_threaded>&, u32,
+                                         u32);
+template void remove_from_nonfull_slab_bitmap(const pool_constants&, pool_state<thread_model::single_threaded>&,
+                                              u32);
+template void add_to_emptied_slab_bitmap(const pool_constants&, pool_state<thread_model::single_threaded>&, u32);
+template void push_pool_needing_empty_slab_check(pool_state<thread_model::single_threaded>&) noexcept;
+template void set_needs_empty_slab_check(pool_state<thread_model::single_threaded>&) noexcept;
+template struct pool<thread_model::multi_threaded>;
+template pool<thread_model::multi_threaded>* create_pool<thread_model::multi_threaded>(const pool_constants&,
+                                                                                       arena*);
+template void destroy_pool(pool<thread_model::multi_threaded>*) noexcept;
+template void give_back_empty_slabs(const pool_constants&, pool_state<thread_model::multi_threaded>&);
+template void add_to_nonfull_slab_bitmap(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32,
+                                         u32);
+template void remove_from_nonfull_slab_bitmap(const pool_constants&, pool_state<thread_model::multi_threaded>&,
+                                              u32);
+template void add_to_emptied_slab_bitmap(const pool_constants&, pool_state<thread_model::multi_threaded>&, u32);
+template void push_pool_needing_empty_slab_check(pool_state<thread_model::multi_threaded>&) noexcept;
+template void set_needs_empty_slab_check(pool_state<thread_model::multi_threaded>&) noexcept;
 
 } // namespace floormat::slab::detail

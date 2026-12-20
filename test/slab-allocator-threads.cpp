@@ -599,7 +599,7 @@ void test_slabs_emptied_while_pool_locked()
     char* p[n];
     for (char*& x : p)
         x = allocate_bytes(a);
-    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<1024, 1, test_object<1024>>());
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<1024, 1, test_object<1024>>());
     fm_assert(s.num_slabs_created == 3);
     slab::detail::lock_pool(s);
     run_threads<1>([&](u32) {
@@ -725,12 +725,11 @@ void test_emptied_slab_bytes_with_deallocating_threads()
         });
     };
     auto bytes_of_emptied_slabs = [&] {
-        const slab::detail::pool_state* const states[] = {r.template pool_state<1024, 1, test_object<1024>>(),
-                                                          r.template pool_state<2048, 1, test_object<2048>>(),
-                                                          r.template pool_state<4096, 1, test_object<4096>>(),
-                                                          r.template pool_state<8192, 1, test_object<8192>>()};
+        const slab::detail::pool_state<multi_threaded>* const states[] = {
+            r.template pool_state<1024, 1, test_object<1024>>(), r.template pool_state<2048, 1, test_object<2048>>(),
+            r.template pool_state<4096, 1, test_object<4096>>(), r.template pool_state<8192, 1, test_object<8192>>()};
         usize bytes = 0;
-        for (const slab::detail::pool_state* s : states)
+        for (const auto* s : states)
             for (u32 k = 0; k < s->num_slabs_created; k++)
                 if (s->emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64))
                     bytes += slab_bytes;
@@ -951,7 +950,7 @@ double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::millisec
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
     fm_assert((r.num_committed_slabs<16, 16>() == 1));
-    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<16, 16>());
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<16, 16>());
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
     original_give_back_empty_slabs_of_all_pools = arena.give_back_empty_slabs_of_all_pools;
     arena.give_back_empty_slabs_of_all_pools = &count_then_give_back_empty_slabs_of_all_pools;
@@ -1072,7 +1071,7 @@ constexpr slab::tunables one_slab_tunables{.arena_reservation_bytes = 1 << 20, .
 // Frees p, a buffer of slab 0 while the slab is off the list, as deallocate() does. Calls f after setting
 // needs_merge, before listing the slab.
 template<typename F>
-void free_calling_before_listing_slab_0(slab::detail::pool_state& s, char* p, u32 bytes, F&& f)
+void free_calling_before_listing_slab_0(slab::detail::pool_state<multi_threaded>& s, char* p, u32 bytes, F&& f)
 {
     auto& d = static_cast<slab::detail::slab_deallocation_bitmap<1>*>(s.deallocation_bitmaps)[0];
     const u32 i = (u32)(((usize)(p - s.arena_base) - (usize)d.first_buffer_offset * 16) / bytes);
@@ -1099,7 +1098,7 @@ void test_free_into_slab_with_unfinished_free()
     static_assert(P.max_slabs == 1 && P.num_buffers_in_first_slab == 2);
     R r;
     char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
-    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<bytes, 16>());
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<bytes, 16>());
     auto& d = static_cast<slab::detail::slab_deallocation_bitmap<1>*>(s.deallocation_bitmaps)[0];
     const u32 i = (u32)(((usize)(p[0] - s.arena_base) - (usize)d.first_buffer_offset * 16) / bytes);
     slab::detail::poison_memory_region(p[0], bytes);
@@ -1119,7 +1118,7 @@ void test_free_into_slab_with_unfinished_push()
     constexpr u32 bytes = 512 << 10;
     R r;
     char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
-    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<bytes, 16>());
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<bytes, 16>());
     void* q = nullptr;
     free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
         r.deallocate<bytes, 16>(p[1]);
@@ -1137,7 +1136,7 @@ void test_full_reservation_reclaiming_slab_with_unfinished_push()
     constexpr u32 bytes = 512 << 10;
     R r;
     char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
-    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<bytes, 16>());
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<bytes, 16>());
     void* q = nullptr;
     free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
         r.deallocate<bytes, 16>(p[1]);
@@ -1153,7 +1152,7 @@ constexpr slab::tunables two_buffer_slab_tunables{.max_slab_bytes = 8 << 10, .ma
 
 // Returns the pool after p[0] and p[1] fill slab 0, and slab 1 is kept empty after holding p[2] and p[3].
 template<typename R, u32 Bytes>
-slab::detail::pool_state& allocate_slabs_with_kept_slab_1(R& r, char* (&p)[4])
+slab::detail::pool_state<multi_threaded>& allocate_slabs_with_kept_slab_1(R& r, char* (&p)[4])
 {
     static_assert(R::template pool_constants<Bytes, 16>.num_buffers_in_first_slab == 2 &&
                   R::template pool_constants<Bytes, 16>.num_buffers_per_slab == 2);
@@ -1161,7 +1160,7 @@ slab::detail::pool_state& allocate_slabs_with_kept_slab_1(R& r, char* (&p)[4])
         x = static_cast<char*>(r.template allocate<Bytes, 16>());
     r.template deallocate<Bytes, 16>(p[2]);
     r.template deallocate<Bytes, 16>(p[3]);
-    auto& s = const_cast<slab::detail::pool_state&>(*r.template pool_state<Bytes, 16>());
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<Bytes, 16>());
     fm_assert(s.num_slabs_created == 2 && s.kept_empty_slab == 1);
     return s;
 }

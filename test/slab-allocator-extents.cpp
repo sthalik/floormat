@@ -759,7 +759,7 @@ void test_slabs_of_pool_that_stopped_allocating_given_back()
     for (char* x : p)
         a.deallocate(x);
     r.template deallocate_array<16>(array, slab_bytes);
-    const slab::detail::pool_state& s = *r.template pool_state<1024, 1, test_object<1024>>();
+    const auto& s = *r.template pool_state<1024, 1, test_object<1024>>();
     fm_assert(s.num_slabs_created == num_slabs);
     // The frees gave back every empty slab but the one the pool keeps.
     fm_assert(s.num_given_back_slabs == num_slabs - 1);
