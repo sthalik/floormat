@@ -243,18 +243,19 @@ Array<T> mapped_array(u32 n)
     }};
 }
 
-template<typename Resource>
+template<usize BufferBytes = object_bytes, typename Resource>
 allocated_object* allocate_object(Resource& r)
+    requires (BufferBytes >= object_bytes)
 {
-    auto* const p = ::new (r.template allocate<object_bytes, object_align>()) allocated_object;
+    auto* const p = ::new (r.template allocate<BufferBytes, object_align>()) allocated_object;
     p->words[0] = 0;
     return p;
 }
 
-template<typename Resource>
+template<usize BufferBytes = object_bytes, typename Resource>
 void deallocate_object(Resource& r, allocated_object* p) noexcept
 {
-    r.template deallocate<object_bytes, object_align>(p);
+    r.template deallocate<BufferBytes, object_align>(p);
 }
 
 template<typename Resource>
@@ -348,17 +349,17 @@ void Slab_AllocateThenDeallocate(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * N);
 }
 
-template<typename Resource, u32 N>
+template<typename Resource, u32 N, usize BufferBytes = object_bytes>
 void Slab_ContendedAllocateThenDeallocate(benchmark::State& state)
 {
     static Resource r;
     allocated_object* objects[N];
     const auto allocate_then_deallocate = [&] [[fm_always_inline]] () {
         for (u32 i = 0; i < N; i++)
-            objects[i] = allocate_object(r);
+            objects[i] = allocate_object<BufferBytes>(r);
         benchmark::ClobberMemory();
         for (u32 i = 0; i < N; i++)
-            deallocate_object(r, objects[i]);
+            deallocate_object<BufferBytes>(r, objects[i]);
     };
     allocate_then_deallocate();
     for (auto _ : state)
@@ -366,7 +367,7 @@ void Slab_ContendedAllocateThenDeallocate(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * N);
 }
 
-template<typename Resource, u32 N>
+template<typename Resource, u32 N, usize BufferBytes = object_bytes>
 void Slab_ContendedRandomReplacement(benchmark::State& state)
 {
     static_assert(std::has_single_bit(N));
@@ -375,20 +376,21 @@ void Slab_ContendedRandomReplacement(benchmark::State& state)
     // Google Benchmark's threads wait for each other on entering and leaving the timed loop.
     if (state.thread_index() == 0)
         for (void*& slot : slots)
-            slot = allocate_object(r);
+            slot = allocate_object<BufferBytes>(r);
     u64 xorshift_state = 0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1);
     for (auto _ : state)
     {
         xorshift_state ^= xorshift_state << 13;
         xorshift_state ^= xorshift_state >> 7;
         xorshift_state ^= xorshift_state << 17;
-        auto* const p = allocate_object(r);
+        auto* const p = allocate_object<BufferBytes>(r);
         void*& slot = slots[xorshift_state & (N - 1)];
-        deallocate_object(r, static_cast<allocated_object*>(atomic_exchange(&slot, p, memory_order::acq_rel)));
+        void* const replaced_object = atomic_exchange(&slot, static_cast<void*>(p), memory_order::acq_rel);
+        deallocate_object<BufferBytes>(r, static_cast<allocated_object*>(replaced_object));
     }
     if (state.thread_index() == 0)
         for (void* slot : slots)
-            deallocate_object(r, static_cast<allocated_object*>(slot));
+            deallocate_object<BufferBytes>(r, static_cast<allocated_object*>(slot));
     state.SetItemsProcessed(state.iterations());
 }
 
@@ -1179,6 +1181,12 @@ void register_contended_cases(const std::string& name)
                                           &Slab_ContendedAllocateThenDeallocate<Resource, 64>),
              benchmark::RegisterBenchmark("Slab_ContendedRandomReplacement/" + name + "/n:65536",
                                           &Slab_ContendedRandomReplacement<Resource, 65536>),
+             // A thread cache holds no buffer over 8 KiB, so with one these rows' frees take the pool's lock.
+             benchmark::RegisterBenchmark(
+                 "Slab_ContendedAllocateThenDeallocate/" + name + "/n:64/buffer_bytes:16384",
+                 &Slab_ContendedAllocateThenDeallocate<Resource, 64, 16384>),
+             benchmark::RegisterBenchmark("Slab_ContendedRandomReplacement/" + name + "/n:1024/buffer_bytes:16384",
+                                          &Slab_ContendedRandomReplacement<Resource, 1024, 16384>),
          })
     {
         b->UseRealTime();
