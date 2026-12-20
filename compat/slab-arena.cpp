@@ -90,6 +90,7 @@ bool superpages_enabled()
 #endif
 }
 
+template<thread_model ThreadModel>
 void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_requested)
 {
     char* const p = a.base + a.bytes_until_superpages + (usize)i * superpage_bytes;
@@ -116,6 +117,8 @@ void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_reque
         if (!find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags, PAGE_READWRITE, nullptr, 0))
             abort_with_win32_error("commit", superpage_bytes);
     }
+    else if constexpr (ThreadModel == thread_model::single_threaded)
+        a.large_page_superpage_bitmap[i / 64] |= bit;
     else
         atomic_fetch_or(&a.large_page_superpage_bitmap[i / 64], bit, memory_order::relaxed);
 #else
@@ -126,15 +129,28 @@ void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_reque
         (void)madvise(p, superpage_bytes, MADV_HUGEPAGE);
 #endif
 #endif
-    const u64 old_word = atomic_fetch_or(&a.committed_superpage_bitmap[i / 64], bit, memory_order::release);
-    fm_assert(!(old_word & bit));
+    if constexpr (ThreadModel == thread_model::single_threaded)
+    {
+        fm_assert(!(a.committed_superpage_bitmap[i / 64] & bit));
+        a.committed_superpage_bitmap[i / 64] |= bit;
+    }
+    else
+    {
+        const u64 old_word = atomic_fetch_or(&a.committed_superpage_bitmap[i / 64], bit, memory_order::release);
+        fm_assert(!(old_word & bit));
+    }
 }
 
+template<thread_model ThreadModel>
 bool is_superpage_committed(const arena& a, u32 i)
 {
-    return atomic_load(&a.committed_superpage_bitmap[i / 64], memory_order::acquire) & u64{1} << (i % 64);
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        return a.committed_superpage_bitmap[i / 64] & u64{1} << (i % 64);
+    else
+        return atomic_load(&a.committed_superpage_bitmap[i / 64], memory_order::acquire) & u64{1} << (i % 64);
 }
 
+template<thread_model ThreadModel>
 void recommit_arena_bytes(arena& a, usize begin, usize end)
 {
     const usize base_offset = (usize)(a.base - a.memory.data());
@@ -149,18 +165,21 @@ void recommit_arena_bytes(arena& a, usize begin, usize end)
         const u32 last = (u32)(round_up(end - a.bytes_until_superpages, superpage_bytes) / superpage_bytes);
         u64 num_recommits = 0;
         for (u32 i = first; i < last; i++)
-            if (!is_superpage_committed(a, i))
+            if (!is_superpage_committed<ThreadModel>(a, i))
             {
-                commit_superpage(a, i, a.is_free_superpage_kept_committed);
+                commit_superpage<ThreadModel>(a, i, a.is_free_superpage_kept_committed);
                 num_recommits++;
             }
-        if (num_recommits)
+        if constexpr (ThreadModel == thread_model::single_threaded)
+            a.num_superpage_recommits += num_recommits;
+        else if (num_recommits)
             atomic_fetch_add(&a.num_superpage_recommits, num_recommits, memory_order::relaxed);
     }
 }
 
 // Commits the bytes [begin, end) from a.base below a.bytes_until_superpages and the 2 MiB pages
 // [first_superpage, num_superpages) past it. Earlier superpages may have been decommitted.
+template<thread_model ThreadModel>
 void commit_arena_bytes(arena& a, usize begin, usize end, u32 first_superpage, u32 num_superpages)
 {
     const usize base_offset = (usize)(a.base - a.memory.data());
@@ -171,9 +190,15 @@ void commit_arena_bytes(arena& a, usize begin, usize end, u32 first_superpage, u
         if (begin < a.bytes_until_superpages)
             a.memory.commit(base_offset + begin, a.bytes_until_superpages - begin);
         for (u32 i = first_superpage; i < num_superpages; i++)
-            commit_superpage(a, i, true);
+            commit_superpage<ThreadModel>(a, i, true);
         if (first_superpage < num_superpages)
-            atomic_fetch_add(&a.num_committed_superpages, num_superpages - first_superpage, memory_order::release);
+        {
+            if constexpr (ThreadModel == thread_model::single_threaded)
+                a.num_committed_superpages += num_superpages - first_superpage;
+            else
+                atomic_fetch_add(&a.num_committed_superpages, num_superpages - first_superpage,
+                                 memory_order::release);
+        }
     }
 }
 
@@ -997,6 +1022,7 @@ void lazy_decommit_batch::flush(virtual_memory& memory)
 
 // Returns true when it decommitted a page that must be committed again before use,
 // which with is_lazy holds only for Windows large pages.
+template<thread_model ThreadModel>
 bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy, lazy_decommit_batch& batch)
 {
     bool has_decommitted_pages = !is_lazy;
@@ -1031,7 +1057,7 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy, 
             first_superpage_in_run = last;
         };
         for (u32 i = first; i < last; i++)
-            if (!is_superpage_committed(a, i))
+            if (!is_superpage_committed<ThreadModel>(a, i))
                 decommit_run_lazily(i);
             else
             {
@@ -1059,13 +1085,24 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy, 
 #ifdef _WIN32
                 if (!VirtualFree(p, superpage_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER))
                     abort_with_win32_error("decommit superpage", superpage_bytes);
-                atomic_fetch_and(&a.large_page_superpage_bitmap[i / 64], ~bit, memory_order::relaxed);
+                if constexpr (ThreadModel == thread_model::single_threaded)
+                    a.large_page_superpage_bitmap[i / 64] &= ~bit;
+                else
+                    atomic_fetch_and(&a.large_page_superpage_bitmap[i / 64], ~bit, memory_order::relaxed);
 #else
                 a.memory.decommit((usize)(p - a.memory.data()), superpage_bytes);
 #endif
-                const u64 old_word = atomic_fetch_and(&a.committed_superpage_bitmap[i / 64], ~bit,
-                                                      memory_order::relaxed);
-                fm_assert(old_word & bit);
+                if constexpr (ThreadModel == thread_model::single_threaded)
+                {
+                    fm_assert(a.committed_superpage_bitmap[i / 64] & bit);
+                    a.committed_superpage_bitmap[i / 64] &= ~bit;
+                }
+                else
+                {
+                    const u64 old_word = atomic_fetch_and(&a.committed_superpage_bitmap[i / 64], ~bit,
+                                                          memory_order::relaxed);
+                    fm_assert(old_word & bit);
+                }
                 has_decommitted_pages = true;
             }
         decommit_run_lazily(last);
@@ -1078,6 +1115,7 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy, 
 
 // Returns whether decommit_free_extent_pages(a, begin, end) would decommit a page. Under the arena lock the
 // free extent stays listed, and no thread commits or decommits a listed extent's whole 2 MiB pages.
+template<thread_model ThreadModel>
 bool has_decommittable_page(const arena& a, usize begin, usize end)
 {
     if (end <= begin)
@@ -1093,7 +1131,10 @@ bool has_decommittable_page(const arena& a, usize begin, usize end)
             u64 range_mask = ~u64{0} << (i % 64);
             if (i / 64 == last / 64)
                 range_mask &= (u64{1} << (last % 64)) - 1;
-            if (atomic_load(&a.committed_superpage_bitmap[i / 64], memory_order::acquire) & range_mask)
+            const u64 word = ThreadModel == thread_model::single_threaded
+                             ? a.committed_superpage_bitmap[i / 64]
+                             : atomic_load(&a.committed_superpage_bitmap[i / 64], memory_order::acquire);
+            if (word & range_mask)
                 return true;
         }
         return false;
@@ -1190,7 +1231,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                  (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes &&
                                !is_free_extent_kept_committed(a, end)))
         {
-            if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) & ~(page - 1)))
+            if (has_decommittable_page<ThreadModel>(a, round_up(start + 16, page), (end - 16) & ~(page - 1)))
             {
                 remove_from_free_list<DecommitPolicy>(a, first);
                 mark_unlisted_free_extent<ThreadModel>(a, start, end, arena::extent_decommit_marker);
@@ -1255,7 +1296,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     {
         auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        if (decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) & ~(page - 1), is_lazy, batch))
+        if (decommit_free_extent_pages<ThreadModel>(a, round_up(start + 16, page), (end - 16) & ~(page - 1),
+                                                    is_lazy, batch))
         {
             h.state.has_decommitted_pages = true;
             store_free_extent_header(a, first, h);
@@ -1577,7 +1619,8 @@ allocate_from_free_extent:
                 if (end < f.end)
                     mark_unlisted_free_extent<ThreadModel>(a, end, f.end, arena::extent_commit_marker);
                 unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
-                recommit_arena_bytes(a, start > f.start ? start - 16 : start, end < f.end ? end + 16 : end);
+                recommit_arena_bytes<ThreadModel>(a, start > f.start ? start - 16 : start,
+                                                  end < f.end ? end + 16 : end);
                 lock_arena<ThreadModel>(a);
                 if (start > f.start)
                     relist_free_extent<DecommitPolicy>(a, f.start, start, arena::extent_commit_marker,
@@ -1694,14 +1737,14 @@ allocate_from_free_extent:
             else
                 unlock_arena<ThreadModel, DecommitPolicy>(a);
             if (f.state.has_decommitted_pages)
-                recommit_arena_bytes(a, f.start, bump);
+                recommit_arena_bytes<ThreadModel>(a, f.start, bump);
             // Another thread may still be committing the 2 MiB page holding bump.
             if (a.bytes_until_superpages != no_superpages && bump > a.bytes_until_superpages &&
                 (bump - a.bytes_until_superpages) % superpage_bytes)
                 if (const u32 i = (u32)((bump - a.bytes_until_superpages) / superpage_bytes); i < first_superpage)
-                    while (!is_superpage_committed(a, i))
+                    while (!is_superpage_committed<ThreadModel>(a, i))
                         std::this_thread::yield();
-            commit_arena_bytes(a, bump, end, first_superpage, num_superpages);
+            commit_arena_bytes<ThreadModel>(a, bump, end, first_superpage, num_superpages);
             if (has_free_front)
             {
                 lock_arena<ThreadModel>(a);
