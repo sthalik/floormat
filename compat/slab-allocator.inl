@@ -277,6 +277,84 @@ void deallocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& poo
                                                          IsEmptySlabGivenBack>(pool, p);
 }
 
+// Returns a buffer of bin's current slab, marked allocated, or nullptr when the slow path must run. It runs for the
+// slab's last free buffer, so that it can give up the slab once full.
+template<u32 NumWords>
+[[fm_always_inline]] inline char* take_buffer_from_current_slab(thread_cache_bin* bin, u32 buffer_bytes) noexcept
+{
+    if (!bin) [[unlikely]]
+        return nullptr;
+    owned_slab_state& o = bin->owned_slabs;
+    auto* const r = static_cast<slab_ownership_record<NumWords>*>(o.current_slab_record);
+    if (!r) [[unlikely]]
+        return nullptr;
+    auto& f = r->free_bitmap;
+    u32 w = 0;
+    if constexpr (NumWords > 1)
+        w = (u32)std::countr_zero(f.summary);
+    const u64 word = f.words[w];
+    if (!(word & (word - 1))) [[unlikely]]
+    {
+        if constexpr (NumWords == 1)
+            return nullptr;
+        else if (!(f.summary & (f.summary - 1)))
+            return nullptr;
+        else
+            f.summary &= f.summary - 1;
+    }
+    const u32 i = w * 64 + (u32)std::countr_zero(word);
+    char* const p = o.first_buffer_address_of_current_slab + (usize)i * buffer_bytes;
+    f.words[w] = word & (word - 1);
+    if constexpr (NumWords > 1)
+        f.num_allocated_buffers++;
+    atomic_store(&o.net_allocated_buffers, atomic_load(&o.net_allocated_buffers, memory_order::relaxed) + 1,
+                 memory_order::relaxed);
+    [[assume(p != nullptr)]];
+    return p;
+}
+
+// Frees p and returns true, or returns false having changed nothing when
+// deallocate_buffer_with_thread_owned_slabs_slowpath() must run. The caller passes P's members of the same names.
+template<u32 NumWords>
+[[fm_always_inline]] inline bool deallocate_buffer_in_owned_slab_of_last_deallocation(
+    const pool_constants& P, thread_cache_bin* bin, void* p, u32 buffer_bytes, u32 buffer_index_multiplier,
+    u32 num_buffers_per_slab) noexcept
+{
+    if (!bin) [[unlikely]]
+        return false;
+    owned_slab_state& o = bin->owned_slabs;
+    const u64 offset_in_slab = (usize)((uptr)p - (uptr)o.first_buffer_address_of_last_deallocation);
+    if (offset_in_slab >= o.slab_bytes_of_last_deallocation) [[unlikely]]
+        return false;
+    auto& f = static_cast<slab_ownership_record<NumWords>*>(o.record_of_last_deallocation)->free_bitmap;
+    const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
+    fm_assert(i * buffer_bytes == offset_in_slab);
+    const u32 w = i / 64;
+    const u64 mask = u64{1} << (i % 64);
+    const u64 old = f.words[w];
+    fm_assert(!(old & mask));
+    bool is_slab_emptied;
+    if constexpr (NumWords > 1)
+        is_slab_emptied = f.num_allocated_buffers == 1;
+    else
+    {
+        const u32 num_buffers = o.slab_of_last_deallocation ? num_buffers_per_slab : P.num_buffers_in_first_slab;
+        is_slab_emptied = (old | mask) == ~u64{0} >> (64 - num_buffers);
+    }
+    if (is_slab_emptied && o.record_of_last_deallocation != o.current_slab_record) [[unlikely]]
+        return false;
+    poison_memory_region(p, buffer_bytes);
+    f.words[w] = old | mask;
+    if constexpr (NumWords > 1)
+    {
+        f.summary |= u64{1} << w;
+        f.num_allocated_buffers--;
+    }
+    atomic_store(&o.net_allocated_buffers, atomic_load(&o.net_allocated_buffers, memory_order::relaxed) - 1,
+                 memory_order::relaxed);
+    return true;
+}
+
 template<typename F>
 decltype(auto) call_with_num_bitmap_words(u32 num_words, F&& f)
 {
@@ -553,6 +631,10 @@ constexpr auto memory_resource<Tag, Tunables>::allocate_array_buffer_function()
 {
     if constexpr (has_thread_cache)
         return &allocate_buffer_with_thread_cache;
+    else if constexpr (has_thread_owned_slabs)
+        return +[](pool_type& pool, usize bytes) noexcept {
+            return allocate_buffer_with_thread_owned_slabs<NumWords>(pool, bytes, pool.P.buffer_bytes);
+        };
     else
         return &detail::allocate_buffer_in_pool_fastpath<NumWords>;
 }
@@ -564,6 +646,12 @@ constexpr auto memory_resource<Tag, Tunables>::deallocate_array_buffer_function(
     constexpr bool is_empty_slab_given_back = Tunables.is_empty_slab_given_back;
     if constexpr (has_thread_cache)
         return &deallocate_buffer_with_thread_cache;
+    else if constexpr (has_thread_owned_slabs)
+        return +[](pool_type& pool, void* p) noexcept {
+            const detail::pool_constants& P = pool.P;
+            deallocate_buffer_with_thread_owned_slabs<NumWords>(pool, p, P, P.buffer_bytes, P.buffer_index_multiplier,
+                                                                P.num_buffers_per_slab);
+        };
     else if constexpr (Tunables.is_slab_of_last_deallocation_cached)
         return &detail::deallocate_buffer_in_pool_fastpath<NumWords, is_empty_slab_given_back>;
     else
@@ -703,6 +791,31 @@ memory_resource<Tag, Tunables>::deallocate_buffer_with_thread_cache(pool_type& p
 }
 
 template<typename Tag, tunables Tunables>
+template<u32 NumWords>
+inline char* memory_resource<Tag, Tunables>::allocate_buffer_with_thread_owned_slabs(pool_type& pool, usize bytes,
+                                                                                     u32 buffer_bytes) noexcept
+{
+    char* p = detail::take_buffer_from_current_slab<NumWords>(find_thread_cache_bin(pool), buffer_bytes);
+    if (!p) [[unlikely]]
+        p = detail::allocate_buffer_with_thread_owned_slabs_slowpath(pool);
+    detail::unpoison_memory_region(p, bytes);
+    return p;
+}
+
+template<typename Tag, tunables Tunables>
+template<u32 NumWords>
+inline void memory_resource<Tag, Tunables>::deallocate_buffer_with_thread_owned_slabs(
+    pool_type& pool, void* p, const detail::pool_constants& P, u32 buffer_bytes, u32 buffer_index_multiplier,
+    u32 num_buffers_per_slab) noexcept
+{
+    if (!Tunables.is_slab_of_last_deallocation_cached ||
+        !detail::deallocate_buffer_in_owned_slab_of_last_deallocation<NumWords>(
+            P, find_thread_cache_bin(pool), p, buffer_bytes, buffer_index_multiplier, num_buffers_per_slab))
+        [[unlikely]]
+        detail::deallocate_buffer_with_thread_owned_slabs_slowpath(pool, p);
+}
+
+template<typename Tag, tunables Tunables>
 auto memory_resource<Tag, Tunables>::check_thread_collision() noexcept
 {
 #ifdef FM_NO_DEBUG3
@@ -742,6 +855,9 @@ inline void* memory_resource<Tag, Tunables>::allocate() noexcept
         }
         else if constexpr (has_thread_cache)
             return assume_aligned<P.buffer_align>(allocate_buffer_with_thread_cache(*pool, Size));
+        else if constexpr (has_thread_owned_slabs)
+            return assume_aligned<P.buffer_align>(
+                allocate_buffer_with_thread_owned_slabs<P.num_bitmap_words_per_slab>(*pool, Size, P.buffer_bytes));
         else
         {
             char* const p = detail::allocate_buffer<P.num_bitmap_words_per_slab>(P, pool->s, P.buffer_bytes);
@@ -776,6 +892,9 @@ inline void memory_resource<Tag, Tunables>::deallocate(void* p) noexcept
         }
         else if constexpr (has_thread_cache)
             deallocate_buffer_with_thread_cache(*pool, p);
+        else if constexpr (has_thread_owned_slabs)
+            deallocate_buffer_with_thread_owned_slabs<P.num_bitmap_words_per_slab>(
+                *pool, p, P, P.buffer_bytes, P.buffer_index_multiplier, P.num_buffers_per_slab);
         else
             detail::deallocate_buffer<P.num_bitmap_words_per_slab>(
                 P, pool->s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab,
@@ -819,6 +938,8 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
                     else
                         detail::unpoison_memory_region(p, bytes);
                 }
+                else if constexpr (has_thread_owned_slabs)
+                    p = allocate_buffer_with_thread_owned_slabs<N>(*pool, bytes, buffer_bytes);
                 else
                     p = allocate_array_buffer_function<N>()(*pool, bytes);
                 return assume_aligned<(Align < 16 ? 16 : Align)>(p);
@@ -938,6 +1059,10 @@ inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize byte
                     detail::deallocate_buffer_in_pool<N, true,
                                                       is_empty_slab_given_back>(*pool, p);
             }
+            else if constexpr (has_thread_owned_slabs)
+                deallocate_buffer_with_thread_owned_slabs<N>(*pool, p, pool->P, buffer_bytes,
+                                                             (u32)detail::buffer_index_multiplier(buffer_bytes),
+                                                             num_buffers_per_slab);
             else
                 deallocate_array_buffer_function<N>()(*pool, p);
         });
@@ -1037,6 +1162,11 @@ void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
                 if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
                     detail::free_buffers_of_thread_cache_bin(*pool, *bin);
             });
+        else if constexpr (has_thread_owned_slabs)
+            for_each_pool([](pool_type* pool) {
+                if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
+                    detail::return_empty_owned_slabs_to_pool(*pool, *bin);
+            });
         detail::release_unused_memory<Tunables.thread_model, Tunables.decommit_policy>(_arena);
     }
 }
@@ -1055,16 +1185,25 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
         return atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
     else
     {
-        if constexpr (has_thread_cache)
+        if constexpr (has_thread_owned_slabs)
         {
             if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
-                detail::free_buffers_of_thread_cache_bin(*pool, *bin);
-            detail::lock_pool(pool->s);
+                detail::return_empty_owned_slabs_to_pool(*pool, *bin);
+            return detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
         }
-        const u32 ret = pool->s.num_allocated_buffers;
-        if constexpr (has_thread_cache)
-            detail::unlock_pool(pool->s);
-        return ret;
+        else
+        {
+            if constexpr (has_thread_cache)
+            {
+                if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
+                    detail::free_buffers_of_thread_cache_bin(*pool, *bin);
+                detail::lock_pool(pool->s);
+            }
+            const u32 ret = pool->s.num_allocated_buffers;
+            if constexpr (has_thread_cache)
+                detail::unlock_pool(pool->s);
+            return ret;
+        }
     }
 }
 
@@ -1085,6 +1224,12 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
             ret += pool->s.num_allocated_buffers;
             detail::unlock_pool(pool->s);
         }
+        else if constexpr (has_thread_owned_slabs)
+        {
+            if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
+                detail::return_empty_owned_slabs_to_pool(*pool, *bin);
+            ret += detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
+        }
         else
             ret += pool->s.num_allocated_buffers;
     });
@@ -1103,14 +1248,19 @@ u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has
         return 0;
     else
     {
-        if constexpr (has_thread_cache)
+        if constexpr (has_thread_cache || has_thread_owned_slabs)
         {
             if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
-                detail::free_buffers_of_thread_cache_bin(*pool, *bin);
+            {
+                if constexpr (has_thread_cache)
+                    detail::free_buffers_of_thread_cache_bin(*pool, *bin);
+                else
+                    detail::return_empty_owned_slabs_to_pool(*pool, *bin);
+            }
             detail::lock_pool(pool->s);
         }
         const u32 ret = pool->s.num_slabs_created - pool->s.num_given_back_slabs;
-        if constexpr (has_thread_cache)
+        if constexpr (has_thread_cache || has_thread_owned_slabs)
             detail::unlock_pool(pool->s);
         return ret;
     }
