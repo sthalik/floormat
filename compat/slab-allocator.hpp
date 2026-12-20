@@ -545,8 +545,9 @@ class memory_resource final
     template<usize Align> [[fm_noinline]] [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
     template<usize Align> [[fm_noinline]] void deallocate_array_slowpath(void* p, usize bytes) noexcept;
     // Return the functions a pool whose slabs have NumWords bitmap words calls through its pointers.
-    template<u32 NumWords> static constexpr auto allocate_array_buffer_function();
-    template<u32 NumWords> static constexpr auto deallocate_array_buffer_function();
+    // A nonzero BufferBytes must be the pool's buffer_bytes.
+    template<u32 NumWords, u32 BufferBytes = 0> static constexpr auto allocate_array_buffer_function();
+    template<u32 NumWords, u32 BufferBytes = 0> static constexpr auto deallocate_array_buffer_function();
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
     // Returns the calling thread's bin for pool, or nullptr when it has none.
     [[fm_always_inline]] static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
