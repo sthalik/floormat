@@ -7,6 +7,7 @@
 #include "valgrind.hpp"
 #include "stl/thread.hpp"
 #include <bit>
+#include <compare>
 #include <cstring>
 #include <utility>
 #include <cr/ArrayView.h>
@@ -225,6 +226,7 @@ struct free_extent_state
     // Automatic passes that visited the extent since it was freed, counted up to decommit_delay_in_passes.
     u32 num_decommit_passes_since_freed : std::bit_width(arena::max_decommit_delay_in_passes) = 0;
 };
+static_assert(sizeof(free_extent_state) == sizeof(arena::designated_victim_state));
 
 u32 num_pagemap_units(usize bytes)
 {
@@ -264,7 +266,9 @@ struct extent_bounds
 struct free_list_index
 {
     u32 first_level_index, second_level_index;
+    auto operator<=>(const free_list_index&) const = default;
 };
+constexpr free_list_index no_free_list = {arena::num_first_level_indexes, 0};
 
 // Free extents are poisoned under ASan, except while the free extent lists access them.
 template<typename T>
@@ -632,10 +636,9 @@ void remove_from_free_list(arena& a, u32 start)
     }
 }
 
-// Returns a free extent of at least size 16-byte units, taken off its list, or {0, 0} when none is that large.
-// As with TLSF's mapping_search(), an extent on the size's own list may be missed.
-template<decommit_policy DecommitPolicy>
-extent_bounds take_free_extent(arena& a, usize size)
+// Returns the first nonempty free list whose extents all hold at least size 16-byte units, or no_free_list.
+// As with TLSF's mapping_search(), it may skip the size's own list.
+free_list_index find_suitable_free_list(const arena& a, usize size)
 {
     const u32 log2 = (u32)std::bit_width(size) - 1;
     const usize rounded = size + (usize{1} << (log2 - num_free_lists_per_first_level_index_log2)) - 1;
@@ -648,12 +651,17 @@ extent_bounds take_free_extent(arena& a, usize size)
         const u32 fl_bitmap = fl + 1 < arena::num_first_level_indexes
                               ? a.free_extent_lists.first_level_bitmap & ~0u << (fl + 1) : 0;
         if (!fl_bitmap)
-            return {};
+            return no_free_list;
         fl = (u32)std::countr_zero(fl_bitmap);
         sl_bitmap = a.free_extent_lists.second_level_bitmaps[fl];
     }
-    sl = (u32)std::countr_zero(sl_bitmap);
-    const u32 start = a.free_extent_lists.first_extents[fl][sl];
+    return {fl, (u32)std::countr_zero(sl_bitmap)};
+}
+
+template<decommit_policy DecommitPolicy>
+extent_bounds take_first_free_extent(arena& a, free_list_index list)
+{
+    const u32 start = a.free_extent_lists.first_extents[list.first_level_index][list.second_level_index];
     const auto h = load_free_extent_header(a, start);
     remove_from_free_list<DecommitPolicy>(a, start);
     return {(usize)start * 16, ((usize)start + h.size) * 16, h.state};
@@ -663,6 +671,37 @@ void subtract_from_net_bytes_freed(arena& a, u64 bytes)
 {
     a.net_bytes_freed_since_decommitting -= bytes < a.net_bytes_freed_since_decommitting
                                             ? bytes : a.net_bytes_freed_since_decommitting;
+}
+
+bool has_designated_victim(const arena& a)
+{
+    return a.designated_victim_end != 0;
+}
+
+template<decommit_policy DecommitPolicy>
+extent_bounds take_designated_victim(arena& a)
+{
+    const u32 start = a.designated_victim_start, end = a.designated_victim_end;
+    const auto state = std::bit_cast<free_extent_state>(a.designated_victim_state);
+    if (is_free_extent_decommittable<DecommitPolicy>(a, start, end, state))
+        a.decommittable_free_extent_bytes -= committed_free_extent_bytes(end - start, state);
+    a.free_extent_bytes -= (u64)(end - start) * 16;
+    a.designated_victim_end = 0;
+    return {(usize)start * 16, (usize)end * 16, state};
+}
+
+// start is in 16-byte units.
+template<decommit_policy DecommitPolicy>
+extent_bounds take_free_extent_at(arena& a, u32 start)
+{
+    if (has_designated_victim(a) && start == a.designated_victim_start)
+        return take_designated_victim<DecommitPolicy>(a);
+    else
+    {
+        const auto h = load_free_extent_header(a, start);
+        remove_from_free_list<DecommitPolicy>(a, start);
+        return {(usize)start * 16, ((usize)start + h.size) * 16, h.state};
+    }
 }
 
 // Puts the extent [start, end) on a free list, merged with the free extents on either side.
@@ -679,30 +718,32 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
     if (start > 0 && slab_index(load_pagemap_entry(a, (u32)((start - 1) / bytes_per_pagemap_entry)))
                      == arena::free_extent_marker)
     {
-        merged_start = (usize)load_from_free_extent<u32>(a.base + start - 16) * 16;
-        const auto h = load_free_extent_header(a, (u32)(merged_start / 16));
-        state.has_decommitted_pages |= h.state.has_decommitted_pages;
-        state.has_lazily_decommitted_pages |= h.state.has_lazily_decommitted_pages;
-        num_committed_units += h.state.num_committed_pagemap_units + 1;
+        // The designated victim has no footer.
+        const u32 prev_start = has_designated_victim(a) && start == (usize)a.designated_victim_end * 16
+                               ? a.designated_victim_start
+                               : load_from_free_extent<u32>(a.base + start - 16);
+        const extent_bounds prev = take_free_extent_at<DecommitPolicy>(a, prev_start);
+        merged_start = prev.start;
+        state.has_decommitted_pages |= prev.state.has_decommitted_pages;
+        state.has_lazily_decommitted_pages |= prev.state.has_lazily_decommitted_pages;
+        num_committed_units += prev.state.num_committed_pagemap_units + 1;
         if (start - merged_start > largest_part_bytes)
         {
             largest_part_bytes = start - merged_start;
-            state.num_decommit_passes_since_freed = h.state.num_decommit_passes_since_freed;
+            state.num_decommit_passes_since_freed = prev.state.num_decommit_passes_since_freed;
         }
-        remove_from_free_list<DecommitPolicy>(a, (u32)(merged_start / 16));
     }
     if (end < (usize)a.bump_offset * 16 &&
         slab_index(load_pagemap_entry(a, (u32)((end + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry)))
         == arena::free_extent_marker)
     {
-        const auto h = load_free_extent_header(a, (u32)(end / 16));
-        merged_end = end + (usize)h.size * 16;
-        state.has_decommitted_pages |= h.state.has_decommitted_pages;
-        state.has_lazily_decommitted_pages |= h.state.has_lazily_decommitted_pages;
-        num_committed_units += h.state.num_committed_pagemap_units + 1;
+        const extent_bounds next = take_free_extent_at<DecommitPolicy>(a, (u32)(end / 16));
+        merged_end = next.end;
+        state.has_decommitted_pages |= next.state.has_decommitted_pages;
+        state.has_lazily_decommitted_pages |= next.state.has_lazily_decommitted_pages;
+        num_committed_units += next.state.num_committed_pagemap_units + 1;
         if (merged_end - end > largest_part_bytes)
-            state.num_decommit_passes_since_freed = h.state.num_decommit_passes_since_freed;
-        remove_from_free_list<DecommitPolicy>(a, (u32)(end / 16));
+            state.num_decommit_passes_since_freed = next.state.num_decommit_passes_since_freed;
     }
     const u32 num_units = num_pagemap_units(merged_end - merged_start);
     state.num_committed_pagemap_units = num_committed_units < num_units ? num_committed_units : num_units;
@@ -744,16 +785,60 @@ void relist_free_extent(arena& a, usize start, usize end, u32 marker, free_exten
     put_extent_on_free_list<DecommitPolicy>(a, start, end, state);
 }
 
-// Returns a free extent holding bytes at a multiple of alignment, taken off its list, or {0, 0} if none is found.
-// Like take_free_extent(), it may miss an extent that fits.
+// No listed free extent is adjacent to the designated victim, since put_extent_on_free_list() merges the two.
+template<decommit_policy DecommitPolicy>
+void relist_designated_victim(arena& a)
+{
+    if (has_designated_victim(a))
+    {
+        const extent_bounds e = take_designated_victim<DecommitPolicy>(a);
+        insert_into_free_list<DecommitPolicy>(a, (u32)(e.start / 16), (u32)(e.end / 16), e.state);
+    }
+}
+
+// Makes the free extent [start, end) the designated victim. There must be none.
+template<decommit_policy DecommitPolicy>
+void make_designated_victim(arena& a, usize start, usize end, free_extent_state state)
+{
+    fm_debug3_assert(!has_designated_victim(a) && !state.has_decommitted_pages);
+    const u32 start_offset = (u32)(start / 16), end_offset = (u32)(end / 16);
+    if (is_free_extent_decommittable<DecommitPolicy>(a, start_offset, end_offset, state))
+        a.decommittable_free_extent_bytes += committed_free_extent_bytes(end_offset - start_offset, state);
+    a.free_extent_bytes += end - start;
+    a.designated_victim_start = start_offset;
+    a.designated_victim_end = end_offset;
+    a.designated_victim_state = std::bit_cast<u32>(state);
+}
+
+// Returns a free extent holding bytes at a multiple of alignment, taken off its list or the designated victim, or
+// {0, 0} if none is found. Like find_suitable_free_list(), it may miss an extent that fits.
 template<decommit_policy DecommitPolicy>
 extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
 {
     const u32 padding = alignment > 16 ? alignment - 16 : 0;
-    // take_free_extent() may skip the list holding extents of bytes' own size, such as a pool's given-back slab.
-    const auto [fl, sl] = free_list_of_size(bytes / 16);
-    if (!(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl))
-        return take_free_extent<DecommitPolicy>(a, ((usize)bytes + padding) / 16);
+    const bool has_fitting_designated_victim =
+        has_designated_victim(a) &&
+        round_up((usize)a.designated_victim_start * 16, alignment) + bytes <= (usize)a.designated_victim_end * 16;
+    // The designated victim is taken as if it were the first extent on its list.
+    const free_list_index designated_victim_list =
+        has_fitting_designated_victim ? free_list_of_size(a.designated_victim_end - a.designated_victim_start)
+                                      : no_free_list;
+    const auto take_suitable_extent = [&]() -> extent_bounds {
+        const free_list_index suitable_list = find_suitable_free_list(a, ((usize)bytes + padding) / 16);
+        if (has_fitting_designated_victim && designated_victim_list <= suitable_list)
+            return take_designated_victim<DecommitPolicy>(a);
+        else if (suitable_list != no_free_list)
+            return take_first_free_extent<DecommitPolicy>(a, suitable_list);
+        else
+            return {};
+    };
+    // find_suitable_free_list() may skip the list for bytes' own size, which holds pools' given-back slabs.
+    const free_list_index own_list = free_list_of_size(bytes / 16);
+    const auto [fl, sl] = own_list;
+    if (designated_victim_list == own_list)
+        return take_designated_victim<DecommitPolicy>(a);
+    else if (!(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl))
+        return take_suitable_extent();
     else
     {
         const u32 start = a.free_extent_lists.first_extents[fl][sl];
@@ -765,7 +850,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
             return {(usize)start * 16, end, h.state};
         }
         else
-            return take_free_extent<DecommitPolicy>(a, ((usize)bytes + padding) / 16);
+            return take_suitable_extent();
     }
 }
 
@@ -798,8 +883,10 @@ template<decommit_policy DecommitPolicy>
 extent_bounds take_last_extent_if_free(arena& a)
 {
     const usize bump = (usize)a.bump_offset * 16;
-    if (!bump || slab_index(load_pagemap_entry(a, (u32)((bump - 1) / bytes_per_pagemap_entry)))
-                 != arena::free_extent_marker)
+    if (has_designated_victim(a) && a.designated_victim_end == a.bump_offset)
+        return take_designated_victim<DecommitPolicy>(a);
+    else if (!bump || slab_index(load_pagemap_entry(a, (u32)((bump - 1) / bytes_per_pagemap_entry)))
+                      != arena::free_extent_marker)
         return {};
     else
     {
@@ -1203,6 +1290,20 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
                     decommittable_bytes += committed_free_extent_bytes(h.size, h.state);
                 start = h.next;
             }
+    if (has_designated_victim(a))
+    {
+        const u32 start = a.designated_victim_start, end = a.designated_victim_end;
+        const usize first = (usize)start * 16, last = (usize)end * 16;
+        const auto state = std::bit_cast<free_extent_state>(a.designated_victim_state);
+        assert_extent_boundary_entries(a, first, last, free_extent_entry);
+        fm_assert(!start || slab_index(load_pagemap_entry(a, (u32)((first - 1) / bytes_per_pagemap_entry)))
+                            != arena::free_extent_marker);
+        fm_assert(end == a.bump_offset ||
+                  slab_index(load_pagemap_entry(a, (u32)((last + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry)))
+                  != arena::free_extent_marker);
+        if (is_free_extent_decommittable<DecommitPolicy>(a, start, end, state))
+            decommittable_bytes += committed_free_extent_bytes(end - start, state);
+    }
     fm_assert(decommittable_bytes == a.decommittable_free_extent_bytes);
     u32 num_linked_extents = 0, prev_end = no_free_extent;
     for (u32 end = a.decommit_worklist_head; end != no_free_extent; num_linked_extents++)
@@ -1252,6 +1353,8 @@ template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
     a.num_automatic_decommit_passes += !is_forced;
+    // Passes visit only listed extents.
+    relist_designated_victim<DecommitPolicy>(a);
     coalesce_array_extents<DecommitPolicy>(a);
     const usize page = virtual_memory::page_size();
     const bool is_lazy = !is_forced && a.is_free_extent_decommitted_lazily &&
@@ -1650,9 +1753,12 @@ allocate_from_free_extent:
                 if (start > f.start)
                     insert_into_free_list<DecommitPolicy>(a, (u32)(f.start / 16), (u32)(start / 16),
                                           remainder_state(f.state, start - f.start));
-                if (end < f.end)
+                // Replacing the victim would relist it, writing its first and last 16 bytes after they have gone cold.
+                if (end < f.end && has_designated_victim(a))
                     insert_into_free_list<DecommitPolicy>(a, (u32)(end / 16), (u32)(f.end / 16),
-                                          remainder_state(f.state, f.end - end));
+                                                          remainder_state(f.state, f.end - end));
+                else if (end < f.end)
+                    make_designated_victim<DecommitPolicy>(a, end, f.end, remainder_state(f.state, f.end - end));
             }
             else
             {
@@ -1685,6 +1791,7 @@ allocate_from_free_extent:
             {
                 if (f.end)
                     insert_into_free_list<DecommitPolicy>(a, (u32)(f.start / 16), (u32)(f.end / 16), f.state);
+                relist_designated_victim<DecommitPolicy>(a);
                 // The bounded lookup can miss fitting extents,
                 // so search all lists before the arena runs out of space.
                 f = take_fitting_free_extent_from_all_lists<DecommitPolicy>(a, bytes, alignment);
