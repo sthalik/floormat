@@ -463,12 +463,12 @@ bool is_free_extent_decommittable(const arena& a, u32 start, u32 end, free_exten
            !is_free_extent_kept_committed(a, (usize)end * 16);
 }
 
-// Returns whether automatic decommitting visits the free extent [start, end), in 16-byte units, with this state.
-bool is_on_decommit_worklist(const arena& a, u32 start, u32 end, free_extent_state state)
+// Returns whether automatic decommitting visits a free extent with this state. is_decommittable is
+// is_free_extent_decommittable() of the extent.
+bool is_on_decommit_worklist(const arena& a, free_extent_state state, bool is_decommittable)
 {
     return a.decommit_policy != decommit_policy::none &&
-           (state.num_decommit_passes_since_freed < a.decommit_delay_in_passes ||
-            is_free_extent_decommittable(a, start, end, state));
+           (state.num_decommit_passes_since_freed < a.decommit_delay_in_passes || is_decommittable);
 }
 
 void push_onto_decommit_worklist(arena& a, u32 start, u32 end)
@@ -526,9 +526,10 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
         store_into_free_extent(a.base + (usize)end * 16 - 16, start);
     else
     {
-        if (is_free_extent_decommittable(a, start, end, state))
+        const bool is_decommittable = is_free_extent_decommittable(a, start, end, state);
+        if (is_decommittable)
             a.decommittable_free_extent_bytes += (u64)(end - start) * 16;
-        if (is_on_decommit_worklist(a, start, end, state))
+        if (is_on_decommit_worklist(a, state, is_decommittable))
             push_onto_decommit_worklist(a, start, end);
         else
             store_into_free_extent(a.base + (usize)end * 16 - 16, start);
@@ -553,9 +554,10 @@ void remove_from_free_list(arena& a, u32 start)
 #endif
     if (a.decommit_policy != decommit_policy::none)
     {
-        if (is_free_extent_decommittable(a, start, start + h.size, h.state))
+        const bool is_decommittable = is_free_extent_decommittable(a, start, start + h.size, h.state);
+        if (is_decommittable)
             a.decommittable_free_extent_bytes -= (u64)h.size * 16;
-        if (is_on_decommit_worklist(a, start, start + h.size, h.state))
+        if (is_on_decommit_worklist(a, h.state, is_decommittable))
             remove_from_decommit_worklist(a, start + h.size);
     }
     a.free_extent_bytes -= (u64)h.size * 16;
@@ -1077,8 +1079,9 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
                 {
                     const auto h = load_free_extent_header(a, start);
                     fm_assert(free_extent_lists_for(a, h.state) == free_lists);
-                    num_on_decommit_worklist += is_on_decommit_worklist(a, start, start + h.size, h.state);
-                    if (is_free_extent_decommittable(a, start, start + h.size, h.state))
+                    const bool is_decommittable = is_free_extent_decommittable(a, start, start + h.size, h.state);
+                    num_on_decommit_worklist += is_on_decommit_worklist(a, h.state, is_decommittable);
+                    if (is_decommittable)
                         decommittable_bytes += (u64)h.size * 16;
                     start = h.next;
                 }
@@ -1091,7 +1094,7 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
         const u32 unit = (u32)(((usize)f.start * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
         fm_assert(num_linked_extents < num_on_decommit_worklist);
         fm_assert(f.prev_end == prev_end && f.start + h.size == end);
-        fm_assert(is_on_decommit_worklist(a, f.start, end, h.state) &&
+        fm_assert(is_on_decommit_worklist(a, h.state, is_free_extent_decommittable(a, f.start, end, h.state)) &&
                   slab_index(load_pagemap_entry(a, unit)) == arena::free_extent_marker);
         prev_end = end;
         end = f.next_end;
@@ -1137,13 +1140,13 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     const auto visit_free_extent = [&](u32 first, free_extent_header h) {
         const u32 end_offset = first + h.size;
         const usize start = (usize)first * 16, end = (usize)end_offset * 16;
-        const bool was_on_decommit_worklist = is_on_decommit_worklist(a, first, end_offset, h.state);
         const bool was_decommittable = is_free_extent_decommittable(a, first, end_offset, h.state);
+        const bool was_on_decommit_worklist = is_on_decommit_worklist(a, h.state, was_decommittable);
         if (h.state.num_decommit_passes_since_freed < a.decommit_delay_in_passes && !is_forced)
         {
             h.state.num_decommit_passes_since_freed++;
             store_free_extent_header(a, first, h);
-            if (!is_on_decommit_worklist(a, first, end_offset, h.state))
+            if (!is_on_decommit_worklist(a, h.state, was_decommittable))
                 remove_from_decommit_worklist(a, end_offset);
         }
         else if ((h.state.has_committed_pages || is_forced && h.state.has_lazily_decommitted_pages) &&
