@@ -262,27 +262,22 @@ template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 template<thread_model ThreadModel>
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
-u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 // Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
 // Under multi_threaded, it never decommits free extents, and the caller calls decommit_free_extents_if_due().
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
 template<thread_model ThreadModel>
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
-void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
 // Runs an automatic decommit pass when the arena's decommit_policy calls for one.
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void decommit_free_extents_if_due(arena& a);
 template<thread_model ThreadModel>
 void decommit_free_extents_if_due(arena& a);
-void decommit_free_extents_if_due(arena& a);
 // Frees the array extent that allocate_extent() returned first for, as deallocate_extent() does under
 // multi_threaded. Any thread may call it.
 template<decommit_policy DecommitPolicy>
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
-void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
-void release_unused_memory(arena& a);
 void release_unused_memory(arena& a);
 #ifdef _WIN32
 // Lets arenas commit large pages again after a failed MEM_LARGE_PAGES commit stopped them. Arenas reserved
