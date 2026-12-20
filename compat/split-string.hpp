@@ -1,5 +1,4 @@
 #pragma once
-#include "inplace-array.h"
 #include <cr/StringView.h>
 #include <cr/ArrayView.h>
 #include <initializer_list>
@@ -73,29 +72,5 @@ split_string_view split_string_on_any_substring_without_empty_parts(StringView s
 // copied out there and not stored. Take the ArrayView overload for anything longer-lived.
 split_string_view split_string_on_any_substring(StringView str, std::initializer_list<StringView> delims) noexcept;
 split_string_view split_string_on_any_substring_without_empty_parts(StringView str, std::initializer_list<StringView> delims) noexcept;
-
-ArrayView<StringView> split_string_into(ArrayView<StringView> out, split_string_view range);
-
-// Eager split into inline storage, for callers that want a sized contiguous range
-// rather than a rescanning forward one. More than max_size parts aborts.
-class split_array
-{
-public:
-    static constexpr u32 max_size = 16;
-
-private:
-    inplace_array<StringView, max_size> _parts;
-
-public:
-    split_array() noexcept = default;
-    explicit split_array(split_string_view range);
-
-    u32 size() const noexcept;
-    bool isEmpty() const noexcept;
-    const StringView* data() const noexcept;
-    const StringView* begin() const noexcept;
-    const StringView* end() const noexcept;
-    operator ArrayView<const StringView>() const noexcept;
-};
 
 } // namespace floormat
