@@ -208,10 +208,12 @@ template<u32 NumWords>
 
 // Returns allocate_buffer_in_pool<NumWords>(pool, bytes). Cases needing a call go to that function, so in release
 // builds the rest pushes no registers.
-template<u32 NumWords>
+template<u32 NumWords, u32 BufferBytes>
 char* allocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool, usize bytes) noexcept
 {
-    char* const p = take_buffer_from_lowest_nonfull_slab<NumWords>(pool.s, pool.P.buffer_bytes);
+    fm_debug3_assert(!BufferBytes || BufferBytes == pool.P.buffer_bytes);
+    const u32 buffer_bytes = BufferBytes ? BufferBytes : pool.P.buffer_bytes;
+    char* const p = take_buffer_from_lowest_nonfull_slab<NumWords>(pool.s, buffer_bytes);
     if (!p) [[unlikely]]
         [[fm_musttail]] return allocate_buffer_in_pool<NumWords>(pool, bytes);
     unpoison_memory_region(p, bytes);
@@ -267,12 +269,15 @@ template<u32 NumWords, bool IsEmptySlabGivenBack>
 }
 
 // Frees p as deallocate_buffer_in_pool<NumWords, true, IsEmptySlabGivenBack> would.
-template<u32 NumWords, bool IsEmptySlabGivenBack>
+template<u32 NumWords, bool IsEmptySlabGivenBack, u32 BufferBytes>
 void deallocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool, void* p) noexcept
 {
     const pool_constants& P = pool.P;
+    fm_debug3_assert(!BufferBytes || BufferBytes == P.buffer_bytes);
     if (!deallocate_buffer_in_slab_of_last_deallocation<NumWords, IsEmptySlabGivenBack>(
-            P, pool.s, p, P.buffer_bytes, P.buffer_index_multiplier, P.num_buffers_per_slab)) [[unlikely]]
+            P, pool.s, p, BufferBytes ? BufferBytes : P.buffer_bytes,
+            BufferBytes ? (u32)buffer_index_multiplier(BufferBytes) : P.buffer_index_multiplier,
+            P.num_buffers_per_slab)) [[unlikely]]
         [[fm_musttail]] return deallocate_buffer_in_pool<NumWords, true,
                                                          IsEmptySlabGivenBack>(pool, p);
 }
@@ -290,6 +295,31 @@ decltype(auto) call_with_num_bitmap_words(u32 num_words, F&& f)
     case 32: return f(std::integral_constant<u32, 32>{});
     case 64: return f(std::integral_constant<u32, 64>{});
     default: fm_abort("slab::memory_resource: %u bitmap words per slab", num_words);
+    }
+}
+
+// Calls f with P.num_bitmap_words_per_slab and P.buffer_bytes as integral constants, with 0 for P.buffer_bytes
+// unless it is a power of two up to 512. Only those let the fast paths shift instead of multiplying.
+template<u64 MaxSlabBytes, typename F>
+decltype(auto) call_with_num_bitmap_words_and_buffer_bytes(const pool_constants& P, F&& f)
+{
+    auto call = [&](auto buffer_bytes) -> decltype(auto) {
+        constexpr u32 N = num_bitmap_words_per_slab(num_buffers_per_slab(decltype(buffer_bytes)::value, MaxSlabBytes));
+        fm_assert(P.num_bitmap_words_per_slab == N);
+        return f(std::integral_constant<u32, N>{}, buffer_bytes);
+    };
+    switch (P.buffer_bytes)
+    {
+    case 16: return call(std::integral_constant<u32, 16>{});
+    case 32: return call(std::integral_constant<u32, 32>{});
+    case 64: return call(std::integral_constant<u32, 64>{});
+    case 128: return call(std::integral_constant<u32, 128>{});
+    case 256: return call(std::integral_constant<u32, 256>{});
+    case 512: return call(std::integral_constant<u32, 512>{});
+    default:
+        return call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) -> decltype(auto) {
+            return f(num_words, std::integral_constant<u32, 0>{});
+        });
     }
 }
 
@@ -561,24 +591,24 @@ void memory_resource<Tag, Tunables>::commit_pool_pointer_pages(u32 first_page, u
 }
 
 template<typename Tag, tunables Tunables>
-template<u32 NumWords>
+template<u32 NumWords, u32 BufferBytes>
 constexpr auto memory_resource<Tag, Tunables>::allocate_array_buffer_function()
 {
     if constexpr (has_thread_cache)
         return &allocate_buffer_with_thread_cache;
     else
-        return &detail::allocate_buffer_in_pool_fastpath<NumWords>;
+        return &detail::allocate_buffer_in_pool_fastpath<NumWords, BufferBytes>;
 }
 
 template<typename Tag, tunables Tunables>
-template<u32 NumWords>
+template<u32 NumWords, u32 BufferBytes>
 constexpr auto memory_resource<Tag, Tunables>::deallocate_array_buffer_function()
 {
     constexpr bool is_empty_slab_given_back = Tunables.is_empty_slab_given_back;
     if constexpr (has_thread_cache)
         return &deallocate_buffer_with_thread_cache;
     else if constexpr (Tunables.is_slab_of_last_deallocation_cached)
-        return &detail::deallocate_buffer_in_pool_fastpath<NumWords, is_empty_slab_given_back>;
+        return &detail::deallocate_buffer_in_pool_fastpath<NumWords, is_empty_slab_given_back, BufferBytes>;
     else
         return &detail::deallocate_buffer_in_pool<NumWords, false, is_empty_slab_given_back>;
 }
@@ -610,11 +640,12 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             detail::reserve_arena_addr_range(_arena);
             pool = detail::create_pool<Tunables.thread_model>(P, &_arena);
             pool->s.pool_pointer_index = index;
-            detail::call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [pool](auto num_words) {
-                constexpr u32 N = decltype(num_words)::value;
-                pool->allocate_array_buffer = allocate_array_buffer_function<N>();
-                pool->deallocate_array_buffer = deallocate_array_buffer_function<N>();
-            });
+            detail::call_with_num_bitmap_words_and_buffer_bytes<Tunables.max_slab_bytes>(
+                P, [pool](auto num_words, auto buffer_bytes) {
+                    constexpr u32 N = decltype(num_words)::value, B = decltype(buffer_bytes)::value;
+                    pool->allocate_array_buffer = allocate_array_buffer_function<N, B>();
+                    pool->deallocate_array_buffer = deallocate_array_buffer_function<N, B>();
+                });
         }
         if constexpr (is_multi_threaded)
             atomic_store(&table[index], pool, memory_order::release);
