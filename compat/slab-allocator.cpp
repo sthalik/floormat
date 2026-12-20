@@ -939,6 +939,17 @@ void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, 
     bin.num_buffers = 0;
 }
 
+void free_buffers_of_thread_cache_bin_while_pool_locked(pool<thread_model::multi_threaded>& pool,
+                                                        thread_cache_bin& bin) noexcept
+{
+    if (bin.num_buffers)
+        call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
+            for (u32 i = 0; i < bin.num_buffers; i++)
+                deallocate_buffer_while_pool_locked<decltype(num_words)::value>(pool.P, pool.s, bin.buffers[i]);
+        });
+    bin.num_buffers = 0;
+}
+
 void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept
 {
     thread_cache_lock.lock();

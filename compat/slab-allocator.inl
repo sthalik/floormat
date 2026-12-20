@@ -565,6 +565,13 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* re
             detail::lock_pool(pool->s);
         if (should_wait_for_held_locks || detail::try_lock_pool(pool->s))
         {
+            if constexpr (has_thread_cache)
+            {
+                // The calling thread may be refilling its bin of a pool that is creating a slab.
+                if (!atomic_load(&pool->s.is_slab_creation_in_progress, memory_order::relaxed))
+                    if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
+                        detail::free_buffers_of_thread_cache_bin_while_pool_locked(*pool, *bin);
+            }
             // A pool that never created a slab has no slab bitmap page committed.
             if (pool->s.needs_empty_slab_check)
                 detail::give_back_empty_slabs(pool->P, pool->s);
