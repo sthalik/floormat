@@ -665,21 +665,27 @@ void test_uncoalesced_byte_coalesce_threshold()
     R r;
     const slab::detail::arena& arena = r.arena();
     slab::std_allocator<char, R> a{&r};
-    char* p[5];
+    char* p[6];
     for (char*& x : p)
         x = a.allocate(bytes);
-    for (u32 i = 0; i < 3; i++)
+    // p[0]'s extent goes on a free list, where it can hold the half-size allocation below.
+    a.deallocate(p[0], bytes);
+    r.release_unused_memory();
+    for (u32 i = 1; i < 4; i++)
         a.deallocate(p[i], bytes);
     char* q = a.allocate(bytes);
     fm_assert(arena.num_uncoalesced_array_extents == 2);
     a.deallocate(q, bytes);
-    a.deallocate(p[3], bytes);
-    q = a.allocate(bytes);
-    fm_assert(arena.num_uncoalesced_array_extents == 0);
-    write_pattern(q, bytes, 1);
-    fm_assert(has_pattern(q, bytes, 1));
-    a.deallocate(q, bytes);
     a.deallocate(p[4], bytes);
+    q = a.allocate(bytes);
+    fm_assert(arena.num_uncoalesced_array_extents == 3);
+    a.deallocate(q, bytes);
+    q = a.allocate(bytes / 2);
+    fm_assert(arena.num_uncoalesced_array_extents == 0);
+    write_pattern(q, bytes / 2, 1);
+    fm_assert(has_pattern(q, bytes / 2, 1));
+    a.deallocate(q, bytes / 2);
+    a.deallocate(p[5], bytes);
 }
 
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
