@@ -999,6 +999,8 @@ u32 reverse_uncoalesced_array_extent_list(arena& a, u32 first)
         char* const p = a.base + (usize)first * 16;
         auto h = load_from_free_extent<uncoalesced_array_extent_header>(p);
         const u32 next = h.next;
+        if (next != (u32)-1)
+            __builtin_prefetch(a.base + (usize)next * 16, 1);
         h.next = reversed;
         store_into_free_extent(p, h);
         reversed = first;
@@ -1040,6 +1042,8 @@ void coalesce_array_extents(arena& a)
             {
                 const usize start = (usize)first * 16;
                 const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
+                if (h.next != (u32)-1)
+                    __builtin_prefetch(a.base + (usize)h.next * 16);
                 // Only a run's first extent puts it on a free list. That can change the pagemap entry read for
                 // the second extent, so the walk flags the extents it merges.
                 if (!h.is_merged_into_free_extent && !is_preceded_by_uncoalesced_array_extent(a, start))
