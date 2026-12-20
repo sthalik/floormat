@@ -147,9 +147,15 @@ void recommit_arena_bytes(arena& a, usize begin, usize end)
         const u32 first = begin < a.bytes_until_superpages ? 0
                           : (u32)((begin - a.bytes_until_superpages) / superpage_bytes);
         const u32 last = (u32)(round_up(end - a.bytes_until_superpages, superpage_bytes) / superpage_bytes);
+        u64 num_recommits = 0;
         for (u32 i = first; i < last; i++)
             if (!is_superpage_committed(a, i))
+            {
                 commit_superpage(a, i, a.is_free_superpage_kept_committed);
+                num_recommits++;
+            }
+        if (num_recommits)
+            atomic_fetch_add(&a.num_superpage_recommits, num_recommits, memory_order::relaxed);
     }
 }
 

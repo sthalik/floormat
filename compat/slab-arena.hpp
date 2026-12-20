@@ -188,6 +188,8 @@ struct arena
     u64 net_bytes_freed_since_decommitting = 0;
     // Times a free extent's pages got decommitted.
     u64 num_extents_decommitted = 0;
+    // Decommitted 2 MiB pages that commit_superpage() committed again.
+    u64 num_superpage_recommits = 0;
     // decommit_extents_on_free_lists() calls without is_forced.
     u64 num_automatic_decommit_passes = 0;
     // Free extents on no list while a thread commits or decommits pages without the lock.
