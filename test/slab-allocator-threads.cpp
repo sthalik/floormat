@@ -1041,7 +1041,9 @@ void test_decommit_pass_started_by_extents_freed_while_recommitting()
     constexpr slab::tunables settings{.arena_reservation_bytes = 64 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
-                                      .freed_byte_decommit_threshold = bytes};
+                                      .decommit_policy = slab::decommit_policy::freed_byte_threshold,
+                                      .freed_byte_decommit_threshold = bytes,
+                                      .decommit_delay_in_passes = 1};
     using R = slab::memory_resource<tag_decommit_pass_started_by_extents_freed_while_recommitting, settings>;
     R r;
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
@@ -1361,7 +1363,9 @@ void test_unused_memory_released_during_automatic_decommitting()
                                       .max_array_extent_bytes = 4 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .decommit_policy = slab::decommit_policy::freed_byte_threshold,
                                       .freed_byte_decommit_threshold = 1 << 20,
+                                      .decommit_delay_in_passes = 1,
                                       .is_free_extent_decommitted_lazily = true};
     using R = slab::memory_resource<tag_unused_memory_released_during_automatic_decommitting, settings>;
     constexpr u32 bytes = 2 << 20;
@@ -1403,7 +1407,9 @@ void test_slabs_given_back_decommitted_with_pool_unlocked()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = true,
-                                      .freed_byte_decommit_threshold = 1 << 20};
+                                      .decommit_policy = slab::decommit_policy::freed_byte_threshold,
+                                      .freed_byte_decommit_threshold = 1 << 20,
+                                      .decommit_delay_in_passes = 1};
     using R = slab::memory_resource<tag_slabs_given_back_decommitted_with_pool_unlocked, tunables>;
     constexpr u32 num_full_slabs = 40, max_buffers = 4096;
     R r;
