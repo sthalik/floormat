@@ -297,16 +297,22 @@ struct pool_state<thread_model::single_threaded>
     virtual_memory header_memory;
 };
 
+struct thread_cache_bin;
+
 template<>
 struct alignas(hardware_destructive_interference_size) pool_state<thread_model::multi_threaded>
 {
-    // Read by lock-free deallocate(). After pool creation only num_slabs_created changes, atomically.
+    // Read by lock-free deallocate(). After pool creation only num_slabs_created and thread_cache_key change,
+    // atomically.
     char* arena_base = nullptr;
     const u32* pagemap = nullptr;
     detail::arena* arena = nullptr;
     void* deallocation_bitmaps = nullptr;
     u32 num_slabs_created = 0;
     u32 pool_pointer_index = 0;
+    // Index of the pool's bin in every thread's thread_cache::bins, or (u32)-1 before a thread first caches its
+    // buffers. Never reused by another pool.
+    u32 thread_cache_key = (u32)-1;
 
     // pool_lock_bit is set while a thread holds the pool's lock. The low bits start the list of slabs with
     // deallocated bits, which unlock_pool() merges when slab_emptied_while_locked_bit is set.
@@ -320,6 +326,8 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     // after releasing the lock.
     u8 needs_decommit_check = 0;
     u32 next_pool_needing_empty_slab_check = (u32)-1;
+    // Read and written only under thread_cache_lock.
+    thread_cache_bin* first_thread_cache_bin = nullptr;
 
     // Written only by the allocating side.
     alignas(hardware_destructive_interference_size) void* free_bitmaps = nullptr;
@@ -349,6 +357,56 @@ struct pool
 
     explicit pool(const pool_constants& P) noexcept;
 };
+
+// A bin holds at most max_thread_cache_buffers buffers of at most max_thread_cache_bytes in total.
+constexpr inline u32 max_thread_cache_buffers = 64, max_thread_cache_bytes = 16 << 10;
+
+// Returns how many buffers a thread caches in its bin for a pool of buffer_bytes, or 0 when it caches none.
+constexpr u32 thread_cache_bin_capacity(u32 buffer_bytes)
+{
+    const u32 num_buffers_in_max_bytes = max_thread_cache_bytes / buffer_bytes;
+    const u32 capacity =
+        num_buffers_in_max_bytes < max_thread_cache_buffers ? num_buffers_in_max_bytes : max_thread_cache_buffers;
+    // A bin of one buffer would be refilled with none.
+    return capacity >= 2 ? capacity : 0;
+}
+
+// One thread's free buffers of one pool, which that thread alone allocates and frees.
+struct thread_cache_bin
+{
+    // Null once the pool's destruction took back the buffers. Written only under thread_cache_lock.
+    detail::pool<thread_model::multi_threaded>* pool = nullptr;
+    u32 num_buffers = 0;
+    u32 capacity = 0;
+    thread_cache_bin* prev_of_pool = nullptr;
+    thread_cache_bin* next_of_pool = nullptr;
+    thread_cache_bin* next_of_thread = nullptr;
+    void* buffers[max_thread_cache_buffers];
+};
+
+struct thread_cache
+{
+    // Indexed by pool_state::thread_cache_key. Bins of destroyed pools stay until the thread exits.
+    thread_cache_bin** bins = nullptr;
+    u32 num_bins = 0;
+    thread_cache_bin* first_bin = nullptr;
+    // True once thread exit freed the thread's cached buffers. Destructors of thread_local objects that run later
+    // allocate and free without the cache.
+    bool is_shutting_down = false;
+};
+
+extern constinit thread_local thread_cache current_thread_cache;
+
+// Returns the calling thread's bin for pool, which it creates empty when missing, or nullptr when
+// thread_cache::is_shutting_down is set.
+thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept;
+// Returns a buffer of pool, first filling half of the calling thread's empty bin for pool.
+char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept;
+// Puts p in the calling thread's bin for pool, first freeing the older half of a full bin. Frees p when the
+// thread caches no buffers of pool.
+void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
+// Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
+void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
 
 // The caller holds the pool's lock under multi_threaded. Slow memory operations temporarily release it.
 template<u32 NumWords, thread_model ThreadModel>
@@ -428,6 +486,7 @@ class memory_resource final
 
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
+    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs && Tunables.has_thread_cache;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
     using pool_type = detail::pool<Tunables.thread_model>;
 
@@ -463,6 +522,10 @@ class memory_resource final
     template<u32 NumWords> static constexpr auto allocate_array_buffer_function();
     template<u32 NumWords> static constexpr auto deallocate_array_buffer_function();
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
+    // Returns the calling thread's bin for pool, or nullptr when it has none.
+    static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
+    static char* allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept;
+    static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;

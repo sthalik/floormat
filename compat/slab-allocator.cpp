@@ -14,6 +14,55 @@ constexpr u32 page_bytes = pool_constants::page_bytes;
 constinit u32 num_pool_per_type_indexes = 0;
 constinit Spinlock pool_per_type_index_lock;
 
+// Guards thread_cache_bin::pool, the bin lists of pools and num_thread_cache_keys.
+constinit Spinlock thread_cache_lock;
+constinit u32 num_thread_cache_keys = 0;
+
+template<u32 NumWords>
+void free_thread_cache_buffers(pool<thread_model::multi_threaded>& pool, void* const* buffers,
+                               u32 num_buffers) noexcept;
+
+void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept
+{
+    if (bin.num_buffers)
+        call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
+            free_thread_cache_buffers<decltype(num_words)::value>(pool, bin.buffers, bin.num_buffers);
+        });
+    bin.num_buffers = 0;
+}
+
+// Frees the calling thread's cached buffers and its bins when the thread exits.
+struct thread_cache_cleanup
+{
+    ~thread_cache_cleanup() noexcept;
+};
+
+thread_cache_cleanup::~thread_cache_cleanup() noexcept
+{
+    thread_cache& cache = current_thread_cache;
+    thread_cache_lock.lock();
+    for (thread_cache_bin* bin = cache.first_bin; bin; )
+    {
+        if (auto* const pool = bin->pool)
+        {
+            free_buffers_of_thread_cache_bin(*pool, *bin);
+            if (bin->prev_of_pool)
+                bin->prev_of_pool->next_of_pool = bin->next_of_pool;
+            else
+                pool->s.first_thread_cache_bin = bin->next_of_pool;
+            if (bin->next_of_pool)
+                bin->next_of_pool->prev_of_pool = bin->prev_of_pool;
+        }
+        thread_cache_bin* const next = bin->next_of_thread;
+        delete bin;
+        bin = next;
+    }
+    thread_cache_lock.unlock();
+    delete[] cache.bins;
+    cache = {};
+    cache.is_shutting_down = true;
+}
+
 usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
 
 u64 mask_trailing_ones(u32 n) { return n ? ~u64{0} >> (64 - n) : 0; }
@@ -274,7 +323,182 @@ void unlock_pool_slowpath(const pool_constants& P, pool_state<thread_model::mult
         decommit_free_extents_if_due<thread_model::multi_threaded>(*s.arena);
 }
 
+// Frees p as a merge of its deallocation bit would, for a caller holding the lock of a pool with a thread cache.
+// Such a pool takes no lock-free deallocate(), so its deallocation counts need no update.
+template<u32 NumWords>
+void deallocate_buffer_while_pool_locked(const pool_constants& P, pool_state<thread_model::multi_threaded>& s,
+                                         void* p) noexcept
+{
+    constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
+    constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
+    const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
+    fm_assert(offset / 16 < (u32)-1);
+    const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
+    u32 entry = atomic_load(&s.pagemap[unit], memory_order::relaxed);
+    if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
+        entry = atomic_load(&s.pagemap[unit + 1], memory_order::relaxed);
+    const u32 k = entry >> arena::num_extent_start_bits;
+    fm_assert(k < atomic_load(&s.num_slabs_created, memory_order::relaxed));
+    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    const u64 offset_in_slab = (u64)offset - (u64)f.first_buffer_offset * 16;
+    fm_assert(offset_in_slab < (k ? P.slab_bytes : P.first_slab_bytes));
+    const u32 i = (u32)((offset_in_slab * P.buffer_index_multiplier) >> 32);
+    fm_assert(i * P.buffer_bytes == offset_in_slab);
+    const u32 w = i / 64;
+    const u64 mask = u64{1} << (i % 64);
+
+    poison_memory_region(p, P.buffer_bytes);
+    const u64 old = f.words[w];
+    fm_assert(!(old & mask));
+    f.words[w] = old | mask;
+    bool had_free_buffer = old != 0;
+    if constexpr (NumWords > 1)
+    {
+        had_free_buffer = f.summary != 0;
+        f.summary |= u64{1} << w;
+        f.num_allocated_buffers--;
+    }
+    if (!had_free_buffer)
+        add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
+    s.num_allocated_buffers--;
+    if (is_slab_empty<NumWords>(P, f, k))
+    {
+        if (P.is_empty_slab_given_back)
+            maybe_give_back_empty_slab<NumWords>(P, s, k);
+        else if (!(s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64)))
+            add_to_emptied_slab_bitmap(P, s, k);
+    }
+}
+
+template<u32 NumWords>
+void free_thread_cache_buffers(pool<thread_model::multi_threaded>& pool, void* const* buffers,
+                               u32 num_buffers) noexcept
+{
+    lock_pool(pool.s);
+    for (u32 i = 0; i < num_buffers; i++)
+        deallocate_buffer_while_pool_locked<NumWords>(pool.P, pool.s, buffers[i]);
+    unlock_pool(pool.P, pool.s);
+}
+
 } // namespace
+
+constinit thread_local thread_cache current_thread_cache;
+
+thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
+{
+    thread_cache& cache = current_thread_cache;
+    pool_state<thread_model::multi_threaded>& s = pool.s;
+    u32 key = atomic_load(&s.thread_cache_key, memory_order::relaxed);
+    if (key < cache.num_bins && cache.bins[key])
+        return cache.bins[key];
+    else if (cache.is_shutting_down)
+        return nullptr;
+    else
+    {
+        if (!cache.first_bin)
+            [[maybe_unused]] static thread_local thread_cache_cleanup cleanup;
+        thread_cache_lock.lock();
+        key = s.thread_cache_key;
+        if (key == (u32)-1)
+        {
+            fm_assert(num_thread_cache_keys < (u32)-1);
+            key = num_thread_cache_keys++;
+            atomic_store(&s.thread_cache_key, key, memory_order::relaxed);
+        }
+        thread_cache_lock.unlock();
+
+        if (key >= cache.num_bins)
+        {
+            u32 num_bins = key + 1;
+            if (num_bins < cache.num_bins * 2)
+                num_bins = cache.num_bins * 2;
+            if (num_bins < 16)
+                num_bins = 16;
+            auto** const bins = new (std::nothrow) thread_cache_bin*[num_bins]{};
+            if (!bins)
+                fm_abort("can't allocate %u thread cache bins", num_bins);
+            for (u32 i = 0; i < cache.num_bins; i++)
+                bins[i] = cache.bins[i];
+            delete[] cache.bins;
+            cache.bins = bins;
+            cache.num_bins = num_bins;
+        }
+
+        auto* const bin = new (std::nothrow) thread_cache_bin{};
+        if (!bin)
+            fm_abort("can't allocate thread cache bin");
+        bin->capacity = thread_cache_bin_capacity(pool.P.buffer_bytes);
+        bin->next_of_thread = cache.first_bin;
+        cache.first_bin = bin;
+        thread_cache_lock.lock();
+        bin->pool = &pool;
+        bin->next_of_pool = s.first_thread_cache_bin;
+        if (s.first_thread_cache_bin)
+            s.first_thread_cache_bin->prev_of_pool = bin;
+        s.first_thread_cache_bin = bin;
+        thread_cache_lock.unlock();
+        cache.bins[key] = bin;
+        return bin;
+    }
+}
+
+char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
+{
+    thread_cache_bin* const bin = find_or_create_thread_cache_bin(pool);
+    const pool_constants& P = pool.P;
+    return call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
+        constexpr u32 N = decltype(num_words)::value;
+        lock_pool(pool.s);
+        char* const p = allocate_buffer<N>(P, pool.s, P.buffer_bytes);
+        if (bin)
+        {
+            fm_debug3_assert(bin->num_buffers == 0);
+            const u32 num_buffers = bin->capacity / 2;
+            // The bin is popped from its end, so its buffers go out in the order allocate_buffer() returned them.
+            for (u32 i = num_buffers; i > 0; i--)
+                bin->buffers[i - 1] = allocate_buffer<N>(P, pool.s, P.buffer_bytes);
+            bin->num_buffers = num_buffers;
+        }
+        unlock_pool(P, pool.s);
+        return p;
+    });
+}
+
+void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept
+{
+    thread_cache_bin* const bin = find_or_create_thread_cache_bin(pool);
+    call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
+        constexpr u32 N = decltype(num_words)::value;
+        if (!bin || !bin->capacity)
+            free_thread_cache_buffers<N>(pool, &p, 1);
+        else
+        {
+            if (bin->num_buffers == bin->capacity)
+            {
+                const u32 num_freed = bin->capacity / 2;
+                free_thread_cache_buffers<N>(pool, bin->buffers, num_freed);
+                for (u32 i = num_freed; i < bin->capacity; i++)
+                    bin->buffers[i - num_freed] = bin->buffers[i];
+                bin->num_buffers -= num_freed;
+            }
+            poison_memory_region(p, pool.P.buffer_bytes);
+            bin->buffers[bin->num_buffers++] = p;
+        }
+    });
+}
+
+void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept
+{
+    thread_cache_lock.lock();
+    for (thread_cache_bin* bin = pool.s.first_thread_cache_bin; bin; bin = bin->next_of_pool)
+    {
+        free_buffers_of_thread_cache_bin(pool, *bin);
+        bin->pool = nullptr;
+        bin->prev_of_pool = nullptr;
+    }
+    pool.s.first_thread_cache_bin = nullptr;
+    thread_cache_lock.unlock();
+}
 
 [[fm_always_inline]]
 void poison_memory_region([[maybe_unused]] const void* p, [[maybe_unused]] usize bytes) noexcept
@@ -722,6 +946,8 @@ void destroy_pool(pool<ThreadModel>* pool) noexcept
     {
         if (s.arena)
         {
+            if (atomic_load(&s.thread_cache_key, memory_order::relaxed) != (u32)-1)
+                free_buffers_of_thread_cache_bins(*pool);
             lock_pool(s);
             call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
                 merge_deallocated_bits<decltype(num_words)::value>(P, s);

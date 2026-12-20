@@ -115,6 +115,15 @@ constexpr slab::tunables without_pool_per_type(slab::thread_model thread_model)
     return tunables;
 }
 
+constexpr slab::tunables with_thread_cache(slab::tunables tunables)
+{
+    tunables.has_thread_cache = true;
+    return tunables;
+}
+
+using slab_resource_with_thread_cache =
+    slab::memory_resource<bench_tag, with_thread_cache(without_guard_pages(slab::thread_model::multi_threaded))>;
+
 template<slab::thread_model ThreadModel>
 using slab_resource_without_pool_per_type = slab::memory_resource<bench_tag, without_pool_per_type(ThreadModel)>;
 
@@ -1257,6 +1266,8 @@ void register_large_heap_cases(const std::string& name)
     register_cases<new_delete_resource>("new_delete");
     register_cases<slab_resource<single_threaded>>("single_threaded");
     register_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_cases_with_n<slab_resource_with_thread_cache, 4096>("multi_threaded/thread_cache");
+    register_cases_with_n<slab_resource_with_thread_cache, 262144>("multi_threaded/thread_cache");
     register_arrays_in_fragmented_heap_cases<new_delete_resource>("new_delete");
     register_arrays_in_fragmented_heap_cases<slab::memory_resource<bench_tag, with_decommit_delay_in_passes(
         with_decommit_policy(without_guard_pages(single_threaded), slab::decommit_policy::freed_byte_threshold), 1)>>(
@@ -1266,9 +1277,11 @@ void register_large_heap_cases(const std::string& name)
         "multi_threaded/decommit_policy:freed_byte_threshold/decommit_delay_in_passes:1");
     register_contended_cases<new_delete_resource>("new_delete");
     register_contended_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_contended_cases<slab_resource_with_thread_cache>("multi_threaded/thread_cache");
     register_replacement_cases<new_delete_resource>("new_delete");
     register_replacement_cases<slab_resource<single_threaded>>("single_threaded");
     register_replacement_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_replacement_cases<slab_resource_with_thread_cache>("multi_threaded/thread_cache");
     register_merge_cases<slab_resource<single_threaded>>("single_threaded");
     register_merge_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_cases_with_n<slab_resource_without_superpages<single_threaded>, 262144>(
