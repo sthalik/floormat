@@ -71,19 +71,19 @@ struct tunables
     // An arena with no fitting free extent uses more of its reservation while its pools' emptied slabs hold
     // at most this many bytes. Past it, the pools give those slabs back first.
     usize emptied_slab_byte_reclaim_threshold = 2 << 20;
-    slab::decommit_policy decommit_policy = slab::decommit_policy::freed_byte_threshold;
+    slab::decommit_policy decommit_policy = slab::decommit_policy::committed_free_byte_watermarks;
     // Under freed_byte_threshold, the arena decommits free extents once it has freed this many bytes since it last
     // did, less those reused. Under committed_free_byte_watermarks, a pass also needs that many freed.
     usize freed_byte_decommit_threshold = 64 << 20;
     // Under committed_free_byte_watermarks, a pass starts once free extents it may decommit hold more bytes than
     // this fraction of allocated extents' bytes, and more than min_committed_free_byte_high_watermark.
-    fixed_point_fraction committed_free_byte_high_watermark_fraction = .5;
+    fixed_point_fraction committed_free_byte_high_watermark_fraction = 1;
     usize min_committed_free_byte_high_watermark = 8 << 20;
     // The pass decommits extents put on a free list longest ago first, until those left hold at most this
     // fraction of allocated extents' bytes and at most the high watermark.
-    fixed_point_fraction committed_free_byte_low_watermark_fraction = .25;
+    fixed_point_fraction committed_free_byte_low_watermark_fraction = .5;
     // Automatic passes that skip a newly freed extent before one may decommit it. At most 31.
-    u8 decommit_delay_in_passes = 1;
+    u8 decommit_delay_in_passes = 0;
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
