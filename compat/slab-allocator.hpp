@@ -36,7 +36,7 @@ struct pool_constants
 {
     static constexpr u32 max_nonfull_slab_bitmap_levels = 4, max_given_back_slab_bitmap_levels = 4;
     static constexpr u32 page_bytes = 4096;
-    // Page offset of the pool object and of the free and deallocation bitmaps. At 0, stores to the first
+    // Page offset of the pool object and of the free bitmaps. At 0, stores to the first
     // buffer of a page-aligned slab would delay loads of them on Intel CPUs (4K aliasing).
     static constexpr u32 header_page_offset = page_bytes / 2;
     // The pool object takes these bytes from header_page_offset in the pool's reservation.
@@ -60,8 +60,7 @@ struct pool_constants
     u32 nonfull_slab_bitmap_level_offset[max_nonfull_slab_bitmap_levels] = {};
     u32 given_back_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 emptied_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
-    u32 free_bitmap_bytes = 0, deallocation_bitmap_bytes = 0;
-    u32 free_bitmap_offset = 0, deallocation_bitmap_offset = 0;
+    u32 free_bitmap_bytes = 0, free_bitmap_offset = 0;
     usize header_reservation_bytes = 0;
     bool is_slab_of_last_deallocation_cached = true;
     bool is_empty_slab_given_back = false;
@@ -142,18 +141,9 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     }
     fm_assert(offset <= max_emptied_slab_bitmap_end);
 
-    free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 24 + num_bitmap_words_per_slab * 8;
+    free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 16 + num_bitmap_words_per_slab * 8;
     free_bitmap_offset = to_u32(round_up(offset, page_bytes) + header_page_offset);
-    offset = free_bitmap_offset + u64{max_slabs} * free_bitmap_bytes;
-    if (tunables.thread_model == slab::thread_model::multi_threaded)
-    {
-        // slab_deallocation_bitmap holds 8 bytes more than slab_free_bitmap, or 16 with one word.
-        deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + (num_bitmap_words_per_slab == 1 ? 16 : 8),
-                                                    hardware_destructive_interference_size));
-        deallocation_bitmap_offset = to_u32(round_up(offset, page_bytes) + header_page_offset);
-        offset = deallocation_bitmap_offset + u64{max_slabs} * deallocation_bitmap_bytes;
-    }
-    offset = round_up(offset, page_bytes);
+    offset = round_up(free_bitmap_offset + u64{max_slabs} * free_bitmap_bytes, page_bytes);
     fm_assert(offset <= (usize)-1);
     header_reservation_bytes = (usize)offset;
 }
@@ -194,61 +184,17 @@ struct slab_free_bitmap
     u32 num_allocated_buffers;
     alignas(8) u64 summary;
     u64 words[NumWords];
-    // allocate() increments this copy of slab_deallocation_bitmap::num_allocations, whose line other threads'
-    // deallocate() calls write. Placed before summary, it made Slab_Pairs 20% slower on an i5-7600.
-    u32 num_allocations;
 };
 
 template<>
 struct slab_free_bitmap<1>
 {
     u32 first_buffer_offset;
-    u32 num_allocations;
-    u64 words[1];
-};
-
-// pool_constants computes free_bitmap_bytes as these sizes.
-static_assert(sizeof(slab_free_bitmap<1>) == 16 && sizeof(slab_free_bitmap<2>) == 24 + 2 * 8);
-
-// Bits of the buffers that lock-free deallocate() freed since their slab's last merge.
-template<u32 NumWords>
-struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap
-{
-    u32 first_buffer_offset;
-    // Valid while needs_merge is 1.
-    u32 next_slab_to_merge;
-    // allocate() calls that returned a buffer of the slab at this index. Written under the pool's lock.
-    u32 num_allocations;
-    // deallocate() calls that freed one. The slab has no live buffer when the two counts are equal.
-    u32 num_deallocations;
-    // 1 from when the slab joins the list at pool_state::lock_and_first_slab_to_merge until the merge that took it
-    // off clears it. Changed only by exchanges.
-    u8 needs_merge;
-    // A deallocate() may set bit w after a merge took the bits of words[w].
-    alignas(8) u64 summary;
-    u64 words[NumWords];
-};
-
-template<>
-struct alignas(hardware_destructive_interference_size) slab_deallocation_bitmap<1>
-{
-    u32 first_buffer_offset;
-    u32 next_slab_to_merge;
-    u32 num_allocations;
-    u32 num_deallocations;
-    u8 needs_merge;
     alignas(8) u64 words[1];
 };
 
-// Atomic u64 operands must be 8-byte aligned. i386 SysV aligns u64 members to 4 bytes.
-static_assert(offsetof(slab_deallocation_bitmap<1>, words) % 8 == 0);
-static_assert(offsetof(slab_deallocation_bitmap<2>, summary) % 8 == 0);
-static_assert(offsetof(slab_deallocation_bitmap<2>, words) % 8 == 0);
-
-// The high bits of pool_state::lock_and_first_slab_to_merge, and the value of the low bits when its list is empty.
-// A deallocate() that empties a slab while the pool is locked sets slab_emptied_while_locked_bit.
-constexpr inline u32 pool_lock_bit = 1u << 31, slab_emptied_while_locked_bit = 1u << 30,
-                     no_slab_to_merge = slab_emptied_while_locked_bit - 1;
+// pool_constants computes free_bitmap_bytes as these sizes.
+static_assert(sizeof(slab_free_bitmap<1>) == 16 && sizeof(slab_free_bitmap<2>) == 16 + 2 * 8);
 
 template<thread_model ThreadModel> struct pool_state;
 
@@ -289,7 +235,7 @@ struct pool_state<thread_model::single_threaded>
     u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     // Bit i is set when page i of header_memory is committed. Covers the pages of the slab bitmaps.
     alignas(8) u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
-    // With an arena, holds the pool object, the nonfull, given-back and emptied slab bitmaps, and the free bitmaps.
+    // With an arena, holds the pool object, the free bitmaps and the slab bitmaps.
     virtual_memory header_memory;
 };
 
@@ -298,24 +244,16 @@ struct thread_cache_bin;
 template<>
 struct alignas(hardware_destructive_interference_size) pool_state<thread_model::multi_threaded>
 {
-    // Read by lock-free deallocate(). After pool creation only num_slabs_created and thread_cache_key change,
-    // atomically.
     char* arena_base = nullptr;
     const u32* pagemap = nullptr;
     detail::arena* arena = nullptr;
-    void* deallocation_bitmaps = nullptr;
     u32 num_slabs_created = 0;
     u32 pool_pointer_index = 0;
     // Index of the pool's bin in every thread's thread_cache::bins, or (u32)-1 before a thread first caches its
     // buffers. Never reused by another pool.
     u32 thread_cache_key = (u32)-1;
 
-    // pool_lock_bit is set while a thread holds the pool's lock. The low bits start the list of slabs with
-    // deallocated bits, which unlock_pool() merges when slab_emptied_while_locked_bit is set.
-    alignas(hardware_destructive_interference_size) u32 lock_and_first_slab_to_merge = no_slab_to_merge;
-    // push_slab_to_merge() calls in progress. A deallocate() that found needs_merge set relies on such a call to
-    // list the slab, so while the count is nonzero, the list may lack slabs holding deallocated bits.
-    u32 num_slab_pushes_in_progress = 0;
+    alignas(hardware_destructive_interference_size) u32 is_locked = 0;
     // Read and written only with the pool locked.
     u8 needs_empty_slab_check = 0;
     // Set when a slab goes back to the arena under the pool's lock, so that unlock_pool() decommits free extents
@@ -337,8 +275,7 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     u64* nonfull_slab_bitmap[pool_constants::max_nonfull_slab_bitmap_levels] = {};
     u64* given_back_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
     alignas(8) u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
-    // With an arena, holds the pool object, the nonfull, given-back and emptied slab bitmaps, and the free and
-    // deallocation bitmaps.
+    // With an arena, holds the pool object, the free bitmaps and the slab bitmaps.
     virtual_memory header_memory;
 };
 
@@ -401,33 +338,24 @@ char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
 // Puts p in the calling thread's bin for pool, first freeing the older half of a full bin. Frees p when the
 // thread caches no buffers of pool.
 void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
+// Frees the buffers in bin, which is pool's. No other thread may use bin meanwhile.
+void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 // Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
 void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
 
 // The caller holds the pool's lock under multi_threaded. Slow memory operations temporarily release it.
 template<u32 NumWords, thread_model ThreadModel>
 u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<ThreadModel>& s);
-// The caller holds the pool's lock.
-template<u32 NumWords>
-void merge_deallocated_bits(const pool_constants& P, pool_state<thread_model::multi_threaded>& s);
-// Puts slab on the pool's list unless it's there. When is_slab_emptied, merges the list under the pool's lock,
-// or makes the thread holding the lock merge it.
-template<u32 NumWords>
-void push_slab_to_merge(const pool_constants& P, pool_state<thread_model::multi_threaded>& s, u32 slab,
-                        bool is_slab_emptied) noexcept;
 // Spins while another thread holds the pool's lock.
 void lock_pool(pool_state<thread_model::multi_threaded>& s) noexcept;
 [[nodiscard]] bool try_lock_pool(pool_state<thread_model::multi_threaded>& s) noexcept;
-// Releases the pool's lock, merging the list first when a deallocate() emptied a slab while the lock was held.
-// The caller holds no arena lock, since it may decommit free extents afterwards.
-void unlock_pool(const pool_constants& P, pool_state<thread_model::multi_threaded>& s) noexcept;
+// The caller holds no arena lock, since unlock_pool() may decommit free extents after releasing the pool's lock.
+void unlock_pool(pool_state<thread_model::multi_threaded>& s) noexcept;
 // Every buffer of slab must be free in its free bitmap.
 template<u32 NumWords, thread_model ThreadModel>
 void maybe_give_back_empty_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab);
 // Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's lock.
 template<thread_model ThreadModel> void give_back_empty_slabs(const pool_constants& P, pool_state<ThreadModel>& s);
-// The caller holds the pool's lock.
-void merge_and_give_back_empty_slabs(const pool_constants& P, pool_state<thread_model::multi_threaded>& s);
 template<thread_model ThreadModel>
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab, u32 unit);
 template<thread_model ThreadModel>
@@ -482,7 +410,7 @@ class memory_resource final
 
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
-    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs && Tunables.has_thread_cache;
+    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
     using pool_type = detail::pool<Tunables.thread_model>;
 
@@ -623,10 +551,10 @@ public:
         requires (std::has_single_bit(Align) && Align <= max_alignment);
 
     // Gives back empty slabs and decommits free extents except their end pages and the 2 MiB pages they hold in
-    // part.
+    // part. Slabs holding buffers cached by other threads stay.
     void release_unused_memory() noexcept;
 
-    // Each is exact only while no deallocate() is running.
+    // Each is exact only while no deallocate() is running. Buffers in other threads' caches count as allocated.
     template<usize Size, usize Align, typename T = void> u32 num_allocated_buffers() noexcept;
     // Returns the number of allocated buffers in all pools, array extents and large buffers included.
     u32 num_allocated_buffers() noexcept;

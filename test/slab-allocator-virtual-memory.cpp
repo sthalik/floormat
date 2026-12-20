@@ -878,7 +878,6 @@ void test_given_back_slab_under_64_kib_decommitted()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-// Under multi_threaded, freeing the last buffer of the slab a pool keeps empty doesn't merge its bit.
 template<slab::thread_model Model>
 void test_release_unused_memory_giving_back_slab_emptied_twice()
 {
@@ -923,6 +922,7 @@ void test_full_reservation_reusing_slab_emptied_twice()
     a.deallocate(p);
     fm_assert(allocate_bytes(a) == p);
     a.deallocate(p);
+    free_cached_buffers(a);
     b.deallocate(allocate_bytes(b));
     for (u32 i = 0; i < num_arrays; i++)
         r.template deallocate_array<16>(arrays[i], 65536);

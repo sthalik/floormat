@@ -390,7 +390,7 @@ usize extent_start_in_unit(u32 entry, u32 unit)
 }
 
 // Writes slab into the entries of the extent [start, end), only near its boundaries unless slab is a slab index.
-// A lock-free deallocate() may read an entry at any time, so each store writes its final value.
+// Threads not holding the arena's lock may read an entry at any time, so each store writes its final value.
 template<thread_model ThreadModel>
 void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 {

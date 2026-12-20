@@ -354,12 +354,6 @@ constexpr slab::tunables with_decommit_delay_in_passes(slab::tunables tunables, 
     return tunables;
 }
 
-constexpr slab::tunables with_thread_cache(slab::tunables tunables)
-{
-    tunables.has_thread_cache = true;
-    return tunables;
-}
-
 template<slab::tunables Tunables>
 void register_replay_trace_case(const std::string& name, const char* workload)
 {
@@ -583,11 +577,6 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
                                      &Slab_ReplayTrace<slab_replayer<trace_resource<multi_threaded>>>,
                                      workload)
             ->Unit(benchmark::kMicrosecond);
-        constexpr slab::tunables thread_cache_tunables = with_thread_cache(trace_tunables(
-            multi_threaded, slab::tunables{}.decommit_policy, slab::tunables{}.freed_byte_decommit_threshold,
-            slab::tunables{}.is_free_extent_decommitted_lazily));
-        register_replay_trace_case<thread_cache_tunables>("Slab_ReplayTrace/multi_threaded/thread_cache" + suffix,
-                                                          workload);
         constexpr auto none = slab::decommit_policy::none;
         benchmark::RegisterBenchmark(
             "Slab_ReplayTrace/single_threaded/automatic_decommitting:off" + suffix,

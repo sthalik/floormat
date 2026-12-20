@@ -57,6 +57,14 @@ char* allocate_bytes(const slab::allocator<T, R>& a)
     return static_cast<char*>(a.allocate());
 }
 
+// Frees the calling thread's cached buffers of an allocator's pool, or of every pool of a resource.
+// A slab holding a cached buffer can't empty.
+template<typename T>
+void free_cached_buffers(T& allocator_or_resource)
+{
+    (void)allocator_or_resource.num_allocated_buffers();
+}
+
 template<u32 N, typename F>
 void run_threads(F&& fn)
 {

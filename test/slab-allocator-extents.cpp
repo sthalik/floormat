@@ -700,6 +700,7 @@ void test_slabs_of_pool_that_stopped_allocating_reused()
     const u32 bump_offset = r.arena().bump_offset;
     for (char* x : p)
         a.deallocate(x);
+    free_cached_buffers(a);
     for (u32 i = 0; i < n / 2; i++)
         p[i] = allocate_bytes(b);
     fm_assert(r.arena().bump_offset == bump_offset);
@@ -724,6 +725,7 @@ void test_slabs_of_pool_that_stopped_allocating_given_back()
         x = allocate_bytes(a);
     for (char* x : p)
         a.deallocate(x);
+    free_cached_buffers(a);
     r.template deallocate_array<16>(array, slab_bytes);
     const auto& s = *r.template pool_state<1024, 1, test_object<1024>>();
     fm_assert(s.num_slabs_created == num_slabs);
@@ -753,6 +755,7 @@ void test_one_array_per_size_class_reusing_one_slab()
             num_size_classes++;
             void* const p = r.template allocate_array<16>(bytes);
             r.template deallocate_array<16>(p, bytes);
+            free_cached_buffers(r);
         }
     fm_assert(num_size_classes > 16 && (usize)r.arena().bump_offset * 16 <= 2 * tunables.max_slab_bytes);
 }
@@ -776,6 +779,7 @@ void test_emptied_slabs_reused_by_arrays()
     auto empty_slab = [&](u32 k) {
         for (u32 i = k * num_buffers_per_slab; i < (k + 1) * num_buffers_per_slab; i++)
             a.deallocate(p[i]);
+        free_cached_buffers(a);
     };
     empty_slab(5);
     empty_slab(17);
@@ -814,19 +818,23 @@ void test_emptied_slab_byte_reclaim_threshold()
     const slab::allocator<test_object<4096>, R> c{&r};
     const slab::allocator<test_object<8192>, R> d{&r};
     a.deallocate(allocate_bytes(a));
+    free_cached_buffers(a);
     b.deallocate(allocate_bytes(b));
+    free_cached_buffers(b);
     fm_assert(r.arena().emptied_slab_bytes == 2 * slab_bytes);
     const u32 bump_offset_before_c = r.arena().bump_offset;
     char* const p = allocate_bytes(c);
     fm_assert(r.arena().bump_offset > bump_offset_before_c);
     fm_assert(a.num_committed_slabs() == 1 && b.num_committed_slabs() == 1);
     c.deallocate(p);
+    free_cached_buffers(c);
     fm_assert(r.arena().emptied_slab_bytes == 3 * slab_bytes);
     const u32 bump_offset_before_d = r.arena().bump_offset;
     char* const q = allocate_bytes(d);
     fm_assert(r.arena().bump_offset == bump_offset_before_d && r.arena().emptied_slab_bytes == 0);
     fm_assert(a.num_committed_slabs() == 0 && b.num_committed_slabs() == 0 && c.num_committed_slabs() == 0);
     d.deallocate(q);
+    free_cached_buffers(d);
     fm_assert(r.arena().emptied_slab_bytes == slab_bytes);
 }
 

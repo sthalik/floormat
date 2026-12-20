@@ -562,7 +562,6 @@ void test_merge_of_several_slabs()
                                               4 * num_buffers_per_slab, 6 * num_buffers_per_slab + 5,
                                               7 * num_buffers_per_slab + 63};
 
-    // No slab has a free buffer, so the first allocation merges.
     for (u32 i : freed)
         a.deallocate(p[i]);
     for (u32 i : freed_in_sorted_order)
@@ -597,11 +596,10 @@ void test_deallocation_far_below_lowest_nonfull_slab()
     a.deallocate(freed_far_below);
     p[far_below] = allocate_bytes(a);
     char* const extra = allocate_bytes(a);
-    // Lock-free deallocations are merged when an allocation uses up a bitmap word.
+    fm_assert(p[far_below] == freed_far_below);
+    // Under multi_threaded, extra comes from the thread cache.
     if constexpr (Model == single_threaded)
-        fm_assert(p[far_below] == freed_far_below && extra == last_slab_free_buffer);
-    else
-        fm_assert(p[far_below] == last_slab_free_buffer && extra == freed_far_below);
+        fm_assert(extra == last_slab_free_buffer);
     check_buffers(p, 1024);
     write_pattern(extra, 1024, 193);
     char* const freed_in_slab_1 = p[num_buffers_per_slab + 9];

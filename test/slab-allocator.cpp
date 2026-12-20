@@ -29,27 +29,22 @@ void test_buffer_freed_twice()
     [[maybe_unused]] void* const q = r.template allocate<16, 16>();
     r.template deallocate<16, 16>(p);
     r.template deallocate<16, 16>(p);
-    // Frees q only where needed to leave no allocated buffer, so destroy_pool() can't abort in place of the
-    // double-free check. multi_threaded counts p's two frees as one.
-    if constexpr (Model == multi_threaded)
-        r.template deallocate<16, 16>(q);
 }
 
 template<u32 Size>
 void test_buffer_freed_again_after_merge()
 {
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
-    // Each size takes its own branch of merge_deallocated_bits().
+    // Each size takes its own branch of deallocate_buffer_while_pool_locked().
     static_assert(R::template pool_constants<16, 16>.num_bitmap_words_per_slab > 1);
     static_assert(R::template pool_constants<1024, 16>.num_bitmap_words_per_slab == 1);
     R r;
     void* const p = r.template allocate<Size, 16>();
     [[maybe_unused]] void* const q = r.template allocate<Size, 16>();
     r.template deallocate<Size, 16>(p);
-    // num_allocated_buffers() merges the deallocation bitmap into the free bitmap.
     fm_assert((r.template num_allocated_buffers<Size, 16>() == 1));
     r.template deallocate<Size, 16>(p);
-    (void)r.template num_allocated_buffers<Size, 16>();
+    free_cached_buffers(r);
 }
 
 // Frees the 32-byte pool's buffer at the arena's start through the 16-byte pool, whose slab 0 was given back.
@@ -75,7 +70,9 @@ void test_buffer_freed_into_given_back_slab()
         r.deallocate<16, 16>(buffers[i]);
     for (u32 i = 0; i < num_buffers_per_slab; i++)
         r.deallocate<16, 16>(buffers[i]);
+    free_cached_buffers(r);
     r.deallocate<16, 16>(p);
+    free_cached_buffers(r);
 }
 
 // Frees the start of the arena's reservation as a large buffer while another large buffer is live.
