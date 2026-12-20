@@ -9,7 +9,7 @@ namespace floormat::slab::detail {
 
 namespace {
 
-constexpr u32 page_bytes = 4096;
+constexpr u32 page_bytes = pool_constants::page_bytes;
 
 constinit u32 num_pool_per_type_indexes = 0;
 constinit Spinlock pool_per_type_index_lock;
@@ -22,8 +22,9 @@ u64 mask_trailing_ones(u32 n) { return n ? ~u64{0} >> (64 - n) : 0; }
 // The bitmaps below it must be committed.
 void commit_pages_holding_bitmap(pool_state& s, u32 region_offset, u32 element_bytes, u32 slab)
 {
-    const usize begin = round_up((usize)region_offset + (usize)slab * element_bytes, page_bytes);
-    const usize end = round_up((usize)region_offset + (usize)(slab + 1) * element_bytes, page_bytes);
+    const usize first = (usize)region_offset + (usize)slab * element_bytes;
+    const usize begin = slab ? round_up(first, page_bytes) : first / page_bytes * page_bytes;
+    const usize end = round_up(first + element_bytes, page_bytes);
     if (begin < end)
         s.header_memory.commit(begin, end - begin);
 }
@@ -650,13 +651,14 @@ pool* create_pool(const pool_constants& P, arena* arena)
         header_memory.reserve(P.header_reservation_bytes);
         header_memory.commit(0, page_bytes);
         char* const base = header_memory.data();
-        auto* const pool = construct_at(reinterpret_cast<detail::pool*>(base), P);
+        constexpr u32 pool_object_offset = pool_constants::header_page_offset;
+        constexpr u32 pool_object_end = pool_object_offset + pool_constants::pool_object_bytes;
+        auto* const pool = construct_at(reinterpret_cast<detail::pool*>(base + pool_object_offset), P);
         pool_state& s = pool->s;
         s.arena = arena;
         s.arena_base = arena->base;
         s.pagemap = arena->pagemap;
-        (void)start_lifetime_as_array<u64>(base + pool_constants::pool_object_bytes,
-                                           (page_bytes - pool_constants::pool_object_bytes) / 8);
+        (void)start_lifetime_as_array<u64>(base + pool_object_end, (page_bytes - pool_object_end) / 8);
         for (u32 level = 0; level < P.num_nonfull_slab_bitmap_levels; level++)
             s.nonfull_slab_bitmap[level] = reinterpret_cast<u64*>(base) + P.nonfull_slab_bitmap_level_offset[level];
         for (u32 level = 0; level < P.num_given_back_slab_bitmap_levels; level++)

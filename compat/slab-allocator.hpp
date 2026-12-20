@@ -39,10 +39,15 @@ constexpr u64 buffer_index_multiplier(u64 buffer_bytes)
 struct pool_constants
 {
     static constexpr u32 max_nonfull_slab_bitmap_levels = 4, max_given_back_slab_bitmap_levels = 4;
-    // The pool object takes these bytes at the start of the pool's reservation.
+    static constexpr u32 page_bytes = 4096;
+    // Page offset of the pool object and of the free and deallocation bitmaps. At 0, stores to the first
+    // buffer of a page-aligned slab would delay loads of them on Intel CPUs (4K aliasing).
+    static constexpr u32 header_page_offset = page_bytes / 2;
+    // The pool object takes these bytes from header_page_offset in the pool's reservation.
     static constexpr u32 pool_object_bytes = hardware_destructive_interference_size <= 128 ? 1024 : 2048;
-    // The most bytes the pool object and the nonfull slab bitmap take, at a 64 GiB reservation.
-    static constexpr u32 max_nonfull_slab_bitmap_end = pool_object_bytes + ((1 << 18) + (1 << 12) + (1 << 6) + 1) * 8;
+    // The nonfull slab bitmap ends at most this many bytes into the pool's reservation, for a 64 GiB arena.
+    static constexpr u32 max_nonfull_slab_bitmap_end =
+        header_page_offset + pool_object_bytes + ((1 << 18) + (1 << 12) + (1 << 6) + 1) * 8;
     // The given-back slab bitmap follows the nonfull one.
     // It is no larger, since a slab spans at least one pagemap unit.
     static constexpr u32 max_given_back_slab_bitmap_end =
@@ -113,7 +118,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
         level_words[num_nonfull_slab_bitmap_levels++] = words;
     }
     while (words > 1);
-    u64 offset = pool_object_bytes / sizeof(u64);
+    u64 offset = (header_page_offset + pool_object_bytes) / sizeof(u64);
     for (u32 i = num_nonfull_slab_bitmap_levels; i-- > 0; )
     {
         nonfull_slab_bitmap_level_offset[i] = to_u32(offset);
@@ -144,18 +149,18 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     }
     fm_assert(offset <= max_emptied_slab_bitmap_end);
 
-    constexpr u64 page_bytes = 4096;
     free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 24 + num_bitmap_words_per_slab * 8;
-    free_bitmap_offset = to_u32(round_up(offset, page_bytes));
-    offset = free_bitmap_offset + round_up(u64{max_slabs} * free_bitmap_bytes, page_bytes);
+    free_bitmap_offset = to_u32(round_up(offset, page_bytes) + header_page_offset);
+    offset = free_bitmap_offset + u64{max_slabs} * free_bitmap_bytes;
     if (is_deallocation_lock_free())
     {
         // slab_deallocation_bitmap holds 8 bytes more than slab_free_bitmap, or 16 with one word.
         deallocation_bitmap_bytes = to_u32(round_up(free_bitmap_bytes + (num_bitmap_words_per_slab == 1 ? 16 : 8),
                                                     hardware_destructive_interference_size));
-        deallocation_bitmap_offset = to_u32(offset);
-        offset += round_up(u64{max_slabs} * deallocation_bitmap_bytes, page_bytes);
+        deallocation_bitmap_offset = to_u32(round_up(offset, page_bytes) + header_page_offset);
+        offset = deallocation_bitmap_offset + u64{max_slabs} * deallocation_bitmap_bytes;
     }
+    offset = round_up(offset, page_bytes);
     fm_assert(offset <= (usize)-1);
     header_reservation_bytes = (usize)offset;
 }
