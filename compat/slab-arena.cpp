@@ -1288,6 +1288,8 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
     reserve_arena_addr_range(a);
     lock_arena(a);
     maybe_decommit_free_extents(a);
+    if (a.uncoalesced_array_extent_bytes >= a.uncoalesced_byte_coalesce_threshold)
+        coalesce_array_extents(a);
     u32 uncoalesced_array_extent_offset = (u32)-1;
     if (slab == arena::array_extent_marker)
     {
