@@ -181,8 +181,8 @@ struct arena
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
-    // Committed bytes of listed free extents an automatic pass may decommit, 0 under decommit_policy::none.
-    // Splits of partly committed extents can make it count more.
+    // Committed bytes of listed free extents and the designated victim an automatic pass may decommit, 0 under
+    // decommit_policy::none. Splits of partly committed extents can make it count more.
     u64 decommittable_free_extent_bytes = 0;
     // Bytes of the extents freed since free extents were last decommitted, minus the bytes allocations took back
     // from those extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
@@ -199,6 +199,9 @@ struct arena
     // The decommit worklist holds free extents freed since the last automatic pass and those a pass may decommit.
     // Its head was put on it last. Both are extent ends in 16-byte units, or (u32)-1.
     u32 decommit_worklist_head = (u32)-1, decommit_worklist_tail = (u32)-1;
+    // As in dlmalloc, a split's remainder stays off the free lists for the next allocations while no other does.
+    // Bounds are in 16-byte units, and end is 0 when there is none. Having no header, it keeps its state here.
+    u32 designated_victim_start = 0, designated_victim_end = 0, designated_victim_state = 0;
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
