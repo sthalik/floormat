@@ -515,13 +515,18 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
     const auto [fl, sl] = free_list_of_size(end - start);
     const bool is_list_empty = !(lists.second_level_bitmaps[fl] & 1u << sl);
     const u32 next = is_list_empty ? no_free_extent : lists.first_extents[fl][sl];
-    const bool is_decommittable = is_free_extent_decommittable(a, start, end, state);
-    const bool is_on_worklist = is_on_decommit_worklist(a, start, end, state);
     store_free_extent_header(a, start, {end - start, no_free_extent, next, state});
-    if (is_on_worklist)
-        push_onto_decommit_worklist(a, start, end);
-    else
+    if (a.decommit_policy == decommit_policy::none)
         store_into_free_extent(a.base + (usize)end * 16 - 16, start);
+    else
+    {
+        if (is_free_extent_decommittable(a, start, end, state))
+            a.decommittable_free_extent_bytes += (u64)(end - start) * 16;
+        if (is_on_decommit_worklist(a, start, end, state))
+            push_onto_decommit_worklist(a, start, end);
+        else
+            store_into_free_extent(a.base + (usize)end * 16 - 16, start);
+    }
     if (next != no_free_extent)
     {
         free_extent_header h = load_free_extent_header(a, next);
@@ -532,8 +537,6 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
     lists.second_level_bitmaps[fl] |= 1u << sl;
     lists.first_level_bitmap |= 1u << fl;
     a.free_extent_bytes += (u64)(end - start) * 16;
-    if (is_decommittable)
-        a.decommittable_free_extent_bytes += (u64)(end - start) * 16;
 }
 
 void remove_from_free_list(arena& a, u32 start)
@@ -542,12 +545,14 @@ void remove_from_free_list(arena& a, u32 start)
 #ifndef FM_NO_DEBUG3
     assert_extent_boundary_entries(a, (usize)start * 16, ((usize)start + h.size) * 16, free_extent_entry);
 #endif
-    const bool is_decommittable = is_free_extent_decommittable(a, start, start + h.size, h.state);
-    if (is_on_decommit_worklist(a, start, start + h.size, h.state))
-        remove_from_decommit_worklist(a, start + h.size);
+    if (a.decommit_policy != decommit_policy::none)
+    {
+        if (is_free_extent_decommittable(a, start, start + h.size, h.state))
+            a.decommittable_free_extent_bytes -= (u64)h.size * 16;
+        if (is_on_decommit_worklist(a, start, start + h.size, h.state))
+            remove_from_decommit_worklist(a, start + h.size);
+    }
     a.free_extent_bytes -= (u64)h.size * 16;
-    if (is_decommittable)
-        a.decommittable_free_extent_bytes -= (u64)h.size * 16;
     auto& lists = a.*free_extent_lists_for(a, h.state);
     const auto [fl, sl] = free_list_of_size(h.size);
     if (h.prev != no_free_extent)
