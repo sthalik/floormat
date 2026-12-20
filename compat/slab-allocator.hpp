@@ -410,6 +410,9 @@ class memory_resource final
     pool_type* find_pool(u32 index) const noexcept;
     // Returns find_pool(index) for an index below num_pool_pointers_committed_at_reservation.
     pool_type* find_size_class_pool(u32 index) const noexcept;
+    // Returns the pool of the array size class holding bytes, or nullptr before its creation.
+    // The bytes must be at most num_pool_pointer_copies * 16.
+    pool_type* find_array_size_class_pool(usize bytes) const noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_pool() const noexcept;
     pool_type* find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_or_create_pool() noexcept;
@@ -443,6 +446,9 @@ class memory_resource final
     // The first entries of _pools, for size classes up to 512 bytes, which find_size_class_pool() reads from here
     // with one load.
     void* _pool_pointer_copies[num_pool_pointer_copies] = {};
+    // Entry (bytes + 15) / 16 holds find_array_size_class_pool(bytes). It skips the array_size_class_indexes
+    // load, which a size computed from the freed pointer would wait for.
+    void* _array_size_class_pools[num_pool_pointer_copies + 1] = {};
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
     // Bit i is set when page i of _pool_pointer_memory is committed.

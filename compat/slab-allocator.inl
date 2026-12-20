@@ -419,6 +419,18 @@ auto memory_resource<Tag, Tunables>::find_pool(u32 index) const noexcept -> pool
 }
 
 template<typename Tag, tunables Tunables>
+[[fm_always_inline]] inline auto memory_resource<Tag, Tunables>::find_array_size_class_pool(usize bytes) const
+    noexcept -> pool_type*
+{
+    fm_debug3_assert(bytes <= num_pool_pointer_copies * 16);
+    const usize i = (bytes + 15) / 16;
+    if constexpr (is_multi_threaded)
+        return static_cast<pool_type*>(atomic_load(&_array_size_class_pools[i], memory_order::acquire));
+    else
+        return static_cast<pool_type*>(_array_size_class_pools[i]);
+}
+
+template<typename Tag, tunables Tunables>
 [[fm_always_inline]] inline auto memory_resource<Tag, Tunables>::find_size_class_pool(u32 index) const noexcept
     -> pool_type*
 {
@@ -641,6 +653,15 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
                 atomic_store(&_pool_pointer_copies[index], pool, memory_order::release);
             else
                 _pool_pointer_copies[index] = pool;
+            for (u32 i = 0; i < std::size(_array_size_class_pools); i++)
+            {
+                if (detail::array_size_class_indexes[i] != index)
+                    continue;
+                if constexpr (is_multi_threaded)
+                    atomic_store(&_array_size_class_pools[i], pool, memory_order::release);
+                else
+                    _array_size_class_pools[i] = pool;
+            }
         }
     }
     if constexpr (is_multi_threaded)
@@ -813,14 +834,22 @@ template<usize Align>
     if constexpr (has_slabs)
     {
         const auto _ = check_thread_collision();
-        if (bytes <= detail::max_array_size_class_bytes) [[likely]]
+        if (Align <= 16 && bytes <= num_pool_pointer_copies * 16) [[likely]]
         {
-            const u32 index = array_size_class_index<Align>(bytes);
-            pool_type* pool = nullptr;
-            if (index != (u32)-1) [[likely]]
-                pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
+            pool_type* const pool = find_array_size_class_pool(bytes);
             if (pool) [[likely]]
                 return assume_aligned<(Align < 16 ? 16 : Align)>(pool->allocate_array_buffer(*pool, bytes));
+        }
+        else if (bytes <= detail::max_array_size_class_bytes) [[likely]]
+        {
+            const u32 index = array_size_class_index<Align>(bytes);
+            if (index != (u32)-1) [[likely]]
+            {
+                [[assume(Align > 16 || index >= num_pool_pointer_copies)]];
+                pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
+                if (pool) [[likely]]
+                    return assume_aligned<(Align < 16 ? 16 : Align)>(pool->allocate_array_buffer(*pool, bytes));
+            }
         }
     }
     return allocate_array_slowpath<Align>(bytes);
@@ -919,11 +948,18 @@ template<usize Align>
     if constexpr (has_slabs)
     {
         const auto _ = check_thread_collision();
-        if (bytes <= detail::max_array_size_class_bytes) [[likely]]
+        if (Align <= 16 && bytes <= num_pool_pointer_copies * 16) [[likely]]
+        {
+            pool_type* const pool = find_array_size_class_pool(bytes);
+            fm_debug3_assert(pool);
+            return pool->deallocate_array_buffer(*pool, p);
+        }
+        else if (bytes <= detail::max_array_size_class_bytes) [[likely]]
         {
             const u32 index = array_size_class_index<Align>(bytes);
             if (index != (u32)-1) [[likely]]
             {
+                [[assume(Align > 16 || index >= num_pool_pointer_copies)]];
                 pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
                 fm_debug3_assert(pool);
                 return pool->deallocate_array_buffer(*pool, p);
