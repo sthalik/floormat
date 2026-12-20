@@ -1304,6 +1304,49 @@ void test_reused_older_free_extents_not_postponing_decommitting()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_decommit_delay_in_passes;
+
+template<slab::thread_model Model, u8 DecommitDelayInPasses>
+void test_decommit_delay_in_passes()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 16 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .freed_byte_decommit_threshold = 4 << 20,
+                                      .decommit_delay_in_passes = DecommitDelayInPasses,
+                                      .is_free_extent_decommitted_lazily = false};
+    using R = slab::memory_resource<tag_decommit_delay_in_passes, tunables>;
+    constexpr u32 older_bytes = 8 << 20, freed_bytes = 4 << 20, live_bytes = 1 << 20;
+    R r;
+    char* const older = static_cast<char*>(r.template allocate_array<16>(older_bytes));
+    char* const between = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* freed[DecommitDelayInPasses + 1];
+    char* spacers[DecommitDelayInPasses + 1];
+    for (u32 i = 0; i < DecommitDelayInPasses; i++)
+    {
+        freed[i] = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+        spacers[i] = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    }
+    char* const page = older + (4 << 20);
+    write_pattern(page, 65536, 239);
+    r.template deallocate_array<16>(older, older_bytes);
+    // Each free reaches freed_byte_decommit_threshold. In both thread models, a pass runs by the next allocation.
+    for (u32 i = 0; i <= DecommitDelayInPasses; i++)
+    {
+        if (i > 0)
+            r.template deallocate_array<16>(freed[i - 1], freed_bytes);
+        char* const small = static_cast<char*>(r.template allocate_array<16>(65536));
+        r.template deallocate_array<16>(small, 65536);
+        fm_assert(r.arena().num_automatic_decommit_passes == i + 1);
+        fm_assert(is_page_committed(page) == i < DecommitDelayInPasses);
+    }
+    for (u32 i = 0; i < DecommitDelayInPasses; i++)
+        r.template deallocate_array<16>(spacers[i], live_bytes);
+    r.template deallocate_array<16>(between, live_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
 struct tag_slabs_given_back_by_merge_decommitted;
 
 template<slab::thread_model Model>
@@ -1484,6 +1527,9 @@ void run_slab_allocator_virtual_memory_tests()
     test_automatic_decommitting<multi_threaded, slab::decommit_policy::freed_byte_threshold, false>();
     test_decommit_pass_from_high_to_low_watermark<single_threaded>();
     test_decommit_pass_from_high_to_low_watermark<multi_threaded>();
+    test_decommit_delay_in_passes<single_threaded, 0>();
+    test_decommit_delay_in_passes<single_threaded, 3>();
+    test_decommit_delay_in_passes<multi_threaded, 3>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();

@@ -183,8 +183,8 @@ constexpr u32 num_free_lists_per_first_level_index_log2 =
 struct free_extent_state
 {
     bool has_decommitted_pages = false, has_committed_pages = true;
-    // An extent freed since free extents were last decommitted stays committed until the next time.
-    bool is_freed_since_decommitting = true;
+    // Automatic passes that visited the extent since it was freed, counted up to decommit_delay_in_passes.
+    u8 num_decommit_passes_since_freed = 0;
     // Lazily decommitted pages needn't be committed again. release_unused_memory() decommits them.
     bool has_lazily_decommitted_pages = false;
 };
@@ -450,7 +450,8 @@ bool is_free_extent_decommittable(const arena& a, u32 start, u32 end, free_exten
 bool is_on_decommit_worklist(const arena& a, u32 start, u32 end, free_extent_state state)
 {
     return a.decommit_policy != decommit_policy::none &&
-           (state.is_freed_since_decommitting || is_free_extent_decommittable(a, start, end, state));
+           (state.num_decommit_passes_since_freed < a.decommit_delay_in_passes ||
+            is_free_extent_decommittable(a, start, end, state));
 }
 
 void push_onto_decommit_worklist(arena& a, u32 start, u32 end)
@@ -597,7 +598,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
     __asan_poison_memory_region(a.base + start, end - start);
 #endif
     usize merged_start = start, merged_end = end, largest_part_bytes = end - start;
-    // The largest part decides is_freed_since_decommitting, so small frees can't keep a large extent committed.
+    // The largest part decides num_decommit_passes_since_freed, so small frees can't keep large extents committed.
     // Free extents keep their end pages committed, so a merged extent has committed pages at each old boundary.
     if (start > 0 && slab_index(load_pagemap_entry(a, (u32)((start - 1) / bytes_per_pagemap_entry)))
                      == arena::free_extent_marker)
@@ -610,7 +611,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
         if (start - merged_start > largest_part_bytes)
         {
             largest_part_bytes = start - merged_start;
-            state.is_freed_since_decommitting = h.state.is_freed_since_decommitting;
+            state.num_decommit_passes_since_freed = h.state.num_decommit_passes_since_freed;
         }
         remove_from_free_list(a, (u32)(merged_start / 16));
     }
@@ -624,7 +625,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
         state.has_lazily_decommitted_pages |= h.state.has_lazily_decommitted_pages;
         state.has_committed_pages = true;
         if (merged_end - end > largest_part_bytes)
-            state.is_freed_since_decommitting = h.state.is_freed_since_decommitting;
+            state.num_decommit_passes_since_freed = h.state.num_decommit_passes_since_freed;
         remove_from_free_list(a, (u32)(end / 16));
     }
     store_extent_boundary_entries(a, merged_start, merged_end, free_extent_entry);
@@ -1099,9 +1100,9 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
         const usize start = (usize)first * 16, end = (usize)end_offset * 16;
         const bool was_on_decommit_worklist = is_on_decommit_worklist(a, first, end_offset, h.state);
         const bool was_decommittable = is_free_extent_decommittable(a, first, end_offset, h.state);
-        if (h.state.is_freed_since_decommitting && !is_forced)
+        if (h.state.num_decommit_passes_since_freed < a.decommit_delay_in_passes && !is_forced)
         {
-            h.state.is_freed_since_decommitting = false;
+            h.state.num_decommit_passes_since_freed++;
             store_free_extent_header(a, first, h);
             if (!is_on_decommit_worklist(a, first, end_offset, h.state))
                 remove_from_decommit_worklist(a, end_offset);
@@ -1122,7 +1123,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
             else
             {
                 h.state.has_committed_pages = false;
-                h.state.is_freed_since_decommitting = false;
+                h.state.num_decommit_passes_since_freed = a.decommit_delay_in_passes;
                 h.state.has_lazily_decommitted_pages = false;
                 if (was_on_decommit_worklist)
                     remove_from_decommit_worklist(a, end_offset);
@@ -1188,7 +1189,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
         const auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
         const free_extent_state state{.has_decommitted_pages = h.state.has_decommitted_pages,
-                                      .has_committed_pages = false, .is_freed_since_decommitting = false,
+                                      .has_committed_pages = false,
+                                      .num_decommit_passes_since_freed = a.decommit_delay_in_passes,
                                       .has_lazily_decommitted_pages = is_lazy};
         relist_free_extent(a, start, end, arena::extent_decommit_marker, state);
         a.num_extents_being_decommitted_automatically -= !is_forced;
@@ -1445,7 +1447,7 @@ allocate_from_free_extent:
             const usize first = round_up(f.start, alignment), last = first + bytes;
             const usize start = first - f.start >= bytes_per_pagemap_entry ? first : f.start;
             const usize end = f.end - last >= bytes_per_pagemap_entry ? last : f.end;
-            if (!f.state.has_decommitted_pages && f.state.is_freed_since_decommitting)
+            if (!f.state.has_decommitted_pages && f.state.num_decommit_passes_since_freed == 0)
                 subtract_from_net_bytes_freed(a, end - start);
             write_extent_pagemap_entries(a, start, end, slab);
             // The remainders' boundary units lay inside f, where entries may be stale.
@@ -1565,7 +1567,7 @@ allocate_from_free_extent:
             // A free extent's header can't be written before its commit,
             // so the bytes before first stay in use until then.
             const bool has_free_front = first - start >= bytes_per_pagemap_entry;
-            if (f.end && !f.state.has_decommitted_pages && f.state.is_freed_since_decommitting)
+            if (f.end && !f.state.has_decommitted_pages && f.state.num_decommit_passes_since_freed == 0)
                 subtract_from_net_bytes_freed(a, f.end - (has_free_front ? first : start));
             if (has_free_front)
             {
