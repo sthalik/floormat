@@ -841,17 +841,35 @@ void Slab_ShortLivedVector(benchmark::State& state)
     state.SetItemsProcessed(state.iterations());
 }
 
-template<typename Resource, u32 N>
+enum class array_size_source : u8 { constant, hidden, computed_from_pointer };
+
+template<typename Resource, u32 N, array_size_source Source = array_size_source::constant>
 void Slab_ShortLivedArray(benchmark::State& state)
 {
     constexpr usize bytes = N * sizeof(u64);
     Resource r;
     r.template deallocate_array<alignof(u64)>(r.template allocate_array<alignof(u64)>(bytes), bytes);
+    usize hidden_bytes = bytes, zero = 0;
+    benchmark::DoNotOptimize(hidden_bytes);
+    benchmark::DoNotOptimize(zero);
     for (auto _ : state)
     {
-        void* p = r.template allocate_array<alignof(u64)>(bytes);
-        benchmark::DoNotOptimize(p);
-        r.template deallocate_array<alignof(u64)>(p, bytes);
+        if constexpr (Source == array_size_source::constant)
+        {
+            void* p = r.template allocate_array<alignof(u64)>(bytes);
+            benchmark::DoNotOptimize(p);
+            r.template deallocate_array<alignof(u64)>(p, bytes);
+        }
+        else
+        {
+            void* p = r.template allocate_array<alignof(u64)>(hidden_bytes);
+            benchmark::DoNotOptimize(p);
+            usize freed_bytes = hidden_bytes;
+            // Makes the size depend on p, as libstdc++'s vector capacity does.
+            if constexpr (Source == array_size_source::computed_from_pointer)
+                freed_bytes |= (uptr)p & zero;
+            r.template deallocate_array<alignof(u64)>(p, freed_bytes);
+        }
     }
     state.SetItemsProcessed(state.iterations());
 }
@@ -1156,6 +1174,10 @@ void register_short_lived_vector_cases(const std::string& name)
         ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:8", &Slab_ShortLivedArray<Resource, 8>);
     benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:64", &Slab_ShortLivedArray<Resource, 64>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:8/size:hidden",
+                                 &Slab_ShortLivedArray<Resource, 8, array_size_source::hidden>);
+    benchmark::RegisterBenchmark("Slab_ShortLivedArray/" + name + "/n:8/size:computed_from_pointer",
+                                 &Slab_ShortLivedArray<Resource, 8, array_size_source::computed_from_pointer>);
 }
 
 template<typename Resource>
