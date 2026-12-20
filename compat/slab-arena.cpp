@@ -326,10 +326,11 @@ void assert_extent_boundary_entries(const arena& a, usize start, usize end, u32 
 #endif
 
 // Keeps the entry's low bits, which write_extent_pagemap_entries() may change meanwhile.
+template<thread_model ThreadModel>
 u32 exchange_slab_index(arena& a, u32 unit, u32 slab)
 {
     u32 entry = load_pagemap_entry(a, unit), new_entry;
-    if (a.thread_model == thread_model::single_threaded)
+    if constexpr (ThreadModel == thread_model::single_threaded)
         store_pagemap_entry(a, unit, slab << arena::num_extent_start_bits | (entry & extent_start_mask));
     else
         do
@@ -339,13 +340,14 @@ u32 exchange_slab_index(arena& a, u32 unit, u32 slab)
 }
 
 #ifndef FM_NO_DEBUG3
+template<thread_model ThreadModel>
 void store_array_extent_size(arena& a, u32 first, u32 bytes)
 {
     fm_assert(bytes > 2 * bytes_per_pagemap_entry && bytes <= 32u << 20);
     const u32 unit = (u32)(((usize)first * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-    (void)exchange_slab_index(a, unit + 1, bytes - 1);
+    (void)exchange_slab_index<ThreadModel>(a, unit + 1, bytes - 1);
     if ((bytes - 1) >> (32 - arena::num_extent_start_bits))
-        (void)exchange_slab_index(a, unit, arena::array_extent_size_high_bit_marker);
+        (void)exchange_slab_index<ThreadModel>(a, unit, arena::array_extent_size_high_bit_marker);
 }
 
 u32 array_extent_bytes(const arena& a, u32 unit, u32 first_slab)
@@ -364,6 +366,7 @@ usize extent_start_in_unit(u32 entry, u32 unit)
 
 // Writes slab into the entries of the extent [start, end), only near its boundaries unless slab is a slab index.
 // A lock-free deallocate() may read an entry at any time, so each store writes its final value.
+template<thread_model ThreadModel>
 void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
 {
     const u32 entry = slab << arena::num_extent_start_bits;
@@ -380,7 +383,7 @@ void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
     {
         const u32 u = (u32)(start / bytes_per_pagemap_entry);
         u32 entry = load_pagemap_entry(a, u), new_entry;
-        if (a.thread_model == thread_model::single_threaded)
+        if constexpr (ThreadModel == thread_model::single_threaded)
             store_pagemap_entry(a, u, (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16));
         else
         {
@@ -464,9 +467,10 @@ bool is_free_extent_kept_committed(const arena& a, usize end)
 }
 
 // Returns whether an automatic pass may decommit the free extent [start, end), in 16-byte units, with this state.
+template<decommit_policy DecommitPolicy>
 bool is_free_extent_decommittable(const arena& a, u32 start, u32 end, free_extent_state state)
 {
-    return a.decommit_policy != decommit_policy::none && state.num_committed_pagemap_units &&
+    return DecommitPolicy != decommit_policy::none && state.num_committed_pagemap_units &&
            (u64)(end - start) * 16 >= a.min_decommitted_extent_bytes &&
            !is_free_extent_kept_committed(a, (usize)end * 16);
 }
@@ -481,9 +485,10 @@ u64 committed_free_extent_bytes(u32 size, free_extent_state state)
 
 // Returns whether automatic decommitting visits a free extent with this state. is_decommittable is
 // is_free_extent_decommittable() of the extent.
+template<decommit_policy DecommitPolicy>
 bool is_on_decommit_worklist(const arena& a, free_extent_state state, bool is_decommittable)
 {
-    return a.decommit_policy != decommit_policy::none &&
+    return DecommitPolicy != decommit_policy::none &&
            (state.num_decommit_passes_since_freed < a.decommit_delay_in_passes || is_decommittable);
 }
 
@@ -531,20 +536,21 @@ void remove_from_decommit_worklist(arena& a, u32 end)
 }
 
 // The bounds are in 16-byte units.
+template<decommit_policy DecommitPolicy>
 void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state)
 {
     const auto [fl, sl] = free_list_of_size(end - start);
     const bool is_list_empty = !(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl);
     const u32 next = is_list_empty ? no_free_extent : a.free_extent_lists.first_extents[fl][sl];
     store_free_extent_header(a, start, {end - start, no_free_extent, next, state});
-    if (a.decommit_policy == decommit_policy::none)
+    if constexpr (DecommitPolicy == decommit_policy::none)
         store_into_free_extent(a.base + (usize)end * 16 - 16, start);
     else
     {
-        const bool is_decommittable = is_free_extent_decommittable(a, start, end, state);
+        const bool is_decommittable = is_free_extent_decommittable<DecommitPolicy>(a, start, end, state);
         if (is_decommittable)
             a.decommittable_free_extent_bytes += committed_free_extent_bytes(end - start, state);
-        if (is_on_decommit_worklist(a, state, is_decommittable))
+        if (is_on_decommit_worklist<DecommitPolicy>(a, state, is_decommittable))
             push_onto_decommit_worklist(a, start, end);
         else
             store_into_free_extent(a.base + (usize)end * 16 - 16, start);
@@ -561,18 +567,20 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
     a.free_extent_bytes += (u64)(end - start) * 16;
 }
 
+template<decommit_policy DecommitPolicy>
 void remove_from_free_list(arena& a, u32 start)
 {
     const free_extent_header h = load_free_extent_header(a, start);
 #ifndef FM_NO_DEBUG3
     assert_extent_boundary_entries(a, (usize)start * 16, ((usize)start + h.size) * 16, free_extent_entry);
 #endif
-    if (a.decommit_policy != decommit_policy::none)
+    if constexpr (DecommitPolicy != decommit_policy::none)
     {
-        const bool is_decommittable = is_free_extent_decommittable(a, start, start + h.size, h.state);
+        const bool is_decommittable =
+            is_free_extent_decommittable<DecommitPolicy>(a, start, start + h.size, h.state);
         if (is_decommittable)
             a.decommittable_free_extent_bytes -= committed_free_extent_bytes(h.size, h.state);
-        if (is_on_decommit_worklist(a, h.state, is_decommittable))
+        if (is_on_decommit_worklist<DecommitPolicy>(a, h.state, is_decommittable))
             remove_from_decommit_worklist(a, start + h.size);
     }
     a.free_extent_bytes -= (u64)h.size * 16;
@@ -601,6 +609,7 @@ void remove_from_free_list(arena& a, u32 start)
 
 // Returns a free extent of at least size 16-byte units, taken off its list, or {0, 0} when none is that large.
 // As with TLSF's mapping_search(), an extent on the size's own list may be missed.
+template<decommit_policy DecommitPolicy>
 extent_bounds take_free_extent(arena& a, usize size)
 {
     const u32 log2 = (u32)std::bit_width(size) - 1;
@@ -621,7 +630,7 @@ extent_bounds take_free_extent(arena& a, usize size)
     sl = (u32)std::countr_zero(sl_bitmap);
     const u32 start = a.free_extent_lists.first_extents[fl][sl];
     const auto h = load_free_extent_header(a, start);
-    remove_from_free_list(a, start);
+    remove_from_free_list<DecommitPolicy>(a, start);
     return {(usize)start * 16, ((usize)start + h.size) * 16, h.state};
 }
 
@@ -632,6 +641,7 @@ void subtract_from_net_bytes_freed(arena& a, u64 bytes)
 }
 
 // Puts the extent [start, end) on a free list, merged with the free extents on either side.
+template<decommit_policy DecommitPolicy>
 void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state state)
 {
 #if fm_ASAN
@@ -654,7 +664,7 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
             largest_part_bytes = start - merged_start;
             state.num_decommit_passes_since_freed = h.state.num_decommit_passes_since_freed;
         }
-        remove_from_free_list(a, (u32)(merged_start / 16));
+        remove_from_free_list<DecommitPolicy>(a, (u32)(merged_start / 16));
     }
     if (end < (usize)a.bump_offset * 16 &&
         slab_index(load_pagemap_entry(a, (u32)((end + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry)))
@@ -667,34 +677,38 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
         num_committed_units += h.state.num_committed_pagemap_units + 1;
         if (merged_end - end > largest_part_bytes)
             state.num_decommit_passes_since_freed = h.state.num_decommit_passes_since_freed;
-        remove_from_free_list(a, (u32)(end / 16));
+        remove_from_free_list<DecommitPolicy>(a, (u32)(end / 16));
     }
     const u32 num_units = num_pagemap_units(merged_end - merged_start);
     state.num_committed_pagemap_units = num_committed_units < num_units ? num_committed_units : num_units;
     store_extent_boundary_entries(a, merged_start, merged_end, free_extent_entry);
-    insert_into_free_list(a, (u32)(merged_start / 16), (u32)(merged_end / 16), state);
+    insert_into_free_list<DecommitPolicy>(a, (u32)(merged_start / 16), (u32)(merged_end / 16), state);
 }
 
 // Puts the extent [start, end), whose pages are all committed, on a free list.
+template<decommit_policy DecommitPolicy>
 void put_extent_on_free_list(arena& a, usize start, usize end)
 {
     free_extent_state state;
     state.num_committed_pagemap_units = num_pagemap_units(end - start);
-    put_extent_on_free_list(a, start, end, state);
+    put_extent_on_free_list<DecommitPolicy>(a, start, end, state);
 }
 
 // Keeps other threads from merging with or taking the free extent [start, end), which is on no list.
+template<thread_model ThreadModel>
 void mark_unlisted_free_extent(arena& a, usize start, usize end, u32 marker)
 {
     const u32 first_unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
     const u32 last_unit = (u32)((end - 1) / bytes_per_pagemap_entry);
-    const u32 first_slab = exchange_slab_index(a, first_unit, marker);
-    const u32 last_slab = last_unit != first_unit ? exchange_slab_index(a, last_unit, marker) : first_slab;
+    const u32 first_slab = exchange_slab_index<ThreadModel>(a, first_unit, marker);
+    const u32 last_slab =
+        last_unit != first_unit ? exchange_slab_index<ThreadModel>(a, last_unit, marker) : first_slab;
     fm_assert(first_slab == arena::free_extent_marker && last_slab == arena::free_extent_marker);
     a.num_unlisted_free_extents++;
 }
 
 // Puts the free extent [start, end) that mark_unlisted_free_extent() marked with marker on a free list.
+template<decommit_policy DecommitPolicy>
 void relist_free_extent(arena& a, usize start, usize end, u32 marker, free_extent_state state)
 {
     const u32 first_unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
@@ -702,18 +716,19 @@ void relist_free_extent(arena& a, usize start, usize end, u32 marker, free_exten
     fm_assert(slab_index(load_pagemap_entry(a, first_unit)) == marker &&
               slab_index(load_pagemap_entry(a, last_unit)) == marker);
     a.num_unlisted_free_extents--;
-    put_extent_on_free_list(a, start, end, state);
+    put_extent_on_free_list<DecommitPolicy>(a, start, end, state);
 }
 
 // Returns a free extent holding bytes at a multiple of alignment, taken off its list, or {0, 0} if none is found.
 // Like take_free_extent(), it may miss an extent that fits.
+template<decommit_policy DecommitPolicy>
 extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
 {
     const u32 padding = alignment > 16 ? alignment - 16 : 0;
     // take_free_extent() may skip the list holding extents of bytes' own size, such as a pool's given-back slab.
     const auto [fl, sl] = free_list_of_size(bytes / 16);
     if (!(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl))
-        return take_free_extent(a, ((usize)bytes + padding) / 16);
+        return take_free_extent<DecommitPolicy>(a, ((usize)bytes + padding) / 16);
     else
     {
         const u32 start = a.free_extent_lists.first_extents[fl][sl];
@@ -721,14 +736,15 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
         const usize end = ((usize)start + h.size) * 16;
         if (round_up((usize)start * 16, alignment) + bytes <= end)
         {
-            remove_from_free_list(a, start);
+            remove_from_free_list<DecommitPolicy>(a, start);
             return {(usize)start * 16, end, h.state};
         }
         else
-            return take_free_extent(a, ((usize)bytes + padding) / 16);
+            return take_free_extent<DecommitPolicy>(a, ((usize)bytes + padding) / 16);
     }
 }
 
+template<decommit_policy DecommitPolicy>
 [[fm_noinline]] extent_bounds take_fitting_free_extent_from_all_lists(arena& a, u32 bytes, u32 alignment)
 {
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
@@ -742,7 +758,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
                 const usize end = ((usize)start + h.size) * 16;
                 if (first + bytes <= end)
                 {
-                    remove_from_free_list(a, start);
+                    remove_from_free_list<DecommitPolicy>(a, start);
                     return {(usize)start * 16, end, h.state};
                 }
                 else
@@ -753,6 +769,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
 }
 
 // The last extent ends at bump_offset. Returns {0, 0} when it is in use or there is none.
+template<decommit_policy DecommitPolicy>
 extent_bounds take_last_extent_if_free(arena& a)
 {
     const usize bump = (usize)a.bump_offset * 16;
@@ -763,7 +780,7 @@ extent_bounds take_last_extent_if_free(arena& a)
     {
         const u32 start = load_from_free_extent<u32>(a.base + bump - 16);
         const free_extent_state state = load_free_extent_header(a, start).state;
-        remove_from_free_list(a, start);
+        remove_from_free_list<DecommitPolicy>(a, start);
         return {(usize)start * 16, bump, state};
     }
 }
@@ -800,6 +817,7 @@ constexpr u32 max_uncoalesced_array_extents_tested = 8;
 
 // Returns the offset in 16-byte units of bytes at a multiple of alignment, in an uncoalesced array extent on
 // the list for bytes, taken off it, or (u32)-1 when none of its first max_uncoalesced_array_extents_tested fits.
+template<thread_model ThreadModel>
 u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_unused]] u32 array_bytes)
 {
     const auto [fl, sl] = free_list_of_size(bytes / 16);
@@ -838,11 +856,11 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
             a.uncoalesced_array_extent_bytes -= end - start;
             subtract_from_net_bytes_freed(a, end - start);
             const u32 unit = (u32)((freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-            const u32 old_slab = exchange_slab_index(a, unit, arena::array_extent_marker);
+            const u32 old_slab = exchange_slab_index<ThreadModel>(a, unit, arena::array_extent_marker);
             fm_assert(old_slab == arena::freed_array_extent_marker);
 #ifndef FM_NO_DEBUG3
-            (void)exchange_slab_index(a, unit + 1, arena::array_extent_marker);
-            store_array_extent_size(a, (u32)(first / 16), array_bytes);
+            (void)exchange_slab_index<ThreadModel>(a, unit + 1, arena::array_extent_marker);
+            store_array_extent_size<ThreadModel>(a, (u32)(first / 16), array_bytes);
 #endif
             return (u32)(first / 16);
         }
@@ -867,12 +885,13 @@ u32 reverse_uncoalesced_array_extent_list(arena& a, u32 first)
     return reversed;
 }
 
+template<decommit_policy DecommitPolicy>
 void coalesce_array_extents(arena& a)
 {
     auto& lists = a.uncoalesced_array_extent_lists;
     // Lists start with their newest extent. Passes that stop early decommit extents listed longest ago first.
     const bool is_oldest_extent_listed_first =
-        a.decommit_policy == decommit_policy::committed_free_byte_watermarks;
+        DecommitPolicy == decommit_policy::committed_free_byte_watermarks;
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 bits = std::exchange(lists.second_level_bitmaps[fl], 0u); bits; bits &= bits - 1)
         {
@@ -882,7 +901,7 @@ void coalesce_array_extents(arena& a)
             while (first != (u32)-1)
             {
                 const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + (usize)first * 16);
-                put_extent_on_free_list(a, (usize)h.start * 16, (usize)h.end * 16);
+                put_extent_on_free_list<DecommitPolicy>(a, (usize)h.start * 16, (usize)h.end * 16);
                 first = h.next;
             }
         }
@@ -899,6 +918,7 @@ constexpr u64 arena_lock_bit = u64{1} << 32;
 constexpr u32 no_pending_extent = (u32)-1;
 
 // The caller holds the arena's lock.
+template<decommit_policy DecommitPolicy>
 void free_pending_extents(arena& a)
 {
     u32 first = (u32)atomic_exchange(&a.lock_and_first_pending_extent, arena_lock_bit | no_pending_extent,
@@ -914,7 +934,7 @@ void free_pending_extents(arena& a)
         else
         {
             const extent_bounds e = find_extent(a, first_byte, h.bytes);
-            put_extent_on_free_list(a, e.start, e.end);
+            put_extent_on_free_list<DecommitPolicy>(a, e.start, e.end);
             extent_bytes = e.end - e.start;
         }
         a.net_bytes_freed_since_decommitting += extent_bytes;
@@ -922,9 +942,10 @@ void free_pending_extents(arena& a)
     }
 }
 
+template<thread_model ThreadModel>
 void lock_arena(arena& a)
 {
-    if (a.thread_model == thread_model::multi_threaded)
+    if constexpr (ThreadModel == thread_model::multi_threaded)
     {
         u64 word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
         for (;;)
@@ -940,14 +961,15 @@ void lock_arena(arena& a)
 }
 
 // Unlike unlock_arena(), never decommits free extents.
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void unlock_arena_without_decommitting(arena& a)
 {
-    if (a.thread_model == thread_model::multi_threaded)
+    if constexpr (ThreadModel == thread_model::multi_threaded)
         for (u64 word = arena_lock_bit | no_pending_extent;
              !atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
                                       memory_order::release);
              word = arena_lock_bit | no_pending_extent)
-            free_pending_extents(a);
+            free_pending_extents<DecommitPolicy>(a);
 }
 
 // Page ranges for one virtual_memory::decommit_lazily() call. Their extents stay unlisted until flush().
@@ -1079,6 +1101,7 @@ bool has_decommittable_page(const arena& a, usize begin, usize end)
 }
 
 #ifndef FM_NO_DEBUG3
+template<decommit_policy DecommitPolicy>
 void assert_decommit_worklist_matches_free_lists(const arena& a)
 {
     u32 num_on_decommit_worklist = 0;
@@ -1089,8 +1112,9 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
                  start != no_free_extent; )
             {
                 const auto h = load_free_extent_header(a, start);
-                const bool is_decommittable = is_free_extent_decommittable(a, start, start + h.size, h.state);
-                num_on_decommit_worklist += is_on_decommit_worklist(a, h.state, is_decommittable);
+                const bool is_decommittable =
+                    is_free_extent_decommittable<DecommitPolicy>(a, start, start + h.size, h.state);
+                num_on_decommit_worklist += is_on_decommit_worklist<DecommitPolicy>(a, h.state, is_decommittable);
                 if (is_decommittable)
                     decommittable_bytes += committed_free_extent_bytes(h.size, h.state);
                 start = h.next;
@@ -1104,7 +1128,8 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
         const u32 unit = (u32)(((usize)f.start * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
         fm_assert(num_linked_extents < num_on_decommit_worklist);
         fm_assert(f.prev_end == prev_end && f.start + h.size == end);
-        fm_assert(is_on_decommit_worklist(a, h.state, is_free_extent_decommittable(a, f.start, end, h.state)) &&
+        const bool is_decommittable = is_free_extent_decommittable<DecommitPolicy>(a, f.start, end, h.state);
+        fm_assert(is_on_decommit_worklist<DecommitPolicy>(a, h.state, is_decommittable) &&
                   slab_index(load_pagemap_entry(a, unit)) == arena::free_extent_marker);
         prev_end = end;
         end = f.next_end;
@@ -1139,10 +1164,11 @@ u64 committed_free_byte_low_watermark(const arena& a)
 
 // Without is_forced, decommits lazily and skips recently freed extents and those under
 // min_decommitted_extent_bytes. The caller holds the lock, which is released during the system calls.
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
     a.num_automatic_decommit_passes += !is_forced;
-    coalesce_array_extents(a);
+    coalesce_array_extents<DecommitPolicy>(a);
     const usize page = virtual_memory::page_size();
     const bool is_lazy = !is_forced && a.is_free_extent_decommitted_lazily &&
                          virtual_memory::is_lazy_decommit_supported();
@@ -1150,13 +1176,14 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     const auto visit_free_extent = [&](u32 first, free_extent_header h) {
         const u32 end_offset = first + h.size;
         const usize start = (usize)first * 16, end = (usize)end_offset * 16;
-        const bool was_decommittable = is_free_extent_decommittable(a, first, end_offset, h.state);
-        const bool was_on_decommit_worklist = is_on_decommit_worklist(a, h.state, was_decommittable);
+        const bool was_decommittable = is_free_extent_decommittable<DecommitPolicy>(a, first, end_offset, h.state);
+        const bool was_on_decommit_worklist =
+            is_on_decommit_worklist<DecommitPolicy>(a, h.state, was_decommittable);
         if (h.state.num_decommit_passes_since_freed < a.decommit_delay_in_passes && !is_forced)
         {
             h.state.num_decommit_passes_since_freed++;
             store_free_extent_header(a, first, h);
-            if (!is_on_decommit_worklist(a, h.state, was_decommittable))
+            if (!is_on_decommit_worklist<DecommitPolicy>(a, h.state, was_decommittable))
                 remove_from_decommit_worklist(a, end_offset);
         }
         else if ((h.state.num_committed_pagemap_units || is_forced && h.state.has_lazily_decommitted_pages) &&
@@ -1165,8 +1192,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
         {
             if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) & ~(page - 1)))
             {
-                remove_from_free_list(a, first);
-                mark_unlisted_free_extent(a, start, end, arena::extent_decommit_marker);
+                remove_from_free_list<DecommitPolicy>(a, first);
+                mark_unlisted_free_extent<ThreadModel>(a, start, end, arena::extent_decommit_marker);
                 h.next = first_unlisted;
                 first_unlisted = first;
                 a.num_extents_decommitted++;
@@ -1197,7 +1224,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                     visit_free_extent(first, h);
                     first = next;
                 }
-    else if (a.decommit_policy == decommit_policy::committed_free_byte_watermarks)
+    else if constexpr (DecommitPolicy == decommit_policy::committed_free_byte_watermarks)
     {
         const u64 low_watermark = committed_free_byte_low_watermark(a);
         for (u32 end_offset = a.decommit_worklist_tail;
@@ -1218,7 +1245,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     a.net_bytes_freed_since_decommitting = 0;
     if (first_unlisted == no_free_extent)
         return;
-    unlock_arena_without_decommitting(a);
+    unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
 #ifndef FM_NO_DEBUG3
     if (a.decommit_test_hook)
         a.decommit_test_hook(a.resource);
@@ -1236,7 +1263,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
         first = h.next;
     }
     batch.flush(a.memory);
-    lock_arena(a);
+    lock_arena<ThreadModel>(a);
     for (u32 first = first_unlisted; first != no_free_extent; )
     {
         const auto h = load_free_extent_header(a, first);
@@ -1244,15 +1271,16 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
         free_extent_state state{.has_decommitted_pages = h.state.has_decommitted_pages,
                                 .has_lazily_decommitted_pages = is_lazy};
         state.num_decommit_passes_since_freed = a.decommit_delay_in_passes;
-        relist_free_extent(a, start, end, arena::extent_decommit_marker, state);
+        relist_free_extent<DecommitPolicy>(a, start, end, arena::extent_decommit_marker, state);
         a.num_extents_being_decommitted_automatically -= !is_forced;
         first = h.next;
     }
 }
 
+template<decommit_policy DecommitPolicy>
 bool is_automatic_decommit_pass_due(const arena& a)
 {
-    switch (a.decommit_policy)
+    switch (DecommitPolicy)
     {
     case decommit_policy::none:
         return false;
@@ -1267,35 +1295,38 @@ bool is_automatic_decommit_pass_due(const arena& a)
     fm_assert(false);
 }
 
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void maybe_decommit_free_extents(arena& a)
 {
-    if (is_automatic_decommit_pass_due(a))
+    if (is_automatic_decommit_pass_due<DecommitPolicy>(a))
     {
-        decommit_extents_on_free_lists(a, false);
+        decommit_extents_on_free_lists<ThreadModel, DecommitPolicy>(a, false);
 #ifndef FM_NO_DEBUG3
-        assert_decommit_worklist_matches_free_lists(a);
+        assert_decommit_worklist_matches_free_lists<DecommitPolicy>(a);
 #endif
     }
 }
 
 // Retries are bounded by the extents allocated when the caller last took the lock,
 // since allocate_extent() waits for it.
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void unlock_arena(arena& a)
 {
-    if (a.thread_model == thread_model::multi_threaded)
+    if constexpr (ThreadModel == thread_model::multi_threaded)
         for (u64 word = arena_lock_bit | no_pending_extent;; word = arena_lock_bit | no_pending_extent)
         {
             // unlock_arena_without_decommitting() may have freed pending extents since the caller took the lock.
-            maybe_decommit_free_extents(a);
+            maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
             if (atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
                                         memory_order::release))
                 break;
-            free_pending_extents(a);
+            free_pending_extents<DecommitPolicy>(a);
         }
 }
 
 // When no thread holds the arena's lock, the compare-exchange that pushes the extent takes the lock too,
 // and the caller frees the list.
+template<decommit_policy DecommitPolicy>
 void push_pending_extent(arena& a, u32 first, u32 bytes, bool is_decommitting_allowed)
 {
     char* const p = a.base + (usize)first * 16;
@@ -1310,10 +1341,34 @@ void push_pending_extent(arena& a, u32 first, u32 bytes, bool is_decommitting_al
     if (!(word & arena_lock_bit))
     {
         if (is_decommitting_allowed)
-            unlock_arena(a);
+            unlock_arena<thread_model::multi_threaded, DecommitPolicy>(a);
         else
-            unlock_arena_without_decommitting(a);
+            unlock_arena_without_decommitting<thread_model::multi_threaded, DecommitPolicy>(a);
     }
+}
+
+template<typename F>
+decltype(auto) dispatch_on_decommit_policy(const arena& a, F&& f)
+{
+    switch (a.decommit_policy)
+    {
+    case decommit_policy::none:
+        return f.template operator()<decommit_policy::none>();
+    case decommit_policy::freed_byte_threshold:
+        return f.template operator()<decommit_policy::freed_byte_threshold>();
+    case decommit_policy::committed_free_byte_watermarks:
+        return f.template operator()<decommit_policy::committed_free_byte_watermarks>();
+    }
+    fm_assert(false);
+}
+
+template<typename F>
+decltype(auto) dispatch_on_thread_model(const arena& a, F&& f)
+{
+    if (a.thread_model == thread_model::single_threaded)
+        return f.template operator()<thread_model::single_threaded>();
+    else
+        return f.template operator()<thread_model::multi_threaded>();
 }
 
 } // namespace
@@ -1442,37 +1497,39 @@ void reserve_arena_addr_range(arena& a)
     }
 }
 
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes)
 {
-    const bool is_single_threaded = a.thread_model == thread_model::single_threaded;
+    fm_debug3_assert(a.thread_model == ThreadModel && a.decommit_policy == DecommitPolicy);
     reserve_arena_addr_range(a);
-    lock_arena(a);
-    maybe_decommit_free_extents(a);
+    lock_arena<ThreadModel>(a);
+    maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
     if (a.uncoalesced_array_extent_bytes >= a.uncoalesced_byte_coalesce_threshold)
-        coalesce_array_extents(a);
+        coalesce_array_extents<DecommitPolicy>(a);
     u32 uncoalesced_array_extent_offset = (u32)-1;
     if (slab == arena::array_extent_marker)
     {
-        if (is_single_threaded)
+        if constexpr (ThreadModel == thread_model::single_threaded)
             a.num_allocated_array_extents++;
         else
             atomic_fetch_add(&a.num_allocated_array_extents, 1u, memory_order::relaxed);
-        uncoalesced_array_extent_offset = take_uncoalesced_array_extent(a, bytes, alignment, array_bytes);
+        uncoalesced_array_extent_offset =
+            take_uncoalesced_array_extent<ThreadModel>(a, bytes, alignment, array_bytes);
     }
     if (uncoalesced_array_extent_offset != (u32)-1)
     {
-        unlock_arena(a);
+        unlock_arena<ThreadModel, DecommitPolicy>(a);
         return uncoalesced_array_extent_offset;
     }
     else
     {
         bool is_every_pool_checked = false, has_waited_for_held_locks = false, is_reservation_used_up = false;
 search_free_lists:
-        extent_bounds f = take_fitting_free_extent(a, bytes, alignment);
+        extent_bounds f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
         if (!f.end && a.num_uncoalesced_array_extents)
         {
-            coalesce_array_extents(a);
-            f = take_fitting_free_extent(a, bytes, alignment);
+            coalesce_array_extents<DecommitPolicy>(a);
+            f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
         }
         if (!f.end && atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1 &&
             (is_reservation_used_up ||
@@ -1480,20 +1537,20 @@ search_free_lists:
         {
             const auto give_back_empty_slabs = a.give_back_empty_slabs;
             void* const resource = a.resource;
-            unlock_arena(a);
+            unlock_arena<ThreadModel, DecommitPolicy>(a);
             give_back_empty_slabs(resource);
-            lock_arena(a);
-            f = take_fitting_free_extent(a, bytes, alignment);
+            lock_arena<ThreadModel>(a);
+            f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
             if (!f.end && a.num_uncoalesced_array_extents)
             {
-                coalesce_array_extents(a);
-                f = take_fitting_free_extent(a, bytes, alignment);
+                coalesce_array_extents<DecommitPolicy>(a);
+                f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
             }
         }
         // The bump path below starts at a free extent ending at bump_offset. That extent may hold the bytes, since
         // take_fitting_free_extent() can skip one that does.
         if (!f.end)
-            f = take_last_extent_if_free(a);
+            f = take_last_extent_if_free<DecommitPolicy>(a);
 allocate_from_free_extent:
         if (f.end && round_up(f.start, alignment) + bytes <= f.end)
         {
@@ -1502,7 +1559,7 @@ allocate_from_free_extent:
             const usize end = f.end - last >= bytes_per_pagemap_entry ? last : f.end;
             if (!f.state.has_decommitted_pages && f.state.num_decommit_passes_since_freed == 0)
                 subtract_from_net_bytes_freed(a, end - start);
-            write_extent_pagemap_entries(a, start, end, slab);
+            write_extent_pagemap_entries<ThreadModel>(a, start, end, slab);
             // The remainders' boundary units lay inside f, where entries may be stale.
             if (start > f.start)
                 store_extent_boundary_entries(a, f.start, start, free_extent_entry);
@@ -1510,35 +1567,35 @@ allocate_from_free_extent:
                 store_extent_boundary_entries(a, end, f.end, free_extent_entry);
 #ifndef FM_NO_DEBUG3
             if (slab == arena::array_extent_marker)
-                store_array_extent_size(a, (u32)(first / 16), array_bytes);
+                store_array_extent_size<ThreadModel>(a, (u32)(first / 16), array_bytes);
 #endif
             if (!f.state.has_decommitted_pages)
             {
                 if (start > f.start)
-                    insert_into_free_list(a, (u32)(f.start / 16), (u32)(start / 16),
+                    insert_into_free_list<DecommitPolicy>(a, (u32)(f.start / 16), (u32)(start / 16),
                                           remainder_state(f.state, start - f.start));
                 if (end < f.end)
-                    insert_into_free_list(a, (u32)(end / 16), (u32)(f.end / 16),
+                    insert_into_free_list<DecommitPolicy>(a, (u32)(end / 16), (u32)(f.end / 16),
                                           remainder_state(f.state, f.end - end));
             }
             else
             {
                 // A remainder's header or last 16 bytes may lie in a decommitted page.
                 if (start > f.start)
-                    mark_unlisted_free_extent(a, f.start, start, arena::extent_commit_marker);
+                    mark_unlisted_free_extent<ThreadModel>(a, f.start, start, arena::extent_commit_marker);
                 if (end < f.end)
-                    mark_unlisted_free_extent(a, end, f.end, arena::extent_commit_marker);
-                unlock_arena_without_decommitting(a);
+                    mark_unlisted_free_extent<ThreadModel>(a, end, f.end, arena::extent_commit_marker);
+                unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
                 recommit_arena_bytes(a, start > f.start ? start - 16 : start, end < f.end ? end + 16 : end);
-                lock_arena(a);
+                lock_arena<ThreadModel>(a);
                 if (start > f.start)
-                    relist_free_extent(a, f.start, start, arena::extent_commit_marker,
+                    relist_free_extent<DecommitPolicy>(a, f.start, start, arena::extent_commit_marker,
                                        remainder_state(f.state, start - f.start));
                 if (end < f.end)
-                    relist_free_extent(a, end, f.end, arena::extent_commit_marker,
+                    relist_free_extent<DecommitPolicy>(a, end, f.end, arena::extent_commit_marker,
                                        remainder_state(f.state, f.end - end));
             }
-            unlock_arena(a);
+            unlock_arena<ThreadModel, DecommitPolicy>(a);
             return (u32)(first / 16);
         }
         else
@@ -1550,10 +1607,10 @@ allocate_from_free_extent:
             if (end > (usize)a.max_bump_offset * 16) [[unlikely]]
             {
                 if (f.end)
-                    insert_into_free_list(a, (u32)(f.start / 16), (u32)(f.end / 16), f.state);
+                    insert_into_free_list<DecommitPolicy>(a, (u32)(f.start / 16), (u32)(f.end / 16), f.state);
                 // The bounded lookup can miss fitting extents,
                 // so search all lists before the arena runs out of space.
-                f = take_fitting_free_extent_from_all_lists(a, bytes, alignment);
+                f = take_fitting_free_extent_from_all_lists<DecommitPolicy>(a, bytes, alignment);
                 if (f.end)
                     goto allocate_from_free_extent;
                 // Once the reservation is used up, pools give back their emptied slabs below the threshold too.
@@ -1572,23 +1629,23 @@ allocate_from_free_extent:
                             == no_pending_extent)
                             fm_abort("slab::memory_resource: %zu-byte reservation used up",
                                      a.arena_reservation_bytes);
-                        free_pending_extents(a);
+                        free_pending_extents<DecommitPolicy>(a);
                         goto search_free_lists;
                     }
                     // A pool off first_pool_needing_empty_slab_check's list can hold an empty slab.
                     // Only the call before the abort waits for pool locks that other threads hold.
                     const auto give_back_empty_slabs_of_all_pools = a.give_back_empty_slabs_of_all_pools;
                     void* const resource = a.resource;
-                    unlock_arena(a);
+                    unlock_arena<ThreadModel, DecommitPolicy>(a);
                     give_back_empty_slabs_of_all_pools(resource, is_every_pool_checked);
-                    lock_arena(a);
+                    lock_arena<ThreadModel>(a);
                     has_waited_for_held_locks = is_every_pool_checked;
                     is_every_pool_checked = true;
                     goto search_free_lists;
                 }
-                unlock_arena_without_decommitting(a);
+                unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
                 std::this_thread::yield();
-                lock_arena(a);
+                lock_arena<ThreadModel>(a);
                 goto search_free_lists;
             }
             const u32 first_superpage = a.num_superpage_commits_started;
@@ -1628,10 +1685,10 @@ allocate_from_free_extent:
                 subtract_from_net_bytes_freed(a, f.end - (has_free_front ? first : start));
             if (has_free_front)
             {
-                write_extent_pagemap_entries(a, start, first, arena::extent_commit_marker);
+                write_extent_pagemap_entries<ThreadModel>(a, start, first, arena::extent_commit_marker);
                 a.num_unlisted_free_extents++;
             }
-            write_extent_pagemap_entries(a, has_free_front ? first : start, end, slab);
+            write_extent_pagemap_entries<ThreadModel>(a, has_free_front ? first : start, end, slab);
 #if fm_ASAN
             if (!has_free_front)
                 __asan_poison_memory_region(a.base + start, first - start);
@@ -1639,12 +1696,12 @@ allocate_from_free_extent:
             atomic_store(&a.bump_offset, (u32)(end / 16), memory_order::relaxed);
 #ifndef FM_NO_DEBUG3
             if (slab == arena::array_extent_marker)
-                store_array_extent_size(a, (u32)(first / 16), array_bytes);
+                store_array_extent_size<ThreadModel>(a, (u32)(first / 16), array_bytes);
 #endif
             if (has_free_front)
-                unlock_arena_without_decommitting(a);
+                unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
             else
-                unlock_arena(a);
+                unlock_arena<ThreadModel, DecommitPolicy>(a);
             if (f.state.has_decommitted_pages)
                 recommit_arena_bytes(a, f.start, bump);
             // Another thread may still be committing the 2 MiB page holding bump.
@@ -1656,18 +1713,20 @@ allocate_from_free_extent:
             commit_arena_bytes(a, bump, end, first_superpage, num_superpages);
             if (has_free_front)
             {
-                lock_arena(a);
+                lock_arena<ThreadModel>(a);
                 a.num_unlisted_free_extents--;
-                put_extent_on_free_list(a, start, first);
-                unlock_arena(a);
+                put_extent_on_free_list<DecommitPolicy>(a, start, first);
+                unlock_arena<ThreadModel, DecommitPolicy>(a);
             }
             return (u32)(first / 16);
         }
     }
 }
 
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]] u32 array_bytes)
 {
+    fm_debug3_assert(a.thread_model == ThreadModel && a.decommit_policy == DecommitPolicy);
     const u32 bump_offset = atomic_load(&a.bump_offset, memory_order::relaxed);
     fm_assert(first <= bump_offset && bytes <= (usize)(bump_offset - first) * 16);
     const usize first_byte = (usize)first * 16;
@@ -1679,10 +1738,10 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     fm_assert(first_slab == slab || slab == arena::array_extent_marker &&
                                   first_slab == arena::array_extent_size_high_bit_marker);
 #endif
-    if (a.thread_model != thread_model::single_threaded)
+    if constexpr (ThreadModel != thread_model::single_threaded)
     {
         fm_assert(slab != arena::array_extent_marker);
-        push_pending_extent(a, first, bytes, false);
+        push_pending_extent<DecommitPolicy>(a, first, bytes, false);
     }
     else
     {
@@ -1690,24 +1749,25 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
         if (slab == arena::array_extent_marker)
         {
             fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
-            (void)exchange_slab_index(a, unit, arena::freed_array_extent_marker);
+            (void)exchange_slab_index<ThreadModel>(a, unit, arena::freed_array_extent_marker);
             a.num_allocated_array_extents--;
             extent_bytes = push_uncoalesced_array_extent(a, first, bytes);
         }
         else
         {
             const extent_bounds e = find_extent(a, first_byte, bytes);
-            put_extent_on_free_list(a, e.start, e.end);
+            put_extent_on_free_list<DecommitPolicy>(a, e.start, e.end);
             extent_bytes = e.end - e.start;
         }
         a.net_bytes_freed_since_decommitting += extent_bytes;
-        maybe_decommit_free_extents(a);
+        maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
     }
 }
 
+template<decommit_policy DecommitPolicy>
 void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] u32 array_bytes)
 {
-    fm_assert(a.thread_model != thread_model::single_threaded);
+    fm_debug3_assert(a.thread_model == thread_model::multi_threaded && a.decommit_policy == DecommitPolicy);
     const u32 bump_offset = atomic_load(&a.bump_offset, memory_order::relaxed);
     fm_assert(first <= bump_offset && bytes <= (usize)(bump_offset - first) * 16);
     const u32 unit = (u32)(((usize)first * 16 + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
@@ -1716,45 +1776,137 @@ void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] 
     fm_assert(first_slab == arena::array_extent_marker || first_slab == arena::array_extent_size_high_bit_marker);
     fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
 #endif
-    const u32 old_slab = exchange_slab_index(a, unit, arena::freed_array_extent_marker);
+    const u32 old_slab =
+        exchange_slab_index<thread_model::multi_threaded>(a, unit, arena::freed_array_extent_marker);
 #ifdef FM_NO_DEBUG3
     fm_assert(old_slab == arena::array_extent_marker);
 #else
     fm_assert(old_slab == first_slab);
 #endif
     atomic_fetch_sub(&a.num_allocated_array_extents, 1u, memory_order::relaxed);
-    push_pending_extent(a, first, bytes, true);
+    push_pending_extent<DecommitPolicy>(a, first, bytes, true);
 }
 
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void decommit_free_extents_if_due(arena& a)
 {
-    lock_arena(a);
-    maybe_decommit_free_extents(a);
-    unlock_arena(a);
+    fm_debug3_assert(a.thread_model == ThreadModel && a.decommit_policy == DecommitPolicy);
+    lock_arena<ThreadModel>(a);
+    maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
+    unlock_arena<ThreadModel, DecommitPolicy>(a);
 }
 
+template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void release_unused_memory(arena& a)
 {
+    fm_debug3_assert(a.thread_model == ThreadModel && a.decommit_policy == DecommitPolicy);
     if (!atomic_load(&a.reservation_state, memory_order::acquire))
         return;
     reserve_arena_addr_range(a);
     if (a.give_back_empty_slabs)
         a.give_back_empty_slabs(a.resource);
-    lock_arena(a);
+    lock_arena<ThreadModel>(a);
     // decommit_extents_on_free_lists() misses free extents that automatic decommitting has taken off the lists.
     // Those may stay lazily decommitted, keeping their commit charge.
-    while (a.thread_model == thread_model::multi_threaded && a.num_extents_being_decommitted_automatically)
+    while (ThreadModel == thread_model::multi_threaded && a.num_extents_being_decommitted_automatically)
     {
-        unlock_arena_without_decommitting(a);
+        unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
         std::this_thread::yield();
-        lock_arena(a);
+        lock_arena<ThreadModel>(a);
     }
-    decommit_extents_on_free_lists(a, true);
+    decommit_extents_on_free_lists<ThreadModel, DecommitPolicy>(a, true);
 #ifndef FM_NO_DEBUG3
-    assert_decommit_worklist_matches_free_lists(a);
+    assert_decommit_worklist_matches_free_lists<DecommitPolicy>(a);
 #endif
-    unlock_arena(a);
+    unlock_arena<ThreadModel, DecommitPolicy>(a);
 }
+
+template<thread_model ThreadModel>
+u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes)
+{
+    return dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
+        return allocate_extent<ThreadModel, DecommitPolicy>(a, bytes, alignment, slab, array_bytes);
+    });
+}
+
+template<thread_model ThreadModel>
+void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes)
+{
+    dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
+        deallocate_extent<ThreadModel, DecommitPolicy>(a, first, bytes, slab, array_bytes);
+    });
+}
+
+template<thread_model ThreadModel>
+void decommit_free_extents_if_due(arena& a)
+{
+    dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
+        decommit_free_extents_if_due<ThreadModel, DecommitPolicy>(a);
+    });
+}
+
+u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes)
+{
+    return dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
+        return allocate_extent<ThreadModel>(a, bytes, alignment, slab, array_bytes);
+    });
+}
+
+void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes)
+{
+    dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
+        deallocate_extent<ThreadModel>(a, first, bytes, slab, array_bytes);
+    });
+}
+
+void decommit_free_extents_if_due(arena& a)
+{
+    dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
+        decommit_free_extents_if_due<ThreadModel>(a);
+    });
+}
+
+void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes)
+{
+    fm_assert(a.thread_model != thread_model::single_threaded);
+    dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
+        push_pending_array_extent<DecommitPolicy>(a, first, bytes, array_bytes);
+    });
+}
+
+void release_unused_memory(arena& a)
+{
+    dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
+        dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
+            release_unused_memory<ThreadModel, DecommitPolicy>(a);
+        });
+    });
+}
+
+#define FM_INSTANTIATE_ARENA_FUNCTIONS(ThreadModel, DecommitPolicy)                                        \
+    template u32 allocate_extent<ThreadModel, DecommitPolicy>(arena&, u32, u32, u32, u32);                 \
+    template void deallocate_extent<ThreadModel, DecommitPolicy>(arena&, u32, u32, u32, u32);              \
+    template void decommit_free_extents_if_due<ThreadModel, DecommitPolicy>(arena&);                       \
+    template void release_unused_memory<ThreadModel, DecommitPolicy>(arena&);
+
+FM_INSTANTIATE_ARENA_FUNCTIONS(thread_model::single_threaded, decommit_policy::none)
+FM_INSTANTIATE_ARENA_FUNCTIONS(thread_model::single_threaded, decommit_policy::freed_byte_threshold)
+FM_INSTANTIATE_ARENA_FUNCTIONS(thread_model::single_threaded, decommit_policy::committed_free_byte_watermarks)
+FM_INSTANTIATE_ARENA_FUNCTIONS(thread_model::multi_threaded, decommit_policy::none)
+FM_INSTANTIATE_ARENA_FUNCTIONS(thread_model::multi_threaded, decommit_policy::freed_byte_threshold)
+FM_INSTANTIATE_ARENA_FUNCTIONS(thread_model::multi_threaded, decommit_policy::committed_free_byte_watermarks)
+
+#undef FM_INSTANTIATE_ARENA_FUNCTIONS
+
+template void push_pending_array_extent<decommit_policy::none>(arena&, u32, u32, u32);
+template void push_pending_array_extent<decommit_policy::freed_byte_threshold>(arena&, u32, u32, u32);
+template void push_pending_array_extent<decommit_policy::committed_free_byte_watermarks>(arena&, u32, u32, u32);
+template u32 allocate_extent<thread_model::single_threaded>(arena&, u32, u32, u32, u32);
+template u32 allocate_extent<thread_model::multi_threaded>(arena&, u32, u32, u32, u32);
+template void deallocate_extent<thread_model::single_threaded>(arena&, u32, u32, u32, u32);
+template void deallocate_extent<thread_model::multi_threaded>(arena&, u32, u32, u32, u32);
+template void decommit_free_extents_if_due<thread_model::single_threaded>(arena&);
+template void decommit_free_extents_if_due<thread_model::multi_threaded>(arena&);
 
 #ifdef _WIN32
 void reenable_large_pages()
