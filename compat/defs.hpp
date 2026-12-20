@@ -64,8 +64,11 @@
 #   define fm_flatten
 #endif
 
+// GCC 16.2 rejects musttail in the `if` branch of a void function under -fsanitize=thread at -O0.
+#if defined __SANITIZE_THREAD__ && !defined __clang__
+#   define fm_musttail
 // Clang requires the callee's parameter types, `this` included, and return type to match the caller's.
-#if __has_cpp_attribute(clang::musttail)
+#elif __has_cpp_attribute(clang::musttail)
 #   define fm_musttail clang::musttail
 #elif __has_cpp_attribute(gnu::musttail)
 #   define fm_musttail gnu::musttail
