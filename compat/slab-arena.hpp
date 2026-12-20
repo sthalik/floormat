@@ -66,9 +66,7 @@ struct tunables
                                         ? slab::buffer_source::operator_new
                                         : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
-    // Under multi_threaded, when true, threads allocate from and free into slabs they own without the pool's lock.
-    bool has_thread_owned_slabs = false;
-    // With thread-owned slabs, a thread keeps the slabs it emptied while they hold at most this many bytes per
+    // Under multi_threaded, a thread keeps the slabs it emptied while they hold at most this many bytes per
     // pool, so allocating from them again takes no pool lock.
     u32 max_kept_empty_owned_slab_bytes = 1 << 20;
     // When true, a pool keeps one empty slab and gives back the others as each empties.
