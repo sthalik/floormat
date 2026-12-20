@@ -166,18 +166,6 @@ constexpr slab::tunables with_decommit_delay_in_passes(slab::tunables tunables, 
     return tunables;
 }
 
-constexpr slab::tunables with_pass_limited_to_minimum_committed_free_bytes(slab::tunables tunables)
-{
-    tunables.is_pass_limited_to_minimum_committed_free_bytes = true;
-    return tunables;
-}
-
-constexpr slab::tunables with_committed_free_extent_preferred(slab::tunables tunables)
-{
-    tunables.is_committed_free_extent_preferred = true;
-    return tunables;
-}
-
 constexpr slab::tunables without_lazy_decommitting(slab::tunables tunables)
 {
     tunables.is_free_extent_decommitted_lazily = false;
@@ -1094,12 +1082,6 @@ void register_random_array_replacement_decommit_cases(const std::string& name)
     register_random_array_replacement_cases<
         slab::memory_resource<bench_tag, with_decommit_delay_in_passes(Tunables, 4)>>(
         name + "/decommit_delay_in_passes:4");
-    register_random_array_replacement_cases<
-        slab::memory_resource<bench_tag, with_pass_limited_to_minimum_committed_free_bytes(Tunables)>>(
-        name + "/pass_limited_to_minimum_committed_free_bytes:on");
-    register_random_array_replacement_cases<
-        slab::memory_resource<bench_tag, with_committed_free_extent_preferred(Tunables)>>(
-        name + "/committed_free_extent_preferred:on");
 }
 
 template<typename Resource>
@@ -1283,9 +1265,6 @@ void register_large_heap_cases(const std::string& name)
     register_random_array_replacement_cases<
         slab::memory_resource<bench_tag, without_lazy_decommitting(default_tunables)>>(
         "single_threaded/free_extent_decommitted_lazily:off");
-    register_random_array_replacement_cases<slab::memory_resource<
-        bench_tag, with_committed_free_extent_preferred(without_lazy_decommitting(default_tunables))>>(
-        "single_threaded/free_extent_decommitted_lazily:off/committed_free_extent_preferred:on");
     constexpr slab::tunables watermark_tunables = with_committed_free_byte_watermarks(1, 64 << 20);
     register_random_array_replacement_cases<slab::memory_resource<bench_tag, watermark_tunables>>(
         "single_threaded/committed_free_byte_high_watermark_fraction:1/freed_byte_decommit_threshold:64mib");
