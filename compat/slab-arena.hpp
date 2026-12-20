@@ -73,7 +73,7 @@ struct tunables
     usize emptied_slab_byte_reclaim_threshold = 2 << 20;
     slab::decommit_policy decommit_policy = slab::decommit_policy::freed_byte_threshold;
     // Under freed_byte_threshold, the arena decommits free extents once it has freed this many bytes since it last
-    // did, less those reused. It skips extents freed since then, which stay committed until it next decommits.
+    // did, less those reused.
     usize freed_byte_decommit_threshold = 64 << 20;
     // Under committed_free_byte_watermarks, a pass starts once free extents it may decommit hold more bytes than
     // this fraction of allocated extents' bytes, and more than min_committed_free_byte_high_watermark.
@@ -82,6 +82,8 @@ struct tunables
     // The pass decommits extents put on a free list longest ago first, until those left hold at most this
     // fraction of allocated extents' bytes and at most the high watermark.
     fixed_point_fraction committed_free_byte_low_watermark_fraction = .25;
+    // Automatic passes that skip a newly freed extent before one may decommit it.
+    u8 decommit_delay_in_passes = 1;
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
@@ -166,6 +168,7 @@ struct arena
     fixed_point_fraction committed_free_byte_high_watermark_fraction, committed_free_byte_low_watermark_fraction;
     slab::thread_model thread_model;
     slab::decommit_policy decommit_policy;
+    u8 decommit_delay_in_passes;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
@@ -237,6 +240,7 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     committed_free_byte_low_watermark_fraction{tunables.committed_free_byte_low_watermark_fraction},
     thread_model{tunables.thread_model},
     decommit_policy{tunables.decommit_policy},
+    decommit_delay_in_passes{tunables.decommit_delay_in_passes},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
     is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily}
 {
