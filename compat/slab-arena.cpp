@@ -45,7 +45,11 @@ namespace {
 constexpr u32 superpage_bytes = 2 << 20;
 constexpr u32 no_superpages = tunables::no_superpages;
 
-usize round_up(usize x, usize multiple) { return (x + multiple - 1) / multiple * multiple; }
+usize round_up(usize x, usize multiple)
+{
+    fm_debug3_assert(std::has_single_bit(multiple));
+    return (x + multiple - 1) & ~(multiple - 1);
+}
 
 #ifdef _WIN32
 // MinGW-w64 declares VirtualAlloc2 only for NTDDI_VERSION >= NTDDI_WIN10_RS4.
@@ -635,7 +639,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
         const u32 start = a.free_extent_lists.first_extents[fl][sl];
         const auto h = load_free_extent_header(a, start);
         const usize end = ((usize)start + h.size) * 16;
-        if (((usize)start * 16 + alignment - 1) / alignment * alignment + bytes <= end)
+        if (round_up((usize)start * 16, alignment) + bytes <= end)
         {
             remove_from_free_list(a, start);
             return {(usize)start * 16, end, h.state};
@@ -654,7 +658,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
             for (u32 start = a.free_extent_lists.first_extents[fl][sl]; start != no_free_extent; )
             {
                 const auto h = load_free_extent_header(a, start);
-                const usize first = ((usize)start * 16 + alignment - 1) / alignment * alignment;
+                const usize first = round_up((usize)start * 16, alignment);
                 const usize end = ((usize)start + h.size) * 16;
                 if (first + bytes <= end)
                 {
@@ -728,7 +732,7 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
         const usize freed_first_byte = (usize)current * 16;
         const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + freed_first_byte);
         const usize start = (usize)h.start * 16, end = (usize)h.end * 16;
-        const usize first = (start + alignment - 1) / alignment * alignment, last = first + bytes;
+        const usize first = round_up(start, alignment), last = first + bytes;
         // find_extent() must find the same bounds from the new first and bytes.
         if (first - start >= bytes_per_pagemap_entry || last > end || end - last >= bytes_per_pagemap_entry)
         {
@@ -1028,7 +1032,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                  (is_forced || (u64)h.size * 16 >= a.min_decommitted_extent_bytes &&
                                !is_free_extent_kept_committed(a, end)))
         {
-            if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) / page * page))
+            if (has_decommittable_page(a, round_up(start + 16, page), (end - 16) & ~(page - 1)))
             {
                 remove_from_free_list(a, first);
                 mark_unlisted_free_extent(a, start, end, arena::extent_decommit_marker);
@@ -1079,7 +1083,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     {
         auto h = load_free_extent_header(a, first);
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
-        if (decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) / page * page, is_lazy, batch))
+        if (decommit_free_extent_pages(a, round_up(start + 16, page), (end - 16) & ~(page - 1), is_lazy, batch))
         {
             h.state.has_decommitted_pages = true;
             store_free_extent_header(a, first, h);
@@ -1375,7 +1379,7 @@ allocate_from_free_extent:
         {
             const usize bump = (usize)a.bump_offset * 16;
             const usize start = f.end ? f.start : bump;
-            const usize first = (start + alignment - 1) / alignment * alignment;
+            const usize first = round_up(start, alignment);
             const usize end = first + bytes;
             if (end > (usize)a.max_bump_offset * 16) [[unlikely]]
             {
