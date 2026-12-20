@@ -449,15 +449,9 @@ void test_multi_threaded()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-constexpr slab::tunables with_thread_cache(slab::tunables tunables)
-{
-    tunables.has_thread_cache = true;
-    return tunables;
-}
-
 void test_thread_cache_buffers_freed_at_thread_exit()
 {
-    using R = slab::memory_resource<void, with_thread_cache(without_guard_pages(multi_threaded))>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     run_threads<2>([&](u32 i) {
         // volatile keeps the size from constant folding, so allocate_array() goes through allocate_array_buffer.
@@ -472,14 +466,18 @@ void test_thread_cache_buffers_freed_at_thread_exit()
             r.deallocate<64, 8>(p);
         for (void* p : arrays)
             r.deallocate_array<8>(p, array_bytes);
-        fm_assert(r.num_allocated_buffers() > 0);
+        auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<64, 8>());
+        slab::detail::lock_pool(s);
+        const u32 num_allocated_buffers = s.num_allocated_buffers;
+        slab::detail::unlock_pool(s);
+        fm_assert(num_allocated_buffers > 0);
     });
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
 void test_thread_cache_buffers_freed_at_resource_destruction()
 {
-    using R = slab::memory_resource<void, with_thread_cache(without_guard_pages(multi_threaded))>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     auto* const r = new R;
     std::latch is_buffer_cached{1}, is_resource_destroyed{1};
     std::thread t{[&] {
@@ -588,107 +586,6 @@ void test_slab_given_back_in_merge()
     for (u32 i = 0; i < num_buffers_per_slab; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
-}
-
-void test_slabs_emptied_while_pool_locked()
-{
-    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
-    constexpr auto& P = R::template pool_constants<1024, 1>;
-    R r;
-    const slab::allocator<test_object<1024>, R> a{&r};
-    constexpr u32 n = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab;
-    char* p[n];
-    for (char*& x : p)
-        x = allocate_bytes(a);
-    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<1024, 1, test_object<1024>>());
-    fm_assert(s.num_slabs_created == 3);
-    slab::detail::lock_pool(s);
-    run_threads<1>([&](u32) {
-        for (u32 i = P.num_buffers_in_first_slab; i < n; i++)
-            a.deallocate(p[i]);
-    });
-    fm_assert(s.num_given_back_slabs == 0);
-    // The pool keeps one of the two empty slabs.
-    slab::detail::unlock_pool(P, s);
-    fm_assert(s.num_given_back_slabs == 1);
-    for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
-        a.deallocate(p[i]);
-    fm_assert(a.num_allocated_buffers() == 0);
-}
-
-void test_kept_slab_and_other_slab_emptied_at_once()
-{
-    constexpr slab::tunables settings{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
-                                     .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<void, settings>;
-    constexpr auto& P = R::template pool_constants<1024, 1>;
-    static_assert(P.num_buffers_in_first_slab == P.num_buffers_per_slab);
-    constexpr u32 n = P.num_buffers_per_slab;
-    for (u32 i = 0; i < 1024; i++)
-    {
-        R r;
-        const slab::allocator<test_object<1024>, R> a{&r};
-        char* k[n];
-        char* m[n];
-        for (char*& x : k)
-            x = allocate_bytes(a);
-        for (char*& x : m)
-            x = allocate_bytes(a);
-        for (char* x : k)
-            a.deallocate(x);
-        for (u32 j = 1; j < n; j++)
-            a.deallocate(m[j]);
-        char* const p = allocate_bytes(a);
-        fm_assert(p >= k[0] && p <= k[n - 1]);
-        run_threads<2>([&](u32 t) {
-            if (t == 0)
-            {
-                // Thread 0's free lands at each point of thread 1's merge as the delay varies.
-                for (u32 j = 0; j < i % 256; j++)
-                    cpu_relax();
-                a.deallocate(p);
-            }
-            else
-                a.deallocate(m[0]);
-        });
-        // num_committed_slabs() would merge first, giving back an empty slab the frees left unmerged.
-        const auto& s = *r.template pool_state<1024, 1, test_object<1024>>();
-        fm_assert(s.num_slabs_created - s.num_given_back_slabs == 1);
-    }
-}
-
-// The second free empties the kept slab without merging, then another pool's slab creation finds no free extent.
-void test_kept_slab_emptied_again_given_back()
-{
-    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
-                                      .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<void, settings>;
-    R r;
-    r.deallocate<16, 16>(r.allocate<16, 16>());
-    r.deallocate<16, 16>(r.allocate<16, 16>());
-    void* const p = r.allocate<32, 16>();
-    const auto& s = *r.template pool_state<16, 16>();
-    fm_assert(s.num_slabs_created - s.num_given_back_slabs == 0);
-    r.deallocate<32, 16>(p);
-}
-
-// Another pool's slab creation finds the kept slab in use. The free that empties it later neither merges
-// nor lists the pool.
-void test_kept_slab_emptied_after_empty_slab_check()
-{
-    constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
-                                      .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<void, settings>;
-    R r;
-    r.deallocate<16, 16>(r.allocate<16, 16>());
-    void* const p = r.allocate<16, 16>();
-    void* const q = r.allocate<32, 16>();
-    r.deallocate<16, 16>(p);
-    void* const v = r.allocate<48, 16>();
-    const auto& s = *r.template pool_state<16, 16>();
-    fm_assert(s.num_slabs_created - s.num_given_back_slabs == 0);
-    r.deallocate<32, 16>(q);
-    r.deallocate<48, 16>(v);
 }
 
 template<bool IsEmptySlabGivenBack>
@@ -905,6 +802,7 @@ void test_committed_slab_count_during_creation()
     void* const other = r.allocate<64, 16>();
     void* const pending = r.allocate<128, 16>();
     r.deallocate<128, 16>(pending);
+    free_cached_buffers(r);
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
     original_give_back_empty_slabs = arena.give_back_empty_slabs;
     arena.give_back_empty_slabs = &check_committed_slab_count_then_give_back_empty_slabs<R>;
@@ -947,7 +845,6 @@ double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::millisec
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<void, settings>;
-    constexpr auto& P = R::template pool_constants<16, 16>;
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
     fm_assert((r.num_committed_slabs<16, 16>() == 1));
@@ -965,7 +862,7 @@ double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::millisec
                !atomic_load(&is_array_allocated, memory_order::acquire))
             std::this_thread::yield();
         std::this_thread::sleep_for(lock_hold_time);
-        slab::detail::unlock_pool(P, s);
+        slab::detail::unlock_pool(s);
     }};
     while (!atomic_load(&is_pool_locked, memory_order::acquire))
         std::this_thread::yield();
@@ -1060,142 +957,6 @@ void test_decommit_pass_started_by_extents_freed_while_recommitting()
     fm_assert(p == decommitted);
     fm_assert(arena.net_bytes_freed_since_decommitting == 0);
     r.deallocate_array<16>(p, bytes / 2);
-}
-
-// The reservation holds one slab of the pool of 512 KiB buffers, which has two of them.
-constexpr slab::tunables one_slab_tunables{.arena_reservation_bytes = 1 << 20, .max_slab_bytes = 1 << 20,
-                                           .max_first_slab_bytes = 1 << 20, .max_array_extent_bytes = 1 << 20,
-                                           .bytes_until_superpages = slab::tunables::no_superpages,
-                                           .thread_model = multi_threaded,
-                                           .buffer_source = slab::buffer_source::slabs};
-
-// Frees p, a buffer of slab 0 while the slab is off the list, as deallocate() does. Calls f after setting
-// needs_merge, before listing the slab.
-template<typename F>
-void free_calling_before_listing_slab_0(slab::detail::pool_state<multi_threaded>& s, char* p, u32 bytes, F&& f)
-{
-    auto& d = static_cast<slab::detail::slab_deallocation_bitmap<1>*>(s.deallocation_bitmaps)[0];
-    const u32 i = (u32)(((usize)(p - s.arena_base) - (usize)d.first_buffer_offset * 16) / bytes);
-    slab::detail::poison_memory_region(p, bytes);
-    atomic_fetch_or(&d.words[0], u64{1} << i, memory_order::acq_rel);
-    atomic_fetch_add(&d.num_deallocations, 1u, memory_order::seq_cst);
-    atomic_fetch_add(&s.num_slab_pushes_in_progress, 1u, memory_order::relaxed);
-    fm_assert(!atomic_exchange(&d.needs_merge, u8{1}, memory_order::acq_rel));
-    f();
-    u32 word = atomic_load(&s.lock_and_first_slab_to_merge, memory_order::relaxed);
-    do
-        d.next_slab_to_merge = word & slab::detail::no_slab_to_merge;
-    while (!atomic_compare_exchange_weak(&s.lock_and_first_slab_to_merge, word,
-                                         word & ~slab::detail::no_slab_to_merge, memory_order::acq_rel));
-    atomic_fetch_sub(&s.num_slab_pushes_in_progress, 1u, memory_order::release);
-}
-
-// Another thread's free of p[0] has set its bit and not yet counted, when p[1]'s free sees a nonzero word.
-void test_free_into_slab_with_unfinished_free()
-{
-    using R = slab::memory_resource<void, one_slab_tunables>;
-    constexpr u32 bytes = 512 << 10;
-    constexpr auto& P = R::template pool_constants<bytes, 16>;
-    static_assert(P.max_slabs == 1 && P.num_buffers_in_first_slab == 2);
-    R r;
-    char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
-    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<bytes, 16>());
-    auto& d = static_cast<slab::detail::slab_deallocation_bitmap<1>*>(s.deallocation_bitmaps)[0];
-    const u32 i = (u32)(((usize)(p[0] - s.arena_base) - (usize)d.first_buffer_offset * 16) / bytes);
-    slab::detail::poison_memory_region(p[0], bytes);
-    atomic_fetch_or(&d.words[0], u64{1} << i, memory_order::acq_rel);
-    r.deallocate<bytes, 16>(p[1]);
-    void* const q = r.allocate<bytes, 16>();
-    atomic_fetch_add(&d.num_deallocations, 1u, memory_order::seq_cst);
-    slab::detail::push_slab_to_merge<1>(P, s, 0, false);
-    r.deallocate<bytes, 16>(q);
-    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
-}
-
-// A free of p[0] has set needs_merge and not yet listed the slab, when p[1]'s free finds it set.
-void test_free_into_slab_with_unfinished_push()
-{
-    using R = slab::memory_resource<void, one_slab_tunables>;
-    constexpr u32 bytes = 512 << 10;
-    R r;
-    char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
-    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<bytes, 16>());
-    void* q = nullptr;
-    free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
-        r.deallocate<bytes, 16>(p[1]);
-        q = r.allocate<bytes, 16>();
-    });
-    r.deallocate<bytes, 16>(q);
-    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
-}
-
-// A free of p[0] has set needs_merge and not yet listed the slab, when an array allocation finds the reservation
-// used up.
-void test_full_reservation_reclaiming_slab_with_unfinished_push()
-{
-    using R = slab::memory_resource<void, one_slab_tunables>;
-    constexpr u32 bytes = 512 << 10;
-    R r;
-    char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
-    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<bytes, 16>());
-    void* q = nullptr;
-    free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
-        r.deallocate<bytes, 16>(p[1]);
-        q = r.allocate_array<16>(1 << 20);
-    });
-    fm_assert((r.num_committed_slabs<bytes, 16>() == 0));
-    r.deallocate_array<16>(q, 1 << 20);
-}
-
-constexpr slab::tunables two_buffer_slab_tunables{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
-                                                  .thread_model = multi_threaded,
-                                                  .buffer_source = slab::buffer_source::slabs};
-
-// Returns the pool after p[0] and p[1] fill slab 0, and slab 1 is kept empty after holding p[2] and p[3].
-template<typename R, u32 Bytes>
-slab::detail::pool_state<multi_threaded>& allocate_slabs_with_kept_slab_1(R& r, char* (&p)[4])
-{
-    static_assert(R::template pool_constants<Bytes, 16>.num_buffers_in_first_slab == 2 &&
-                  R::template pool_constants<Bytes, 16>.num_buffers_per_slab == 2);
-    for (char*& x : p)
-        x = static_cast<char*>(r.template allocate<Bytes, 16>());
-    r.template deallocate<Bytes, 16>(p[2]);
-    r.template deallocate<Bytes, 16>(p[3]);
-    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<Bytes, 16>());
-    fm_assert(s.num_slabs_created == 2 && s.kept_empty_slab == 1);
-    return s;
-}
-
-// p[1]'s free empties slab 0 while p[0]'s free has set needs_merge and not yet listed the slab.
-void test_slab_emptied_with_unfinished_push()
-{
-    using R = slab::memory_resource<void, two_buffer_slab_tunables>;
-    constexpr u32 bytes = 4096;
-    R r;
-    char* p[4];
-    auto& s = allocate_slabs_with_kept_slab_1<R, bytes>(r, p);
-    free_calling_before_listing_slab_0(s, p[0], bytes, [&] { r.deallocate<bytes, 16>(p[1]); });
-    fm_assert(s.num_given_back_slabs == 1);
-    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
-}
-
-// As above, under the pool's lock. The thread holding it merges before p[0]'s free lists the slab.
-void test_slab_emptied_while_locked_with_unfinished_push()
-{
-    using R = slab::memory_resource<void, two_buffer_slab_tunables>;
-    constexpr u32 bytes = 4096;
-    constexpr auto& P = R::template pool_constants<bytes, 16>;
-    R r;
-    char* p[4];
-    auto& s = allocate_slabs_with_kept_slab_1<R, bytes>(r, p);
-    slab::detail::lock_pool(s);
-    free_calling_before_listing_slab_0(s, p[0], bytes, [&] {
-        r.deallocate<bytes, 16>(p[1]);
-        slab::detail::merge_deallocated_bits<1>(P, s);
-    });
-    slab::detail::unlock_pool(P, s);
-    fm_assert(s.num_given_back_slabs == 1);
-    fm_assert((r.num_allocated_buffers<bytes, 16>() == 0));
 }
 
 template<typename R>
@@ -1390,13 +1151,13 @@ void test_unused_memory_released_during_automatic_decommitting()
     r.deallocate_array<16>(arrays[3], bytes);
 }
 
-const u32* lock_word_of_pool_giving_back_slabs = nullptr;
+const u32* lock_of_pool_giving_back_slabs = nullptr;
 bool is_pool_locked_during_decommit = false;
 
 void record_pool_lock_during_decommit(void*) noexcept
 {
     is_decommit_test_hook_called = true;
-    if (atomic_load(lock_word_of_pool_giving_back_slabs, memory_order::relaxed) & slab::detail::pool_lock_bit)
+    if (atomic_load(lock_of_pool_giving_back_slabs, memory_order::relaxed))
         is_pool_locked_during_decommit = true;
 }
 
@@ -1421,8 +1182,7 @@ void test_slabs_given_back_decommitted_with_pool_unlocked()
         fm_assert(n < max_buffers);
         buffers[n++] = allocate_bytes(a);
     }
-    lock_word_of_pool_giving_back_slabs =
-        &r.template pool_state<1024, 1, test_object<1024>>()->lock_and_first_slab_to_merge;
+    lock_of_pool_giving_back_slabs = &r.template pool_state<1024, 1, test_object<1024>>()->is_locked;
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
     arena.decommit_test_hook = &record_pool_lock_during_decommit;
     is_decommit_test_hook_called = false;
@@ -1464,6 +1224,7 @@ void test_slab_emptied_after_give_back()
     buffer_freed_after_give_back = allocate_bytes(b);
     for (char* x : p)
         a.deallocate(x);
+    free_cached_buffers(a);
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
     original_give_back_empty_slabs = arena.give_back_empty_slabs;
     arena.give_back_empty_slabs = &give_back_empty_slabs_then_free_buffer<R>;
@@ -1505,6 +1266,7 @@ void test_unused_new_slab_reclaimed()
     // Its emptied slab puts a pool on the arena's list, so allocate_extent() calls give_back_empty_slabs.
     void* const other = r.template allocate<128, 16>();
     r.template deallocate<128, 16>(other);
+    free_cached_buffers(r);
     buffer_freed_during_slab_creation = p[0];
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
     original_give_back_empty_slabs = arena.give_back_empty_slabs;
@@ -2082,8 +1844,6 @@ void Test::test_slab_allocator_threads()
     test_live_bytes_with_deallocating_threads();
     test_one_allocating_thread();
     test_multi_threaded<slab::memory_resource<void, without_guard_pages(multi_threaded)>>();
-    test_multi_threaded<
-        slab::memory_resource<void, with_thread_cache(without_guard_pages(multi_threaded))>>();
     test_thread_cache_buffers_freed_at_thread_exit();
     test_thread_cache_buffers_freed_at_resource_destruction();
     test_threads_creating_and_reclaiming_slabs();
@@ -2101,10 +1861,6 @@ void Test::test_slab_allocator_threads()
     test_deallocating_while_allocating<multi_threaded, false>();
     test_guard_pages_with_deallocating_threads();
     test_slab_given_back_in_merge<multi_threaded>();
-    test_slabs_emptied_while_pool_locked();
-    test_kept_slab_and_other_slab_emptied_at_once();
-    test_kept_slab_emptied_again_given_back();
-    test_kept_slab_emptied_after_empty_slab_check();
     test_emptied_slab_bytes_with_deallocating_threads<false>();
     test_emptied_slab_bytes_with_deallocating_threads<true>();
     test_array_extent_sizes<single_threaded, 16>();
@@ -2136,11 +1892,6 @@ void Test::test_slab_allocator_threads()
     test_full_reservation_reclaiming_slab_of_locked_pool();
     test_full_reservation_taking_extent_freed_while_arena_locked();
     test_decommit_pass_started_by_extents_freed_while_recommitting();
-    test_free_into_slab_with_unfinished_free();
-    test_free_into_slab_with_unfinished_push();
-    test_full_reservation_reclaiming_slab_with_unfinished_push();
-    test_slab_emptied_with_unfinished_push();
-    test_slab_emptied_while_locked_with_unfinished_push();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
