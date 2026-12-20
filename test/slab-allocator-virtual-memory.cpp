@@ -1224,14 +1224,14 @@ void test_decommit_pass_from_high_to_low_watermark()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .decommit_policy = slab::decommit_policy::committed_free_byte_watermarks,
+                                      .freed_byte_decommit_threshold = 4 << 20,
                                       .committed_free_byte_high_watermark_fraction = .25,
                                       .min_committed_free_byte_high_watermark = 1 << 20,
-                                      .committed_free_byte_low_watermark_fraction = .125,
+                                      .committed_free_byte_low_watermark_fraction = .25,
                                       .is_free_extent_decommitted_lazily = false};
     using R = slab::memory_resource<tag_decommit_pass_from_high_to_low_watermark, tunables>;
-    // Once all three are freed, allocated extents hold 35 MiB. The high watermark is then 8.75 MiB and the low
-    // one 4.375 MiB, which decommitting two of the three reaches.
-    constexpr u32 live_bytes = 32 << 20, freed_bytes = 4 << 20, spacer_bytes = 1 << 20, large_bytes = 8 << 20;
+    constexpr u32 live_bytes = 32 << 20, freed_bytes = 4 << 20, spacer_bytes = 1 << 20;
+    constexpr u32 large_bytes = freed_bytes + 16;
     R r;
     char* const live = static_cast<char*>(r.template allocate_array<16>(live_bytes));
     char* freed[3];
@@ -1241,21 +1241,26 @@ void test_decommit_pass_from_high_to_low_watermark()
         freed[i] = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
         spacers[i] = static_cast<char*>(r.template allocate_array<16>(spacer_bytes));
     }
+    // The third free crosses the high watermark, a quarter of the 35 MiB allocated. A pass skips extents freed
+    // since the pass before it, so this one decommits nothing.
     for (u32 i = 0; i < 3; i++)
     {
         write_pattern(freed[i], freed_bytes, 257 + i * 6);
         r.template deallocate_array<16>(freed[i], freed_bytes);
         fm_assert((r.arena().num_automatic_decommit_passes > 0) == (i == 2));
     }
-    // A pass skips extents freed since the pass before it, so the first one decommits nothing. No free extent
-    // fits this allocation, whose check starts the second pass if freeing didn't.
+    // Each allocation checks whether a pass is due. Free extents exceed the high watermark, but no pass starts
+    // before freed_byte_decommit_threshold more bytes are freed. large is too big for a free extent.
     char* const large = static_cast<char*>(r.template allocate_array<16>(large_bytes));
+    fm_assert(r.arena().num_automatic_decommit_passes == 1 && r.arena().num_extents_decommitted == 0);
+    // Both watermarks are 8.75 MiB again. Decommitting the two oldest free extents reaches that.
+    r.template deallocate_array<16>(large, large_bytes);
+    fm_assert(r.arena().num_automatic_decommit_passes == 2);
     u32 num_decommitted = 0;
     for (char* p : freed)
         num_decommitted += !is_page_committed(p + (2 << 20));
     fm_assert(num_decommitted == 2 && r.arena().num_extents_decommitted == 2);
     fm_assert(is_page_committed(freed[2] + (2 << 20)));
-    r.template deallocate_array<16>(large, large_bytes);
     for (char* p : spacers)
         r.template deallocate_array<16>(p, spacer_bytes);
     r.template deallocate_array<16>(live, live_bytes);
