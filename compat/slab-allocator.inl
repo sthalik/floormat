@@ -916,8 +916,8 @@ template<usize Align>
     else
     {
         const u32 extent_bytes = (u32)(bytes + 15) / 16 * 16;
-        const u32 first = detail::allocate_extent(_arena, extent_bytes, (u32)align,
-                                                  detail::arena::array_extent_marker, (u32)bytes);
+        const u32 first = detail::allocate_extent<Tunables.thread_model, Tunables.decommit_policy>(
+            _arena, extent_bytes, (u32)align, detail::arena::array_extent_marker, (u32)bytes);
         char* const p = _arena.base + (usize)first * 16;
         detail::poison_memory_region(p, extent_bytes);
         detail::unpoison_memory_region(p, bytes);
@@ -1035,10 +1035,11 @@ template<usize Align>
         const usize offset = (usize)((uptr)p - (uptr)_arena.base);
         fm_assert(offset % 16 == 0 && offset / 16 < _arena.max_bump_offset);
         if constexpr (Tunables.thread_model == thread_model::single_threaded)
-            detail::deallocate_extent(_arena, (u32)(offset / 16), extent_bytes,
-                                      detail::arena::array_extent_marker, (u32)bytes);
+            detail::deallocate_extent<Tunables.thread_model, Tunables.decommit_policy>(
+                _arena, (u32)(offset / 16), extent_bytes, detail::arena::array_extent_marker, (u32)bytes);
         else
-            detail::push_pending_array_extent(_arena, (u32)(offset / 16), extent_bytes, (u32)bytes);
+            detail::push_pending_array_extent<Tunables.decommit_policy>(_arena, (u32)(offset / 16), extent_bytes,
+                                                                        (u32)bytes);
     }
 }
 
@@ -1055,7 +1056,7 @@ void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
                 detail::merge_and_give_back_empty_slabs(pool->P, pool->s);
                 detail::unlock_pool(pool->P, pool->s);
             });
-        detail::release_unused_memory(_arena);
+        detail::release_unused_memory<Tunables.thread_model, Tunables.decommit_policy>(_arena);
     }
 }
 

@@ -129,7 +129,8 @@ void give_back_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 sla
 {
     auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[slab];
     remove_from_nonfull_slab_bitmap(P, s, nonfull_slab_bitmap_index(f.first_buffer_offset));
-    deallocate_extent(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes, slab);
+    deallocate_extent<ThreadModel>(*s.arena, f.first_buffer_offset, slab ? P.slab_bytes : P.first_slab_bytes,
+                                   slab);
     f.first_buffer_offset = (u32)-1;
     if (s.kept_empty_slab == slab)
         atomic_store(&s.kept_empty_slab, (u32)-1, memory_order::relaxed);
@@ -191,7 +192,7 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
     if (P.buffer_align > alignment)
         alignment = P.buffer_align;
     const u32 slab_bytes = k ? P.slab_bytes : P.first_slab_bytes;
-    const u32 first = allocate_extent(*s.arena, slab_bytes, alignment, k);
+    const u32 first = allocate_extent<ThreadModel>(*s.arena, slab_bytes, alignment, k);
     poison_memory_region(s.arena_base + (usize)first * 16, slab_bytes);
     commit_bitmap_pages(s, s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels,
                         nonfull_slab_bitmap_index(first));
@@ -270,7 +271,7 @@ void unlock_pool_slowpath(const pool_constants& P, pool_state<thread_model::mult
                                         memory_order::release));
     });
     if (needs_decommit_check)
-        decommit_free_extents_if_due(*s.arena);
+        decommit_free_extents_if_due<thread_model::multi_threaded>(*s.arena);
 }
 
 } // namespace

@@ -1362,15 +1362,6 @@ decltype(auto) dispatch_on_decommit_policy(const arena& a, F&& f)
     fm_assert(false);
 }
 
-template<typename F>
-decltype(auto) dispatch_on_thread_model(const arena& a, F&& f)
-{
-    if (a.thread_model == thread_model::single_threaded)
-        return f.template operator()<thread_model::single_threaded>();
-    else
-        return f.template operator()<thread_model::multi_threaded>();
-}
-
 } // namespace
 
 arena::~arena() noexcept
@@ -1842,44 +1833,6 @@ void decommit_free_extents_if_due(arena& a)
 {
     dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
         decommit_free_extents_if_due<ThreadModel, DecommitPolicy>(a);
-    });
-}
-
-u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes)
-{
-    return dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
-        return allocate_extent<ThreadModel>(a, bytes, alignment, slab, array_bytes);
-    });
-}
-
-void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes)
-{
-    dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
-        deallocate_extent<ThreadModel>(a, first, bytes, slab, array_bytes);
-    });
-}
-
-void decommit_free_extents_if_due(arena& a)
-{
-    dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
-        decommit_free_extents_if_due<ThreadModel>(a);
-    });
-}
-
-void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes)
-{
-    fm_assert(a.thread_model != thread_model::single_threaded);
-    dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
-        push_pending_array_extent<DecommitPolicy>(a, first, bytes, array_bytes);
-    });
-}
-
-void release_unused_memory(arena& a)
-{
-    dispatch_on_thread_model(a, [&]<thread_model ThreadModel>() {
-        dispatch_on_decommit_policy(a, [&]<decommit_policy DecommitPolicy>() {
-            release_unused_memory<ThreadModel, DecommitPolicy>(a);
-        });
     });
 }
 
