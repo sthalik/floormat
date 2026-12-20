@@ -82,7 +82,7 @@ struct tunables
     // The pass decommits extents put on a free list longest ago first, until those left hold at most this
     // fraction of allocated extents' bytes and at most the high watermark.
     fixed_point_fraction committed_free_byte_low_watermark_fraction = .25;
-    // Automatic passes that skip a newly freed extent before one may decommit it.
+    // Automatic passes that skip a newly freed extent before one may decommit it. At most 31.
     u8 decommit_delay_in_passes = 1;
     // When true, an automatic pass decommits at most the lowest byte count of free extents it may decommit that
     // an allocation since the pass before left. It decommits extents put on a free list longest ago first.
@@ -148,6 +148,8 @@ struct arena
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
+    // A free extent's header counts passes in 5 bits.
+    static constexpr u32 max_decommit_delay_in_passes = 31;
 
     virtual_memory memory, pagemap_memory;
     // reservation_state is 0 before reservation, 1 during it and 2 once the pointers are published.
@@ -178,8 +180,8 @@ struct arena
     bool is_pass_limited_to_minimum_committed_free_bytes, is_committed_free_extent_preferred;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
-    // Bytes of listed free extents an automatic pass may decommit, 0 under decommit_policy::none.
-    // A merged extent counts whole, decommitted parts included.
+    // Committed bytes of listed free extents an automatic pass may decommit, 0 under decommit_policy::none.
+    // Splits of partly committed extents can make it count more.
     u64 decommittable_free_extent_bytes = 0;
     // Its lowest value after an allocation since the last pass ended.
     u64 lowest_decommittable_free_extent_bytes = 0;
