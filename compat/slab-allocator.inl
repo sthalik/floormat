@@ -515,7 +515,7 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* re
     static_cast<memory_resource*>(resource)->for_each_pool([should_wait_for_held_locks](pool_type* pool) {
         // The calling thread may be refilling its bin of a pool that is creating a slab, so that bin stays.
         // Freeing into thread-owned slabs takes pool locks itself, so it runs before this pool's lock is taken.
-        if constexpr (has_thread_owned_slabs)
+        if constexpr (has_thread_cache)
         {
             if (!atomic_load(&pool->s.is_slab_creation_in_progress, memory_order::relaxed))
                 free_cached_buffers_of_calling_thread(*pool);
@@ -524,12 +524,6 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* re
             detail::lock_pool(pool->s);
         if (should_wait_for_held_locks || detail::try_lock_pool(pool->s))
         {
-            if constexpr (has_thread_cache && !has_thread_owned_slabs)
-            {
-                if (!atomic_load(&pool->s.is_slab_creation_in_progress, memory_order::relaxed))
-                    if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
-                        detail::free_buffers_of_thread_cache_bin_while_pool_locked(*pool, *bin);
-            }
             // A pool that never created a slab has no slab bitmap page committed.
             if (pool->s.needs_empty_slab_check)
                 detail::give_back_empty_slabs(pool->P, pool->s);
@@ -726,8 +720,6 @@ memory_resource<Tag, Tunables>::allocate_buffer_with_thread_cache(pool_type& poo
     char* p;
     if (bin && bin->num_buffers) [[likely]]
         p = static_cast<char*>(bin->buffers[--bin->num_buffers]);
-    else if constexpr (has_thread_owned_slabs)
-        p = detail::refill_thread_cache_bin_from_thread_owned_slabs(pool);
     else
         p = detail::refill_thread_cache_bin(pool);
     detail::unpoison_memory_region(p, bytes);
@@ -744,8 +736,6 @@ memory_resource<Tag, Tunables>::deallocate_buffer_with_thread_cache(pool_type& p
         detail::poison_memory_region(p, pool.P.buffer_bytes);
         bin->buffers[bin->num_buffers++] = p;
     }
-    else if constexpr (has_thread_owned_slabs)
-        detail::push_to_thread_cache_bin_with_thread_owned_slabs_slowpath(pool, p);
     else
         detail::push_to_thread_cache_bin_slowpath(pool, p);
 }
@@ -755,13 +745,8 @@ inline void memory_resource<Tag, Tunables>::free_cached_buffers_of_calling_threa
 {
     if (detail::thread_cache_bin* const bin = find_thread_cache_bin(pool))
     {
-        if constexpr (has_thread_owned_slabs)
-        {
-            detail::free_buffers_of_thread_cache_bin_with_thread_owned_slabs(pool, *bin);
-            detail::return_empty_owned_slabs_to_pool(pool, *bin);
-        }
-        else
-            detail::free_buffers_of_thread_cache_bin(pool, *bin);
+        detail::free_buffers_of_thread_cache_bin(pool, *bin);
+        detail::return_empty_owned_slabs_to_pool(pool, *bin);
     }
 }
 
@@ -1116,18 +1101,12 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
     else
     {
         if constexpr (has_thread_cache)
-            free_cached_buffers_of_calling_thread(*pool);
-        if constexpr (has_thread_owned_slabs)
-            return detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
-        else
         {
-            if constexpr (has_thread_cache)
-                detail::lock_pool(pool->s);
-            const u32 ret = pool->s.num_allocated_buffers;
-            if constexpr (has_thread_cache)
-                detail::unlock_pool(pool->s);
-            return ret;
+            free_cached_buffers_of_calling_thread(*pool);
+            return detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
         }
+        else
+            return pool->s.num_allocated_buffers;
     }
 }
 
@@ -1140,17 +1119,10 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
     for_each_pool([&ret](pool_type* pool) {
         if constexpr (!has_slabs)
             ret += atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
-        else if constexpr (has_thread_owned_slabs)
-        {
-            free_cached_buffers_of_calling_thread(*pool);
-            ret += detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
-        }
         else if constexpr (has_thread_cache)
         {
             free_cached_buffers_of_calling_thread(*pool);
-            detail::lock_pool(pool->s);
-            ret += pool->s.num_allocated_buffers;
-            detail::unlock_pool(pool->s);
+            ret += detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
         }
         else
             ret += pool->s.num_allocated_buffers;

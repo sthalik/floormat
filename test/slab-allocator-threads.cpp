@@ -280,12 +280,6 @@ void test_merge_over_shared_words()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-constexpr slab::tunables with_thread_owned_slabs(slab::tunables tunables)
-{
-    tunables.has_thread_owned_slabs = true;
-    return tunables;
-}
-
 template<slab::tunables Tunables>
 void test_lock_free_poisoning()
 {
@@ -554,7 +548,7 @@ void test_deallocating_while_allocating()
 }
 
 using thread_owned_slab_resource =
-    slab::memory_resource<void, with_thread_owned_slabs(without_guard_pages(multi_threaded))>;
+    slab::memory_resource<void, without_guard_pages(multi_threaded)>;
 
 template<usize Size = 64, usize Align = 8, typename R>
 u32 load_slab_owner(const R& r, u32 slab)
@@ -710,7 +704,7 @@ constexpr slab::tunables with_max_kept_empty_owned_slab_bytes(slab::tunables tun
 
 void test_empty_owned_slabs_kept_up_to_limit()
 {
-    constexpr auto tunables = with_thread_owned_slabs(without_guard_pages(multi_threaded));
+    constexpr auto tunables = without_guard_pages(multi_threaded);
     constexpr u32 slab_bytes = slab::detail::pool_constants{16384, 16, tunables}.slab_bytes;
     using R = slab::memory_resource<void, with_max_kept_empty_owned_slab_bytes(tunables, slab_bytes)>;
     constexpr auto P = R::pool_constants<16384, 16>;
@@ -1390,10 +1384,11 @@ void record_pool_lock_during_decommit(void*) noexcept
 // Frees that give back slabs decommit free extents with the pool's lock released.
 void test_slabs_given_back_decommitted_with_pool_unlocked()
 {
+    // With kept slabs, the frees give back too few bytes to reach a decommit pass that decommits anything.
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
-                                      .is_empty_slab_given_back = true,
+                                      .max_kept_empty_owned_slab_bytes = 0, .is_empty_slab_given_back = true,
                                       .decommit_policy = slab::decommit_policy::freed_byte_threshold,
                                       .freed_byte_decommit_threshold = 1 << 20,
                                       .decommit_delay_in_passes = 1};
@@ -2067,31 +2062,23 @@ void Test::test_slab_allocator_threads()
     test_merge_over_summary_words();
     test_merge_over_shared_words();
     test_lock_free_poisoning<without_guard_pages(multi_threaded)>();
-    test_lock_free_poisoning<with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
     test_live_bytes_with_deallocating_threads<without_guard_pages(multi_threaded)>();
-    test_live_bytes_with_deallocating_threads<with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
     test_one_allocating_thread<without_guard_pages(multi_threaded)>();
-    test_one_allocating_thread<with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
-    test_one_allocating_thread<with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, true))>();
+    test_one_allocating_thread<with_8_kib_slabs(multi_threaded, true)>();
     test_multi_threaded<slab::memory_resource<void, without_guard_pages(multi_threaded)>>();
-    test_multi_threaded<thread_owned_slab_resource>();
-    test_multi_threaded<slab::memory_resource<void,
-                                              with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, true))>>();
+    test_multi_threaded<slab::memory_resource<void, with_8_kib_slabs(multi_threaded, true)>>();
     test_remote_deallocation_collected_when_slab_runs_out();
     test_full_slab_claimed_by_deallocating_thread();
     test_remote_deallocations_delayed_until_cached_buffers_freed();
     // The freeing thread frees into the owner's current slab, racing the owner giving it up once full.
-    test_one_allocating_thread<with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, true)), 1, 13>();
+    test_one_allocating_thread<with_8_kib_slabs(multi_threaded, true), 1, 13>();
     test_owned_slabs_abandoned_at_thread_exit();
     test_slab_emptied_by_remote_deallocations_given_back();
     test_owned_slabs_abandoned_at_resource_destruction();
     test_empty_owned_slabs_kept_up_to_limit();
     test_arrays_freed_by_other_thread_with_thread_owned_slabs();
     test_thread_cache_buffers_freed_at_thread_exit<without_guard_pages(multi_threaded)>();
-    test_thread_cache_buffers_freed_at_thread_exit<with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
     test_thread_cache_buffers_freed_at_resource_destruction<without_guard_pages(multi_threaded)>();
-    test_thread_cache_buffers_freed_at_resource_destruction<
-        with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
     test_threads_creating_and_reclaiming_slabs();
     test_concurrent_reclamation();
     test_concurrent_maintenance<multi_threaded, 16, false>();
@@ -2105,8 +2092,6 @@ void Test::test_slab_allocator_threads()
     test_operator_new_large_buffers<multi_threaded, 8192>();
     test_deallocating_while_allocating<with_8_kib_slabs(multi_threaded, true)>();
     test_deallocating_while_allocating<with_8_kib_slabs(multi_threaded, false)>();
-    test_deallocating_while_allocating<with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, true))>();
-    test_deallocating_while_allocating<with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, false))>();
     test_guard_pages_with_deallocating_threads();
     test_slab_given_back_in_merge<multi_threaded>();
     test_emptied_slab_bytes_with_deallocating_threads<false>();
