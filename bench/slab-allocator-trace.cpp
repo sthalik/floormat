@@ -335,6 +335,20 @@ using trace_resource_with_decommit_policy = slab::memory_resource<
     trace_tag, trace_tunables(ThreadModel, DecommitPolicy, slab::tunables{}.freed_byte_decommit_threshold,
                               slab::tunables{}.is_free_extent_decommitted_lazily)>;
 
+consteval slab::tunables trace_tunables_with_watermarks(double high_watermark_fraction)
+{
+    slab::tunables tunables = trace_tunables(slab::thread_model::single_threaded,
+                                             slab::decommit_policy::committed_free_byte_watermarks, 8 << 20,
+                                             slab::tunables{}.is_free_extent_decommitted_lazily);
+    tunables.committed_free_byte_high_watermark_fraction = high_watermark_fraction;
+    tunables.committed_free_byte_low_watermark_fraction = high_watermark_fraction / 2;
+    return tunables;
+}
+
+template<double HighWatermarkFraction>
+using trace_resource_with_watermarks =
+    slab::memory_resource<trace_tag, trace_tunables_with_watermarks(HighWatermarkFraction)>;
+
 constexpr const char* workload_names[] = {
     "world_load_proto_31", "world_load_proto_32", "world_load_generated",
     "world_save_proto_32", "world_save_generated", "json_atlas_defs",
@@ -571,6 +585,16 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         benchmark::RegisterBenchmark(
             "Slab_ReplayTrace/single_threaded/free_extent_decommitted_lazily:off" + suffix,
             &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, default_threshold, false>>>, workload)
+            ->Unit(benchmark::kMicrosecond);
+        const std::string watermarks = "Slab_ReplayTrace/single_threaded/committed_free_byte_high_watermark_fraction:";
+        benchmark::RegisterBenchmark(watermarks + "0.25" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource_with_watermarks<.25>>>, workload)
+            ->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark(watermarks + "0.5" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource_with_watermarks<.5>>>, workload)
+            ->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark(watermarks + "1" + suffix,
+                                     &Slab_ReplayTrace<slab_replayer<trace_resource_with_watermarks<1.>>>, workload)
             ->Unit(benchmark::kMicrosecond);
     }
     return 0;
