@@ -11,14 +11,31 @@ namespace floormat {
 
 namespace {
 
-static_assert(std::forward_iterator<split_string_view::iterator>);
-static_assert(!std::bidirectional_iterator<split_string_view::iterator>);
-static_assert(std::is_same_v<std::iterator_traits<split_string_view::iterator>::iterator_category, std::input_iterator_tag>);
-static_assert(std::ranges::forward_range<split_string_view>);
+template<split_mode Mode, bool KeepEmpty>
+consteval bool check_iterator_concepts()
+{
+    using view = split_string_view<Mode, KeepEmpty>;
+    using iterator = view::iterator;
+    static_assert(std::forward_iterator<iterator>);
+    static_assert(!std::bidirectional_iterator<iterator>);
+    static_assert(std::is_same_v<typename std::iterator_traits<iterator>::iterator_category, std::input_iterator_tag>);
+    static_assert(std::ranges::forward_range<view>);
+    return true;
+}
+
+static_assert(check_iterator_concepts<split_mode::character, true>());
+static_assert(check_iterator_concepts<split_mode::character, false>());
+static_assert(check_iterator_concepts<split_mode::any_character, true>());
+static_assert(check_iterator_concepts<split_mode::any_character, false>());
+static_assert(check_iterator_concepts<split_mode::substring, true>());
+static_assert(check_iterator_concepts<split_mode::substring, false>());
+static_assert(check_iterator_concepts<split_mode::any_substring, true>());
+static_assert(check_iterator_concepts<split_mode::any_substring, false>());
 
 // Pointers are compared, not just contents: a token that matches by value but points
 // elsewhere means the view was rebuilt instead of sliced out of the input.
-void compare(split_string_view range, ArrayView<const StringView> expected)
+template<split_mode Mode, bool KeepEmpty>
+void compare(split_string_view<Mode, KeepEmpty> range, ArrayView<const StringView> expected)
 {
     u32 i = 0;
     for (StringView token : range)
@@ -33,7 +50,8 @@ void compare(split_string_view range, ArrayView<const StringView> expected)
 
 struct part { u32 offset, size; };
 
-void compare(split_string_view range, StringView str, ArrayView<const part> expected)
+template<split_mode Mode, bool KeepEmpty>
+void compare(split_string_view<Mode, KeepEmpty> range, StringView str, ArrayView<const part> expected)
 {
     u32 i = 0;
     for (StringView token : range)
@@ -68,7 +86,6 @@ void test_against_corrade()
         compare(split_string(str, ';'), str.split(';'));
         compare(split_string_without_empty_parts(str, ';'), str.splitWithoutEmptyParts(';'));
 
-        // Same answers through the set form, which collapses a one-character set to find(char).
         compare(split_string_on_any(str, ","_s), str.split(','));
         compare(split_string_on_any_without_empty_parts(str, ","_s), str.splitWithoutEmptyParts(','));
         compare(split_string_on_any(str, ";"_s), str.split(';'));
@@ -108,7 +125,7 @@ void test_iterator()
     constexpr auto str = "a,b"_s;
     const auto range = split_string(str, ',');
     const auto end = range.end();
-    fm_assert(split_string_view::iterator{} == end);
+    fm_assert(split_string_view<split_mode::character, true>::iterator{} == end);
 
     auto it = range.begin();
     fm_assert(it != end);
