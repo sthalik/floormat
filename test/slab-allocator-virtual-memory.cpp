@@ -1211,6 +1211,57 @@ void test_automatic_decommitting()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+static_assert(slab::fixed_point_fraction{1}.numerator == slab::fixed_point_fraction::denominator);
+static_assert(slab::fixed_point_fraction{.1}.numerator == 1677722);
+
+struct tag_decommit_pass_from_high_to_low_watermark;
+
+template<slab::thread_model Model>
+void test_decommit_pass_from_high_to_low_watermark()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .decommit_policy = slab::decommit_policy::committed_free_byte_watermarks,
+                                      .committed_free_byte_high_watermark_fraction = .25,
+                                      .min_committed_free_byte_high_watermark = 1 << 20,
+                                      .committed_free_byte_low_watermark_fraction = .125,
+                                      .is_free_extent_decommitted_lazily = false};
+    using R = slab::memory_resource<tag_decommit_pass_from_high_to_low_watermark, tunables>;
+    // Once all three are freed, allocated extents hold 35 MiB. The high watermark is then 8.75 MiB and the low
+    // one 4.375 MiB, which decommitting two of the three reaches.
+    constexpr u32 live_bytes = 32 << 20, freed_bytes = 4 << 20, spacer_bytes = 1 << 20, large_bytes = 8 << 20;
+    R r;
+    char* const live = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* freed[3];
+    char* spacers[3];
+    for (u32 i = 0; i < 3; i++)
+    {
+        freed[i] = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+        spacers[i] = static_cast<char*>(r.template allocate_array<16>(spacer_bytes));
+    }
+    for (u32 i = 0; i < 3; i++)
+    {
+        write_pattern(freed[i], freed_bytes, 257 + i * 6);
+        r.template deallocate_array<16>(freed[i], freed_bytes);
+        fm_assert((r.arena().num_automatic_decommit_passes > 0) == (i == 2));
+    }
+    // A pass skips extents freed since the pass before it, so the first one decommits nothing. No free extent
+    // fits this allocation, whose check starts the second pass if freeing didn't.
+    char* const large = static_cast<char*>(r.template allocate_array<16>(large_bytes));
+    u32 num_decommitted = 0;
+    for (char* p : freed)
+        num_decommitted += !is_page_committed(p + (2 << 20));
+    fm_assert(num_decommitted == 2 && r.arena().num_extents_decommitted == 2);
+    fm_assert(is_page_committed(freed[2] + (2 << 20)));
+    r.template deallocate_array<16>(large, large_bytes);
+    for (char* p : spacers)
+        r.template deallocate_array<16>(p, spacer_bytes);
+    r.template deallocate_array<16>(live, live_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
 struct tag_reused_older_free_extents_not_postponing_decommitting;
 
 template<slab::thread_model Model>
@@ -1284,14 +1335,19 @@ void test_slabs_given_back_by_merge_decommitted()
 struct tag_random_arrays_with_frequent_automatic_decommitting;
 
 // The arena checks its decommit worklist after each pass, in Debug3 builds only.
-template<slab::thread_model Model, u32 BytesUntilSuperpages, bool IsFreeSuperpageKeptCommitted>
+template<slab::thread_model Model, u32 BytesUntilSuperpages, bool IsFreeSuperpageKeptCommitted,
+         slab::decommit_policy DecommitPolicy>
 void test_random_arrays_with_frequent_automatic_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 512 << 20,
                                       .max_array_extent_bytes = 4 << 20,
                                       .bytes_until_superpages = BytesUntilSuperpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .decommit_policy = DecommitPolicy,
                                       .freed_byte_decommit_threshold = 1 << 20,
+                                      .committed_free_byte_high_watermark_fraction = .125,
+                                      .min_committed_free_byte_high_watermark = 1 << 20,
+                                      .committed_free_byte_low_watermark_fraction = .0625,
                                       .is_free_superpage_kept_committed = IsFreeSuperpageKeptCommitted};
     using R = slab::memory_resource<tag_random_arrays_with_frequent_automatic_decommitting, tunables>;
     constexpr u32 num_arrays = 64, num_replacements = 2048, min_bytes = 33 << 10, max_bytes = 2 << 20;
@@ -1426,12 +1482,22 @@ void run_slab_allocator_virtual_memory_tests()
     test_automatic_decommitting<single_threaded, slab::decommit_policy::freed_byte_threshold, true>();
     test_automatic_decommitting<single_threaded, slab::decommit_policy::freed_byte_threshold, false>();
     test_automatic_decommitting<multi_threaded, slab::decommit_policy::freed_byte_threshold, false>();
+    test_decommit_pass_from_high_to_low_watermark<single_threaded>();
+    test_decommit_pass_from_high_to_low_watermark<multi_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();
-    test_random_arrays_with_frequent_automatic_decommitting<single_threaded, slab::tunables::no_superpages, false>();
-    test_random_arrays_with_frequent_automatic_decommitting<multi_threaded, 1 << 20, false>();
-    test_random_arrays_with_frequent_automatic_decommitting<single_threaded, 1 << 20, true>();
+    {
+        constexpr auto threshold = slab::decommit_policy::freed_byte_threshold;
+        constexpr auto watermarks = slab::decommit_policy::committed_free_byte_watermarks;
+        constexpr u32 no_superpages = slab::tunables::no_superpages;
+        test_random_arrays_with_frequent_automatic_decommitting<single_threaded, no_superpages, false, threshold>();
+        test_random_arrays_with_frequent_automatic_decommitting<multi_threaded, 1 << 20, false, threshold>();
+        test_random_arrays_with_frequent_automatic_decommitting<single_threaded, 1 << 20, true, threshold>();
+        test_random_arrays_with_frequent_automatic_decommitting<single_threaded, no_superpages, false, watermarks>();
+        test_random_arrays_with_frequent_automatic_decommitting<multi_threaded, 1 << 20, false, watermarks>();
+        test_random_arrays_with_frequent_automatic_decommitting<single_threaded, 32 << 20, true, watermarks>();
+    }
     test_arrays_above_largest_slab();
 }
 
