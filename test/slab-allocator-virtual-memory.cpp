@@ -922,7 +922,6 @@ void test_full_reservation_reusing_slab_emptied_twice()
     a.deallocate(p);
     fm_assert(allocate_bytes(a) == p);
     a.deallocate(p);
-    free_cached_buffers(a);
     b.deallocate(allocate_bytes(b));
     for (u32 i = 0; i < num_arrays; i++)
         r.template deallocate_array<16>(arrays[i], 65536);
