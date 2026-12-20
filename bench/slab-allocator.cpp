@@ -428,6 +428,61 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
 }
 
 template<typename Resource, u32 N>
+void Slab_ContendedPerThreadReplacement(benchmark::State& state, double remote_free_share)
+{
+    static_assert(std::has_single_bit(N));
+    constexpr u32 max_threads = 24, ring_size = 1024;
+    static Resource r;
+    // Thread t hands buffers to thread t + 1 through rings[t + 1]. Each thread empties its own ring after the
+    // timed loop, which no thread leaves before every thread has stopped handing buffers.
+    static void* rings[max_threads][ring_size];
+    const u32 num_threads = (u32)state.threads(), thread_index = (u32)state.thread_index();
+    fm_assert(num_threads >= 2 && num_threads <= max_threads);
+    void** const incoming_ring = rings[thread_index];
+    void** const outgoing_ring = rings[(thread_index + 1) % num_threads];
+    const u32 remote_free_threshold = (u32)(remote_free_share * (1 << 24));
+    allocated_object* slots[N];
+    for (allocated_object*& slot : slots)
+        slot = allocate_object(r);
+    u64 xorshift_state = 0x9e3779b97f4a7c15 * (u64)(thread_index + 1);
+    u32 incoming_index = 0, outgoing_index = 0;
+    u64 num_buffers_handed = 0;
+    const auto free_incoming_buffers = [&] [[fm_always_inline]] () {
+        while (void* const p = atomic_load(&incoming_ring[incoming_index], memory_order::acquire))
+        {
+            atomic_store(&incoming_ring[incoming_index], nullptr, memory_order::release);
+            deallocate_object(r, static_cast<allocated_object*>(p));
+            incoming_index = (incoming_index + 1) & (ring_size - 1);
+        }
+    };
+    for (auto _ : state)
+    {
+        xorshift_state ^= xorshift_state << 13;
+        xorshift_state ^= xorshift_state >> 7;
+        xorshift_state ^= xorshift_state << 17;
+        allocated_object* const p = std::exchange(slots[xorshift_state & (N - 1)], allocate_object(r));
+        void*& outgoing_slot = outgoing_ring[outgoing_index];
+        // A full ring makes this thread free the buffer itself, so the counter reports the share reached.
+        if ((u32)(xorshift_state >> 40) < remote_free_threshold &&
+            !atomic_load(&outgoing_slot, memory_order::acquire))
+        {
+            atomic_store(&outgoing_slot, p, memory_order::release);
+            outgoing_index = (outgoing_index + 1) & (ring_size - 1);
+            num_buffers_handed++;
+        }
+        else
+            deallocate_object(r, p);
+        free_incoming_buffers();
+    }
+    free_incoming_buffers();
+    for (allocated_object* slot : slots)
+        deallocate_object(r, slot);
+    state.SetItemsProcessed(state.iterations());
+    state.counters["remote_free_share"] = benchmark::Counter(
+        (double)num_buffers_handed / (double)state.iterations(), benchmark::Counter::kAvgThreads);
+}
+
+template<typename Resource, u32 N>
 void Slab_ShuffledDeallocate(benchmark::State& state)
 {
     Resource r;
@@ -1128,6 +1183,18 @@ void register_contended_cases(const std::string& name)
     b->UseRealTime();
     for (int num_threads : {2, 4, 8, 12, 16, 24})
         b->Threads(num_threads);
+    // Shares of frees made by a thread other than the allocating one, near candy_crush_saga, systemui and
+    // system_server in the Android traces.
+    constexpr std::pair<const char*, double> remote_free_shares[] = {{"0.005", .005}, {"0.1", .1}, {"0.175", .175}};
+    for (auto [share_name, share] : remote_free_shares)
+    {
+        benchmark::Benchmark* const per_thread_replacement = benchmark::RegisterBenchmark(
+            "Slab_ContendedPerThreadReplacement/" + name + "/n:4096/remote_free_share:" + share_name,
+            &Slab_ContendedPerThreadReplacement<Resource, 4096>, share);
+        per_thread_replacement->UseRealTime();
+        for (int num_threads : {2, 4, 8, 12, 16, 24})
+            per_thread_replacement->Threads(num_threads);
+    }
 }
 
 template<typename Resource, u32 N>
