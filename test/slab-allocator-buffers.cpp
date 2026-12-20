@@ -217,7 +217,7 @@ void test_given_back_slabs_reused()
         x = allocate_bytes(a);
     for (char* x : freed_buffers)
         a.deallocate(x);
-    const slab::detail::pool_state& s = *r.pool_state<1024, 1, test_object<1024>>();
+    const auto& s = *r.pool_state<1024, 1, test_object<1024>>();
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
     fm_assert(s.num_slabs_created == 2 && s.num_given_back_slabs == 1);
     char* p[n];
