@@ -869,12 +869,37 @@ void deallocate_array(Resource& r, void* p, u32 bytes) noexcept
     r.template deallocate_array<alignof(u64)>(p, bytes);
 }
 
-u32 random_array_extent_bytes(std::mt19937_64& rng)
+u32 random_array_extent_bytes(std::mt19937_64& rng, double max_bytes = slab::tunables{}.max_array_extent_bytes)
 {
     constexpr double min_bytes = slab::detail::max_array_size_class_bytes + 8;
-    constexpr double max_bytes = slab::tunables{}.max_array_extent_bytes;
     std::uniform_real_distribution<double> exponent{0, std::log2(max_bytes / min_bytes)};
     return (u32)(min_bytes * std::exp2(exponent(rng))) / 8 * 8;
+}
+
+// Returns random array sizes whose extents' total first reaches freed_byte_decommit_threshold at the last one.
+Array<u32> mixed_large_array_bytes()
+{
+    constexpr double max_bytes = 2 << 20;
+    constexpr u64 threshold = slab::tunables{}.freed_byte_decommit_threshold, max_extent_overhead_bytes = 16 << 10;
+    const auto generate_sizes = [&](u32* sizes) -> u32 {
+        std::mt19937_64 rng{0x9e3779b97f4a7c15};
+        u32 count = 0;
+        u64 total_bytes = 0;
+        while (total_bytes + (count + 1) * max_extent_overhead_bytes + (u64)max_bytes < threshold)
+        {
+            const u32 bytes = random_array_extent_bytes(rng, max_bytes);
+            if (sizes)
+                sizes[count] = bytes;
+            total_bytes += bytes;
+            count++;
+        }
+        if (sizes)
+            sizes[count] = (u32)(threshold - total_bytes);
+        return count + 1;
+    };
+    Array<u32> sizes = mapped_array<u32>(generate_sizes(nullptr));
+    generate_sizes(sizes.data());
+    return sizes;
 }
 
 template<typename Resource, u32 N>
@@ -955,11 +980,20 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
 
 // Under decommit_policy::freed_byte_threshold, the large arrays add up to freed_byte_decommit_threshold, so
 // each iteration's last free starts a pass. Watermarks start none while live small arrays hold more bytes.
-template<typename Resource, u32 N>
+template<typename Resource, u32 N, bool HasMixedSizes>
 void Slab_ArraysInFragmentedHeap(benchmark::State& state)
 {
-    constexpr u32 small_array_bytes = 40 << 10, large_array_bytes = 1 << 20;
-    constexpr u32 num_large_arrays = (u32)(slab::tunables{}.freed_byte_decommit_threshold / large_array_bytes);
+    constexpr u32 small_array_bytes = 40 << 10, equal_large_array_bytes = 1 << 20;
+    const Array<u32> mixed_sizes = HasMixedSizes ? mixed_large_array_bytes() : Array<u32>{};
+    const u32 num_large_arrays =
+        HasMixedSizes ? (u32)mixed_sizes.size()
+                      : (u32)(slab::tunables{}.freed_byte_decommit_threshold / equal_large_array_bytes);
+    const auto large_array_bytes = [&] [[fm_always_inline]] (u32 i) -> u32 {
+        if constexpr (HasMixedSizes)
+            return mixed_sizes[i];
+        else
+            return equal_large_array_bytes;
+    };
     Resource r;
     Array<void*> small_arrays{NoInit, 2 * N};
     for (void*& p : small_arrays)
@@ -971,10 +1005,10 @@ void Slab_ArraysInFragmentedHeap(benchmark::State& state)
         r.release_unused_memory();
     Array<void*> large_arrays = mapped_array<void*>(num_large_arrays);
     const auto allocate_then_deallocate_large_arrays = [&] [[fm_always_inline]] () {
-        for (void*& p : large_arrays)
-            p = allocate_array(r, large_array_bytes);
-        for (void* p : large_arrays)
-            deallocate_array(r, p, large_array_bytes);
+        for (u32 i = 0; i < num_large_arrays; i++)
+            large_arrays[i] = allocate_array(r, large_array_bytes(i));
+        for (u32 i = 0; i < num_large_arrays; i++)
+            deallocate_array(r, large_arrays[i], large_array_bytes(i));
         if constexpr (has_arena<Resource>)
             fm_assert(r.arena().net_bytes_freed_since_decommitting == 0);
     };
@@ -1137,15 +1171,21 @@ template<typename Resource>
 void register_arrays_in_fragmented_heap_cases(const std::string& name)
 {
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0",
-                                 &Slab_ArraysInFragmentedHeap<Resource, 0>)
+                                 &Slab_ArraysInFragmentedHeap<Resource, 0, false>)
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0/sizes:mixed",
+                                 &Slab_ArraysInFragmentedHeap<Resource, 0, true>)
         ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:2000",
-                                 &Slab_ArraysInFragmentedHeap<Resource, 2000>)
+                                 &Slab_ArraysInFragmentedHeap<Resource, 2000, false>)
+        ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:2000/sizes:mixed",
+                                 &Slab_ArraysInFragmentedHeap<Resource, 2000, true>)
         ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
     // 40000 arrays of 40 KiB fill a 32-bit arena.
     if constexpr (sizeof(void*) > 4)
         benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:20000",
-                                     &Slab_ArraysInFragmentedHeap<Resource, 20000>)
+                                     &Slab_ArraysInFragmentedHeap<Resource, 20000, false>)
             ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
 }
 
