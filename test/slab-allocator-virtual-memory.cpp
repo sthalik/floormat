@@ -1267,6 +1267,44 @@ void test_decommit_pass_from_high_to_low_watermark()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_merged_extent_counting_only_committed_bytes;
+
+template<slab::thread_model Model>
+void test_merged_extent_counting_only_committed_bytes()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
+                                      .max_array_extent_bytes = 32 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .uncoalesced_byte_coalesce_threshold = 1 << 20};
+    using R = slab::memory_resource<tag_merged_extent_counting_only_committed_bytes, tunables>;
+    constexpr u32 decommitted_bytes = 4 << 20, freed_bytes = 1 << 20, live_bytes = 1 << 20;
+    constexpr u32 unit = slab::detail::arena::bytes_per_pagemap_entry;
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    char* const decommitted = static_cast<char*>(r.template allocate_array<16>(decommitted_bytes));
+    char* const freed = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+    char* const live = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    r.template deallocate_array<16>(decommitted, decommitted_bytes);
+    r.release_unused_memory();
+    fm_assert(arena.decommittable_free_extent_bytes == 0);
+    // The next allocation merges freed with the decommitted extent, and is too large to take from it.
+    r.template deallocate_array<16>(freed, freed_bytes);
+    char* const large = static_cast<char*>(r.template allocate_array<16>(8 << 20));
+    fm_assert(arena.num_uncoalesced_array_extents == 0);
+    // Only freed's extent and the decommitted extent's last unit count as committed.
+    fm_assert(arena.decommittable_free_extent_bytes > freed_bytes &&
+              arena.decommittable_free_extent_bytes <= freed_bytes + 3 * unit);
+    char* const split = static_cast<char*>(r.template allocate_array<16>(2 << 20));
+    fm_assert(split == decommitted);
+    fm_assert(arena.decommittable_free_extent_bytes > freed_bytes &&
+              arena.decommittable_free_extent_bytes <= freed_bytes + 3 * unit);
+    r.template deallocate_array<16>(split, 2 << 20);
+    r.template deallocate_array<16>(large, 8 << 20);
+    r.template deallocate_array<16>(live, live_bytes);
+    fm_assert(arena.num_allocated_array_extents == 0);
+}
+
 struct tag_reused_older_free_extents_not_postponing_decommitting;
 
 template<slab::thread_model Model>
@@ -1618,6 +1656,8 @@ void run_slab_allocator_virtual_memory_tests()
     test_automatic_decommitting<multi_threaded, slab::decommit_policy::freed_byte_threshold, false>();
     test_decommit_pass_from_high_to_low_watermark<single_threaded>();
     test_decommit_pass_from_high_to_low_watermark<multi_threaded>();
+    test_merged_extent_counting_only_committed_bytes<single_threaded>();
+    test_merged_extent_counting_only_committed_bytes<multi_threaded>();
     test_decommit_delay_in_passes<single_threaded, 0>();
     test_decommit_delay_in_passes<single_threaded, 3>();
     test_decommit_delay_in_passes<multi_threaded, 3>();

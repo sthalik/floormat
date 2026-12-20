@@ -471,6 +471,7 @@ public:
                   Tunables.max_array_extent_bytes <= Tunables.arena_reservation_bytes);
     static_assert(Tunables.bytes_until_superpages == slab::tunables::no_superpages ||
                   Tunables.bytes_until_superpages % (64 << 10) == 0);
+    static_assert(Tunables.decommit_delay_in_passes <= detail::arena::max_decommit_delay_in_passes);
     static_assert(detail::is_slab_allocator_inl_included<Tag>::value,
                   "include compat/slab-allocator.inl before instantiating slab::memory_resource");
 
