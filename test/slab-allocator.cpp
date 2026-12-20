@@ -10,16 +10,10 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_array_extent_freed_twice;
-struct tag_buffer_freed_twice;
-struct tag_buffer_freed_again_after_merge;
-struct tag_buffer_freed_into_given_back_slab;
-struct tag_large_buffer_freed_inside_arena;
-
 template<slab::thread_model Model>
 void test_array_extent_freed_twice()
 {
-    using R = slab::memory_resource<tag_array_extent_freed_twice, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     void* const p = r.template allocate_array<16>(65536);
     r.template deallocate_array<16>(p, 65536);
@@ -29,7 +23,7 @@ void test_array_extent_freed_twice()
 template<slab::thread_model Model>
 void test_buffer_freed_twice()
 {
-    using R = slab::memory_resource<tag_buffer_freed_twice, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     void* const p = r.template allocate<16, 16>();
     [[maybe_unused]] void* const q = r.template allocate<16, 16>();
@@ -44,7 +38,7 @@ void test_buffer_freed_twice()
 template<u32 Size>
 void test_buffer_freed_again_after_merge()
 {
-    using R = slab::memory_resource<tag_buffer_freed_again_after_merge, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     // Each size takes its own branch of merge_deallocated_bits().
     static_assert(R::template pool_constants<16, 16>.num_bitmap_words_per_slab > 1);
     static_assert(R::template pool_constants<1024, 16>.num_bitmap_words_per_slab == 1);
@@ -65,7 +59,7 @@ void test_buffer_freed_into_given_back_slab()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = true};
-    using R = slab::memory_resource<tag_buffer_freed_into_given_back_slab, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_buffers_per_slab = R::pool_constants<16, 16>.num_buffers_per_slab;
     static_assert(R::pool_constants<16, 16>.num_buffers_in_first_slab == num_buffers_per_slab);
     // Never destroyed, since destroy_pool() aborts on the 32-byte pool's buffer when deallocate() misses the
@@ -90,7 +84,7 @@ void test_large_buffer_freed_inside_arena()
     constexpr slab::tunables tunables{.max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_large_buffer_freed_inside_arena, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 bytes = 2 << 20;
     // Never destroyed, since its destructor would touch the reservation that the wrong free released.
     static never_destroyed<R> resource;
