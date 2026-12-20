@@ -51,6 +51,9 @@ struct tunables
     // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
     // It skips extents freed since then, which stay committed until it next decommits.
     usize freed_byte_decommit_threshold = 64 << 20;
+    // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
+    // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
+    usize uncoalesced_byte_coalesce_threshold = 64 << 20;
     // Free extents smaller than this stay committed until release_unused_memory().
     // With the default max_slab_bytes, every slab holds at least 32 KiB.
     u32 min_decommitted_extent_bytes = 32 << 10;
@@ -127,6 +130,7 @@ struct arena
     u64* large_page_superpage_bitmap = nullptr;
 #endif
     usize arena_reservation_bytes, freed_byte_decommit_threshold, emptied_slab_byte_reclaim_threshold;
+    usize uncoalesced_byte_coalesce_threshold;
     u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
@@ -190,6 +194,7 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     arena_reservation_bytes{tunables.arena_reservation_bytes},
     freed_byte_decommit_threshold{tunables.freed_byte_decommit_threshold},
     emptied_slab_byte_reclaim_threshold{tunables.emptied_slab_byte_reclaim_threshold},
+    uncoalesced_byte_coalesce_threshold{tunables.uncoalesced_byte_coalesce_threshold},
     min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
     thread_model{tunables.thread_model},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},

@@ -34,6 +34,7 @@ struct tag_slabs_of_pool_that_stopped_allocating_reused;
 struct tag_slabs_of_pool_that_stopped_allocating_given_back;
 struct tag_one_array_per_size_class_reusing_one_slab;
 struct tag_uncoalesced_array_extents_fitting_behind_list_head;
+struct tag_uncoalesced_byte_coalesce_threshold;
 struct tag_emptied_slabs_reused_by_arrays;
 struct tag_emptied_slab_byte_reclaim_threshold;
 struct tag_kept_slab_emptied_again_after_reclaiming;
@@ -688,6 +689,33 @@ void test_uncoalesced_array_extents_fitting_behind_list_head()
     }
 }
 
+void test_uncoalesced_byte_coalesce_threshold()
+{
+    constexpr u32 bytes = 1 << 20;
+    constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::slabs,
+                                     .freed_byte_decommit_threshold = slab::tunables::no_automatic_decommitting,
+                                     .uncoalesced_byte_coalesce_threshold = 4 * bytes};
+    using R = slab::memory_resource<tag_uncoalesced_byte_coalesce_threshold, tunables>;
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    slab::std_allocator<char, R> a{&r};
+    char* p[5];
+    for (char*& x : p)
+        x = a.allocate(bytes);
+    for (u32 i = 0; i < 3; i++)
+        a.deallocate(p[i], bytes);
+    char* q = a.allocate(bytes);
+    fm_assert(arena.num_uncoalesced_array_extents == 2);
+    a.deallocate(q, bytes);
+    a.deallocate(p[3], bytes);
+    q = a.allocate(bytes);
+    fm_assert(arena.num_uncoalesced_array_extents == 0);
+    write_pattern(q, bytes, 1);
+    fm_assert(has_pattern(q, bytes, 1));
+    a.deallocate(q, bytes);
+    a.deallocate(p[4], bytes);
+}
+
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_slabs_of_pool_that_stopped_allocating_reused()
 {
@@ -926,6 +954,7 @@ void run_slab_allocator_extent_tests()
     test_free_extent_ending_at_bump_offset_extended<single_threaded>();
     test_free_extent_ending_at_bump_offset_extended<multi_threaded>();
     test_uncoalesced_array_extents_fitting_behind_list_head();
+    test_uncoalesced_byte_coalesce_threshold();
     test_slabs_of_pool_that_stopped_allocating_reused<single_threaded, false>();
     test_slabs_of_pool_that_stopped_allocating_reused<single_threaded, true>();
     test_slabs_of_pool_that_stopped_allocating_reused<multi_threaded, false>();
