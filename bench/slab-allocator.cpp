@@ -94,9 +94,6 @@ template<slab::thread_model ThreadModel>
 using slab_resource_without_superpages = slab::memory_resource<void, slab::tunables{
     .bytes_until_superpages = slab::tunables::no_superpages, .thread_model = ThreadModel,
     .buffer_source = slab::buffer_source::slabs}>;
-using slab_resource_with_thread_owned_slabs = slab::memory_resource<void, slab::tunables{
-    .thread_model = slab::thread_model::multi_threaded, .buffer_source = slab::buffer_source::slabs,
-    .has_thread_owned_slabs = true}>;
 
 constexpr slab::tunables with_arrays_mapped_above_largest_slab(slab::thread_model thread_model)
 {
@@ -1337,15 +1334,9 @@ void register_large_heap_cases(const std::string& name)
         "multi_threaded/decommit_policy:freed_byte_threshold/decommit_delay_in_passes:1");
     register_contended_cases<new_delete_resource>("new_delete");
     register_contended_cases<slab_resource<multi_threaded>>("multi_threaded");
-    register_contended_cases<slab_resource_with_thread_owned_slabs>("multi_threaded/thread_owned_slabs");
     register_replacement_cases<new_delete_resource>("new_delete");
     register_replacement_cases<slab_resource<single_threaded>>("single_threaded");
     register_replacement_cases<slab_resource<multi_threaded>>("multi_threaded");
-    register_cases_with_n<slab_resource_with_thread_owned_slabs, 4096>("multi_threaded/thread_owned_slabs");
-    register_replacement_cases_with_n<slab_resource_with_thread_owned_slabs, 4096>(
-        "multi_threaded/thread_owned_slabs");
-    register_replacement_cases_with_n<slab_resource_with_thread_owned_slabs, 65536>(
-        "multi_threaded/thread_owned_slabs");
     register_merge_cases<slab_resource<single_threaded>>("single_threaded");
     register_merge_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_cases_with_n<slab_resource_without_superpages<single_threaded>, 262144>(
