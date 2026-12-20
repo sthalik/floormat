@@ -578,10 +578,24 @@ void return_owned_slab_to_pool(pool<thread_model::multi_threaded>& pool, owned_s
     unlock_pool(pool.s);
 }
 
-// The calling thread owns slab, and buffer i of it is allocated.
 template<u32 NumWords>
-void deallocate_buffer_in_owned_slab(pool<thread_model::multi_threaded>& pool, owned_slab_state& o, u32 slab,
-                                     u32 i)
+void set_slab_of_last_deallocation(pool<thread_model::multi_threaded>& pool, owned_slab_state& o, u32 slab)
+{
+    if (pool.P.is_slab_of_last_deallocation_cached)
+    {
+        const auto* const F = static_cast<const slab_free_bitmap<NumWords>*>(pool.s.free_bitmaps);
+        o.record_of_last_deallocation = &ownership_records<NumWords>(pool.s)[slab];
+        o.first_buffer_address_of_last_deallocation = pool.s.arena_base + (usize)F[slab].first_buffer_offset * 16;
+        o.slab_of_last_deallocation = slab;
+        o.slab_bytes_of_last_deallocation = slab ? pool.P.slab_bytes : pool.P.first_slab_bytes;
+    }
+}
+
+// The calling thread owns slab, and buffer i of it is allocated. Returns false when slab, emptied and not the
+// current slab, went back to the pool.
+template<u32 NumWords>
+[[fm_always_inline]] bool deallocate_buffer_in_owned_slab(pool<thread_model::multi_threaded>& pool,
+                                                          owned_slab_state& o, u32 slab, u32 i)
 {
     const pool_constants& P = pool.P;
     auto* const R = ownership_records<NumWords>(pool.s);
@@ -601,15 +615,10 @@ void deallocate_buffer_in_owned_slab(pool<thread_model::multi_threaded>& pool, o
     {
         remove_from_owned_slab_list(R, o, slab);
         return_owned_slab_to_pool<NumWords>(pool, o, slab);
+        return false;
     }
-    else if (P.is_slab_of_last_deallocation_cached)
-    {
-        const auto* const F = static_cast<const slab_free_bitmap<NumWords>*>(pool.s.free_bitmaps);
-        o.record_of_last_deallocation = &R[slab];
-        o.first_buffer_address_of_last_deallocation = pool.s.arena_base + (usize)F[slab].first_buffer_offset * 16;
-        o.slab_of_last_deallocation = slab;
-        o.slab_bytes_of_last_deallocation = slab ? P.slab_bytes : P.first_slab_bytes;
-    }
+    else
+        return true;
 }
 
 // Keeps slab, whose owner word the calling thread changed from no_owner to its id, unless it is full or empty.
@@ -696,14 +705,20 @@ void deallocate_buffer_in_slab(pool<thread_model::multi_threaded>& pool, thread_
     const u32 id = bin ? current_thread_cache.slab_owner_id : no_owner;
     for (u32 owner = atomic_load(&R[slab].owner, memory_order::acquire); ; )
         if (bin && (owner & ~has_remote_deallocations_bit) == id)
-            return deallocate_buffer_in_owned_slab<NumWords>(pool, bin->owned_slabs, slab, i);
+        {
+            if (deallocate_buffer_in_owned_slab<NumWords>(pool, bin->owned_slabs, slab, i))
+                set_slab_of_last_deallocation<NumWords>(pool, bin->owned_slabs, slab);
+            return;
+        }
         else if (owner == no_owner && bin)
         {
             if (atomic_compare_exchange(&R[slab].owner, owner, id, memory_order::acq_rel))
             {
                 collect_remote_deallocations<NumWords>(R[slab].remote_deallocations, R[slab].free_bitmap);
                 add_to_owned_slab_list(R, bin->owned_slabs, slab);
-                return deallocate_buffer_in_owned_slab<NumWords>(pool, bin->owned_slabs, slab, i);
+                if (deallocate_buffer_in_owned_slab<NumWords>(pool, bin->owned_slabs, slab, i))
+                    set_slab_of_last_deallocation<NumWords>(pool, bin->owned_slabs, slab);
+                return;
             }
         }
         else if (owner == no_owner)
@@ -789,6 +804,21 @@ template<u32 NumWords>
         poison_memory_region(p, pool.P.buffer_bytes);
         deallocate_buffer_in_slab<NumWords>(pool, bin, k, i);
     }
+}
+
+// Frees p, a buffer leaving bin, into its slab. It skips testing the slab of the last deallocation, which
+// mispredicts on buffers freed in random order.
+template<u32 NumWords>
+[[fm_always_inline]] void deallocate_buffer_from_thread_cache_bin(pool<thread_model::multi_threaded>& pool,
+                                                                  thread_cache_bin& bin, u32 slab_owner_id,
+                                                                  void* p)
+{
+    const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, p);
+    const u32 owner = atomic_load(&ownership_records<NumWords>(pool.s)[k].owner, memory_order::acquire);
+    if ((owner & ~has_remote_deallocations_bit) == slab_owner_id) [[likely]]
+        deallocate_buffer_in_owned_slab<NumWords>(pool, bin.owned_slabs, k, i);
+    else
+        deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
 }
 
 template<u32 NumWords>
@@ -1086,9 +1116,9 @@ void push_to_thread_cache_bin_with_thread_owned_slabs_slowpath(pool<thread_model
         {
             if (bin->num_buffers == bin->capacity)
             {
-                const u32 num_freed = bin->capacity / 2;
+                const u32 num_freed = bin->capacity / 2, id = current_thread_cache.slab_owner_id;
                 for (u32 i = 0; i < num_freed; i++)
-                    deallocate_buffer_with_thread_owned_slabs<N>(pool, bin, bin->buffers[i]);
+                    deallocate_buffer_from_thread_cache_bin<N>(pool, *bin, id, bin->buffers[i]);
                 for (u32 i = num_freed; i < bin->capacity; i++)
                     bin->buffers[i - num_freed] = bin->buffers[i];
                 bin->num_buffers -= num_freed;
@@ -1104,8 +1134,9 @@ void free_buffers_of_thread_cache_bin_with_thread_owned_slabs(pool<thread_model:
 {
     if (bin.num_buffers)
         call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
+            const u32 id = current_thread_cache.slab_owner_id;
             for (u32 i = 0; i < bin.num_buffers; i++)
-                deallocate_buffer_with_thread_owned_slabs<decltype(num_words)::value>(pool, &bin, bin.buffers[i]);
+                deallocate_buffer_from_thread_cache_bin<decltype(num_words)::value>(pool, bin, id, bin.buffers[i]);
         });
     bin.num_buffers = 0;
 }
