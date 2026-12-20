@@ -30,7 +30,7 @@ constexpr slab::tunables json_tunables_without_pool_per_type = {.buffer_source =
                                                                .has_pool_per_type = false};
 
 template<slab::tunables Tunables>
-constinit never_destroyed<slab::memory_resource<json_tag, Tunables>> json_slab_resource;
+constinit never_destroyed<slab::memory_resource<void, Tunables>> json_slab_resource;
 
 using std_json = nlohmann::json;
 

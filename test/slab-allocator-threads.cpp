@@ -19,56 +19,8 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_repeated_deallocation;
-struct tag_batches_after_deallocation;
-struct tag_merge_over_summary_words;
-struct tag_merge_over_shared_words;
-struct tag_lock_free_poisoning;
-struct tag_live_bytes_with_deallocating_threads;
-struct tag_one_allocating_thread;
-struct tag_multi_threaded;
-struct tag_thread_cache_buffers_freed_at_thread_exit;
-struct tag_thread_cache_buffers_freed_at_resource_destruction;
-struct tag_deallocating_while_allocating;
-struct tag_guard_pages_with_deallocating_threads;
-struct tag_slab_given_back_in_merge;
-struct tag_slabs_emptied_while_pool_locked;
-struct tag_kept_slab_and_other_slab_emptied_at_once;
-struct tag_kept_slab_emptied_again_given_back;
-struct tag_kept_slab_emptied_after_empty_slab_check;
-struct tag_emptied_slab_bytes_with_deallocating_threads;
-struct tag_array_extents_freed_by_other_thread;
-struct tag_pools_per_type_created_by_threads;
-struct tag_array_freed_during_give_back;
-struct tag_arrays_freed_and_allocated_during_decommit;
-struct tag_adjacent_extents_decommitted_concurrently;
-struct tag_unused_memory_released_during_automatic_decommitting;
-struct tag_slabs_given_back_decommitted_with_pool_unlocked;
-struct tag_slab_emptied_after_give_back;
-struct tag_unused_new_slab_reclaimed;
-struct tag_two_threads_allocating_at_once;
-struct tag_concurrent_reclamation;
-struct tag_array_extent_sizes;
-struct tag_fitting_free_extents_at_capacity;
-struct tag_committed_slab_count_during_creation;
-struct tag_full_reservation_reclaiming_slab_of_locked_pool;
-struct tag_full_reservation_taking_extent_freed_while_arena_locked;
-struct tag_decommit_pass_started_by_extents_freed_while_recommitting;
-struct tag_free_into_slab_with_unfinished_free;
-struct tag_free_into_slab_with_unfinished_push;
-struct tag_full_reservation_reclaiming_slab_with_unfinished_push;
-struct tag_slab_emptied_with_unfinished_push;
-struct tag_slab_emptied_while_locked_with_unfinished_push;
-struct tag_large_array_deallocated_during_first_slab_creation;
-struct tag_concurrent_maintenance;
-struct tag_threads_creating_slabs_past_bytes_until_superpages;
-struct tag_operator_new_large_buffers;
-
 template<u32 I> struct distinct_16_byte_object { u64 words[2]; };
 template<u32 I> struct sparse_pool_object { u64 words[2]; };
-struct tag_sparse_pool_pointers;
-struct tag_first_slab;
-struct tag_32_bit_arena;
 
 template<slab::thread_model Model, u32 Size, u32 Align = 1, bool IsEmptySlabGivenBack = true, bool IsArray = false>
 void test_first_slab()
@@ -78,7 +30,7 @@ void test_first_slab()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = IsEmptySlabGivenBack};
-    using R = slab::memory_resource<tag_first_slab, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr auto P = R::template pool_constants<Size, Align>;
     constexpr u32 n = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab + 17;
     R r;
@@ -163,7 +115,7 @@ void test_32_bit_arena_capacity()
     {
         constexpr slab::tunables settings{.bytes_until_superpages = slab::tunables::no_superpages,
                                           .buffer_source = slab::buffer_source::slabs};
-        using R = slab::memory_resource<tag_32_bit_arena, settings>;
+        using R = slab::memory_resource<void, settings>;
         static_assert(settings.arena_reservation_bytes >= 128 << 20);
         R r;
         char* p[35];
@@ -186,7 +138,7 @@ using Deque = ChaseLevDeque<stamped_buffer>;
 
 void test_repeated_deallocation()
 {
-    using R = slab::memory_resource<tag_repeated_deallocation, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     for (u32 i = 0; i < 2000; i++)
@@ -202,7 +154,7 @@ void test_repeated_deallocation()
 template<slab::thread_model Model>
 void test_batches_after_deallocation()
 {
-    using R = slab::memory_resource<tag_batches_after_deallocation, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     stamped_buffer* p[131];
@@ -224,7 +176,7 @@ void test_batches_after_deallocation()
 
 void test_merge_over_summary_words()
 {
-    using R = slab::memory_resource<tag_merge_over_summary_words, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<test_object<16>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 4096, n = 9 * num_buffers_per_slab;
@@ -274,7 +226,7 @@ bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
 void test_merge_over_shared_words()
 {
     using T = u32_array<1793>;
-    using R = slab::memory_resource<tag_merge_over_shared_words, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<T, R> a{&r};
     constexpr u32 buffer_bytes = 7184, num_buffers_per_slab = 9, slab_bytes = 64656, num_slabs = 17;
@@ -331,7 +283,7 @@ void test_merge_over_shared_words()
 void test_lock_free_poisoning()
 {
 #if fm_ASAN
-    using R = slab::memory_resource<tag_lock_free_poisoning, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<test_object<64>, R> a{&r};
     char* const p = allocate_bytes(a);
@@ -345,7 +297,7 @@ void test_lock_free_poisoning()
 
 void test_live_bytes_with_deallocating_threads()
 {
-    using R = slab::memory_resource<tag_live_bytes_with_deallocating_threads, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_12_byte_buffer, R> a{&r};
     constexpr u32 num_threads = 4, num_rounds = 800, num_buffers_per_round = 24;
@@ -371,7 +323,7 @@ void test_live_bytes_with_deallocating_threads()
 
 void test_one_allocating_thread()
 {
-    using R = slab::memory_resource<tag_one_allocating_thread, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     constexpr u32 num_buffers = 40000, num_deallocating_threads = 3, max_buffers_out = 256;
@@ -505,8 +457,7 @@ constexpr slab::tunables with_thread_cache(slab::tunables tunables)
 
 void test_thread_cache_buffers_freed_at_thread_exit()
 {
-    using R = slab::memory_resource<tag_thread_cache_buffers_freed_at_thread_exit,
-                                    with_thread_cache(without_guard_pages(multi_threaded))>;
+    using R = slab::memory_resource<void, with_thread_cache(without_guard_pages(multi_threaded))>;
     R r;
     run_threads<2>([&](u32 i) {
         // volatile keeps the size from constant folding, so allocate_array() goes through allocate_array_buffer.
@@ -528,8 +479,7 @@ void test_thread_cache_buffers_freed_at_thread_exit()
 
 void test_thread_cache_buffers_freed_at_resource_destruction()
 {
-    using R = slab::memory_resource<tag_thread_cache_buffers_freed_at_resource_destruction,
-                                    with_thread_cache(without_guard_pages(multi_threaded))>;
+    using R = slab::memory_resource<void, with_thread_cache(without_guard_pages(multi_threaded))>;
     auto* const r = new R;
     std::latch is_buffer_cached{1}, is_resource_destroyed{1};
     std::thread t{[&] {
@@ -558,8 +508,7 @@ constexpr slab::tunables with_8_kib_slabs(slab::thread_model thread_model, bool 
 template<slab::thread_model Model, bool IsEmptySlabGivenBack>
 void test_deallocating_while_allocating()
 {
-    using R = slab::memory_resource<tag_deallocating_while_allocating,
-                                    with_8_kib_slabs(Model, IsEmptySlabGivenBack)>;
+    using R = slab::memory_resource<void, with_8_kib_slabs(Model, IsEmptySlabGivenBack)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     constexpr u32 num_deallocating_threads = 3, num_buffers_per_thread = 4096;
@@ -602,7 +551,7 @@ void test_guard_pages_with_deallocating_threads()
     constexpr u32 num_threads = 4, num_buffers = 1024;
     constexpr slab::tunables tunables{.thread_model = multi_threaded,
                                      .buffer_source = slab::buffer_source::guard_pages};
-    using R = slab::memory_resource<tag_guard_pages_with_deallocating_threads, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     R r;
     char* p[num_buffers];
     for (u32 i = 0; i < num_buffers; i++)
@@ -617,7 +566,7 @@ void test_guard_pages_with_deallocating_threads()
 template<slab::thread_model Model>
 void test_slab_given_back_in_merge()
 {
-    using R = slab::memory_resource<tag_slab_given_back_in_merge, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<test_object<48>, R> b{&r};
@@ -643,7 +592,7 @@ void test_slab_given_back_in_merge()
 
 void test_slabs_emptied_while_pool_locked()
 {
-    using R = slab::memory_resource<tag_slabs_emptied_while_pool_locked, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     constexpr auto& P = R::template pool_constants<1024, 1>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
@@ -671,7 +620,7 @@ void test_kept_slab_and_other_slab_emptied_at_once()
 {
     constexpr slab::tunables settings{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_kept_slab_and_other_slab_emptied_at_once, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr auto& P = R::template pool_constants<1024, 1>;
     static_assert(P.num_buffers_in_first_slab == P.num_buffers_per_slab);
     constexpr u32 n = P.num_buffers_per_slab;
@@ -713,7 +662,7 @@ void test_kept_slab_emptied_again_given_back()
 {
     constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
                                       .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_kept_slab_emptied_again_given_back, settings>;
+    using R = slab::memory_resource<void, settings>;
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
     r.deallocate<16, 16>(r.allocate<16, 16>());
@@ -729,7 +678,7 @@ void test_kept_slab_emptied_after_empty_slab_check()
 {
     constexpr slab::tunables settings{.thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
                                       .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_kept_slab_emptied_after_empty_slab_check, settings>;
+    using R = slab::memory_resource<void, settings>;
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
     void* const p = r.allocate<16, 16>();
@@ -749,7 +698,7 @@ void test_emptied_slab_bytes_with_deallocating_threads()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = IsEmptySlabGivenBack};
-    using R = slab::memory_resource<tag_emptied_slab_bytes_with_deallocating_threads, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr u32 num_threads = 4, num_pools = 4, num_slabs_per_pool = 9, num_slabs_emptied_first = 7;
     constexpr u32 slab_bytes = 65536;
     static_assert(num_pools * num_slabs_emptied_first * slab_bytes <=
@@ -835,7 +784,7 @@ void test_array_extent_sizes()
     constexpr slab::tunables settings{.arena_reservation_bytes = usize{128} << 20, .max_slab_bytes = 8192,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_array_extent_sizes, settings>;
+    using R = slab::memory_resource<void, settings>;
     R r;
     constexpr u32 sizes[] = {8193, 12289, 16387, 32769, 65539, (16 << 20) - 1, 16 << 20,
                             (16 << 20) + 1, 32 << 20};
@@ -869,7 +818,7 @@ void test_array_extent_sizes()
 template<slab::thread_model Model>
 void test_array_extents_freed_by_other_thread()
 {
-    using R = slab::memory_resource<tag_array_extents_freed_by_other_thread, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     slab::std_allocator<char, R> a{&r};
     constexpr u32 n = 512, bytes = 65536;
@@ -946,7 +895,7 @@ void test_committed_slab_count_during_creation()
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
                                       .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_committed_slab_count_during_creation, settings>;
+    using R = slab::memory_resource<void, settings>;
     R r;
     void* p = r.allocate<16, 16>();
     r.deallocate<16, 16>(p);
@@ -997,7 +946,7 @@ double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::millisec
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_full_reservation_reclaiming_slab_of_locked_pool, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr auto& P = R::template pool_constants<16, 16>;
     R r;
     r.deallocate<16, 16>(r.allocate<16, 16>());
@@ -1073,7 +1022,7 @@ void test_full_reservation_taking_extent_freed_while_arena_locked()
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_full_reservation_taking_extent_freed_while_arena_locked, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr u32 bytes = 3 << 18;
     static_assert(bytes + array_freed_while_arena_locked_bytes > settings.arena_reservation_bytes);
     R r;
@@ -1095,7 +1044,7 @@ void test_decommit_pass_started_by_extents_freed_while_recommitting()
                                       .decommit_policy = slab::decommit_policy::freed_byte_threshold,
                                       .freed_byte_decommit_threshold = bytes,
                                       .decommit_delay_in_passes = 1};
-    using R = slab::memory_resource<tag_decommit_pass_started_by_extents_freed_while_recommitting, settings>;
+    using R = slab::memory_resource<void, settings>;
     R r;
     auto& arena = const_cast<slab::detail::arena&>(r.arena());
     void* const decommitted = r.allocate_array<16>(bytes);
@@ -1144,7 +1093,7 @@ void free_calling_before_listing_slab_0(slab::detail::pool_state<multi_threaded>
 // Another thread's free of p[0] has set its bit and not yet counted, when p[1]'s free sees a nonzero word.
 void test_free_into_slab_with_unfinished_free()
 {
-    using R = slab::memory_resource<tag_free_into_slab_with_unfinished_free, one_slab_tunables>;
+    using R = slab::memory_resource<void, one_slab_tunables>;
     constexpr u32 bytes = 512 << 10;
     constexpr auto& P = R::template pool_constants<bytes, 16>;
     static_assert(P.max_slabs == 1 && P.num_buffers_in_first_slab == 2);
@@ -1166,7 +1115,7 @@ void test_free_into_slab_with_unfinished_free()
 // A free of p[0] has set needs_merge and not yet listed the slab, when p[1]'s free finds it set.
 void test_free_into_slab_with_unfinished_push()
 {
-    using R = slab::memory_resource<tag_free_into_slab_with_unfinished_push, one_slab_tunables>;
+    using R = slab::memory_resource<void, one_slab_tunables>;
     constexpr u32 bytes = 512 << 10;
     R r;
     char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
@@ -1184,7 +1133,7 @@ void test_free_into_slab_with_unfinished_push()
 // used up.
 void test_full_reservation_reclaiming_slab_with_unfinished_push()
 {
-    using R = slab::memory_resource<tag_full_reservation_reclaiming_slab_with_unfinished_push, one_slab_tunables>;
+    using R = slab::memory_resource<void, one_slab_tunables>;
     constexpr u32 bytes = 512 << 10;
     R r;
     char* const p[2] = {static_cast<char*>(r.allocate<bytes, 16>()), static_cast<char*>(r.allocate<bytes, 16>())};
@@ -1220,7 +1169,7 @@ slab::detail::pool_state<multi_threaded>& allocate_slabs_with_kept_slab_1(R& r, 
 // p[1]'s free empties slab 0 while p[0]'s free has set needs_merge and not yet listed the slab.
 void test_slab_emptied_with_unfinished_push()
 {
-    using R = slab::memory_resource<tag_slab_emptied_with_unfinished_push, two_buffer_slab_tunables>;
+    using R = slab::memory_resource<void, two_buffer_slab_tunables>;
     constexpr u32 bytes = 4096;
     R r;
     char* p[4];
@@ -1233,7 +1182,7 @@ void test_slab_emptied_with_unfinished_push()
 // As above, under the pool's lock. The thread holding it merges before p[0]'s free lists the slab.
 void test_slab_emptied_while_locked_with_unfinished_push()
 {
-    using R = slab::memory_resource<tag_slab_emptied_while_locked_with_unfinished_push, two_buffer_slab_tunables>;
+    using R = slab::memory_resource<void, two_buffer_slab_tunables>;
     constexpr u32 bytes = 4096;
     constexpr auto& P = R::template pool_constants<bytes, 16>;
     R r;
@@ -1266,7 +1215,7 @@ void test_array_freed_during_give_back()
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_array_freed_during_give_back, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 bytes = array_freed_during_give_back_bytes;
     R r;
     void* const object = r.template allocate<64, 8>();
@@ -1321,7 +1270,7 @@ void test_arrays_freed_and_allocated_during_decommit()
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_arrays_freed_and_allocated_during_decommit, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr u32 bytes = array_bytes_during_decommit;
     R r;
     char** const a = arrays_during_decommit;
@@ -1371,7 +1320,7 @@ void test_adjacent_extents_decommitted_concurrently()
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_adjacent_extents_decommitted_concurrently, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr u32 bytes = array_bytes_during_decommit;
     R r;
     char* const p = static_cast<char*>(r.allocate_array<16>(bytes));
@@ -1418,7 +1367,7 @@ void test_unused_memory_released_during_automatic_decommitting()
                                       .freed_byte_decommit_threshold = 1 << 20,
                                       .decommit_delay_in_passes = 1,
                                       .is_free_extent_decommitted_lazily = true};
-    using R = slab::memory_resource<tag_unused_memory_released_during_automatic_decommitting, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr u32 bytes = 2 << 20;
     R r;
     void* arrays[4];
@@ -1461,7 +1410,7 @@ void test_slabs_given_back_decommitted_with_pool_unlocked()
                                       .decommit_policy = slab::decommit_policy::freed_byte_threshold,
                                       .freed_byte_decommit_threshold = 1 << 20,
                                       .decommit_delay_in_passes = 1};
-    using R = slab::memory_resource<tag_slabs_given_back_decommitted_with_pool_unlocked, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_full_slabs = 40, max_buffers = 4096;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
@@ -1504,7 +1453,7 @@ void test_slab_emptied_after_give_back()
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_slab_emptied_after_give_back, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_buffers_per_slab = 64, slab_bytes = 65536;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
@@ -1528,8 +1477,6 @@ void test_slab_emptied_after_give_back()
     r.template deallocate_array<16>(v, slab_bytes);
 }
 
-struct tag_threads_creating_and_reclaiming_slabs;
-
 void* buffer_freed_during_slab_creation = nullptr;
 
 template<typename R, u32 Size>
@@ -1549,7 +1496,7 @@ void test_unused_new_slab_reclaimed()
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = IsEmptySlabGivenBack,
                                       .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_unused_new_slab_reclaimed, settings>;
+    using R = slab::memory_resource<void, settings>;
     R r;
     constexpr u32 num_buffers = R::template pool_constants<Size, 1>.num_buffers_in_first_slab;
     char* p[num_buffers];
@@ -1582,7 +1529,7 @@ void test_threads_creating_and_reclaiming_slabs()
     constexpr slab::tunables tunables{.arena_reservation_bytes = 128 << 20,
                                       .max_array_extent_bytes = 32 << 20,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_threads_creating_and_reclaiming_slabs, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_allocating_threads = 4, num_buffers_per_thread = 128;
     constexpr u32 n = num_allocating_threads * num_buffers_per_thread;
     R r;
@@ -1623,7 +1570,7 @@ void test_concurrent_reclamation()
                                       .max_array_extent_bytes = 32 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_concurrent_reclamation, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_allocating_threads = 2, num_buffers_per_thread = 97, num_trimming_threads = 2;
     constexpr u32 object_bytes = 40960, small_bytes = 64, array_bytes = 65584;
     struct test_buffers
@@ -1716,7 +1663,7 @@ void test_fitting_free_extents_at_capacity()
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_fitting_free_extents_at_capacity, settings>;
+    using R = slab::memory_resource<void, settings>;
     for (u32 bytes : std::array{32800u, 65568u})
         for (bool is_deallocation_order_reversed : std::array{false, true})
         {
@@ -1780,7 +1727,7 @@ void test_fitting_free_extents_at_capacity()
 template<u32... I>
 void test_pools_per_type_created_by_threads(std::integer_sequence<u32, I...>)
 {
-    using R = slab::memory_resource<tag_pools_per_type_created_by_threads, with_pool_per_type(multi_threaded)>;
+    using R = slab::memory_resource<void, with_pool_per_type(multi_threaded)>;
     constexpr u32 num_threads = 4, num_types = sizeof...(I), num_objects_per_thread_and_type = 61;
     constexpr u32 num_objects_per_type = num_threads * num_objects_per_thread_and_type;
     R r;
@@ -1813,8 +1760,7 @@ constexpr slab::tunables with_2_mib_slab_limit(slab::thread_model model, slab::b
 const std::array<u32, 6>& sparse_pool_type_indexes()
 {
     static const std::array<u32, 6> indexes = [] {
-        using R = slab::memory_resource<tag_sparse_pool_pointers,
-                                        with_2_mib_slab_limit(single_threaded, slab::buffer_source::slabs)>;
+        using R = slab::memory_resource<void, with_2_mib_slab_limit(single_threaded, slab::buffer_source::slabs)>;
         constexpr u32 num_pool_pointers_per_page = 4096 / sizeof(uptr);
         auto assign_index = []<u32 K>() {
             using T = sparse_pool_object<K>;
@@ -1847,7 +1793,7 @@ const std::array<u32, 6>& sparse_pool_type_indexes()
 template<slab::thread_model Model, slab::buffer_source Source, u32... I>
 void test_sparse_pool_pointers(std::integer_sequence<u32, I...>)
 {
-    using R = slab::memory_resource<tag_sparse_pool_pointers, with_2_mib_slab_limit(Model, Source)>;
+    using R = slab::memory_resource<void, with_2_mib_slab_limit(Model, Source)>;
     const auto& indexes = sparse_pool_type_indexes();
     fm_assert(indexes[2] + 1 == indexes[3] && indexes[3] + 1 == indexes[4] && indexes[4] + 1 == indexes[5]);
     fm_assert((R::num_size_classes + indexes[3]) % (4096 / sizeof(uptr)) == 0);
@@ -1922,7 +1868,7 @@ void test_large_array_deallocated_during_first_slab_creation()
                                        .max_array_extent_bytes = 8192,
                                        .bytes_until_superpages = slab::tunables::no_superpages,
                                        .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_large_array_deallocated_during_first_slab_creation, settings>;
+    using R = slab::memory_resource<void, settings>;
     for (u32 round = 0; round < 127; round++)
     {
         R r;
@@ -1980,7 +1926,7 @@ void test_concurrent_maintenance()
     constexpr slab::tunables settings{.bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = IsEmptySlabGivenBack};
-    using R = slab::memory_resource<tag_concurrent_maintenance, settings>;
+    using R = slab::memory_resource<void, settings>;
     constexpr u32 n = 16384, num_deallocating_threads = 4;
     for (u32 round = 0; round < 7; round++)
     {
@@ -2028,8 +1974,7 @@ void touch_buffers_of_new_slabs(R& r, u32 num_bytes, u32 thread)
 
 void test_threads_creating_slabs_past_bytes_until_superpages()
 {
-    using R = slab::memory_resource<tag_threads_creating_slabs_past_bytes_until_superpages,
-                                   without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     constexpr u32 num_threads = 4, superpage_bytes = 2 << 20, bytes_per_thread = 8 << 20;
     for (u32 round = 0; round < 4; round++)
     {
@@ -2060,7 +2005,7 @@ void test_operator_new_large_buffers()
 {
     constexpr slab::tunables tunables{.max_slab_bytes = 8192, .max_array_extent_bytes = 65536,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::operator_new};
-    using R = slab::memory_resource<tag_operator_new_large_buffers, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     R r;
     char* const small = static_cast<char*>(r.template allocate<37, 1>());
     fm_assert((r.template num_allocated_buffers<37, 1>() == 1));
@@ -2106,7 +2051,7 @@ void test_operator_new_large_buffers()
 template<slab::thread_model Model>
 void test_two_threads_allocating_at_once()
 {
-    using R = slab::memory_resource<tag_two_threads_allocating_at_once, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     // A fixed number of allocations can all end before the other thread starts.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
@@ -2136,9 +2081,9 @@ void Test::test_slab_allocator_threads()
     test_lock_free_poisoning();
     test_live_bytes_with_deallocating_threads();
     test_one_allocating_thread();
-    test_multi_threaded<slab::memory_resource<tag_multi_threaded, without_guard_pages(multi_threaded)>>();
+    test_multi_threaded<slab::memory_resource<void, without_guard_pages(multi_threaded)>>();
     test_multi_threaded<
-        slab::memory_resource<tag_multi_threaded, with_thread_cache(without_guard_pages(multi_threaded))>>();
+        slab::memory_resource<void, with_thread_cache(without_guard_pages(multi_threaded))>>();
     test_thread_cache_buffers_freed_at_thread_exit();
     test_thread_cache_buffers_freed_at_resource_destruction();
     test_threads_creating_and_reclaiming_slabs();

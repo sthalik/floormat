@@ -11,42 +11,13 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_slab_given_back_to_pool_of_other_size;
-struct tag_freed_extent_merging_with_both_neighbours;
-struct tag_slab_index_reused_with_other_extent;
-struct tag_rest_below_4_kib_staying_inside_slab;
-struct tag_4096_aligned_pool_taking_padding_from_free_extent;
-struct tag_8192_aligned_pool_leaving_front_of_free_extent;
-struct tag_free_extents_staying_in_their_resource;
-struct tag_arrays_at_size_class_boundaries;
-struct tag_arrays_of_two_sizes_sharing_pool;
-struct tag_freed_array_extent_merging_and_serving_slab;
-struct tag_arena_counting_allocated_array_extents;
-struct tag_array_extent_reused_after_deallocation;
-struct tag_free_extent_of_more_than_4_mib;
-struct tag_2_mib_array_at_8192_alignment;
-struct tag_freed_1_mib_array_extent_reused;
-struct tag_arrays_of_each_size_class_through_std_allocator;
-struct tag_pools_taking_back_their_given_back_slabs;
-struct tag_64_byte_pool_slab_after_48_byte_pool_slab;
-struct tag_free_extent_ending_at_bump_offset_extended;
-struct tag_slabs_of_pool_that_stopped_allocating_reused;
-struct tag_slabs_of_pool_that_stopped_allocating_given_back;
-struct tag_one_array_per_size_class_reusing_one_slab;
-struct tag_uncoalesced_array_extents_fitting_behind_list_head;
-struct tag_uncoalesced_byte_coalesce_threshold;
-struct tag_emptied_slabs_reused_by_arrays;
-struct tag_emptied_slab_byte_reclaim_threshold;
-struct tag_kept_slab_emptied_again_after_reclaiming;
-struct tag_net_bytes_freed_counting_bytes_beside_array;
-
 constexpr slab::tunables with_8_kib_slabs{.arena_reservation_bytes = usize{1} << 30, .max_slab_bytes = 8192,
                                          .buffer_source = slab::buffer_source::slabs,
                                          .is_empty_slab_given_back = true};
 
 void test_slab_given_back_to_pool_of_other_size()
 {
-    using R = slab::memory_resource<tag_slab_given_back_to_pool_of_other_size, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<stamped_buffer, R> b{&r};
@@ -90,8 +61,7 @@ void test_slab_given_back_to_pool_of_other_size()
 
 void test_freed_extent_merging_with_both_neighbours()
 {
-    using R = slab::memory_resource<tag_freed_extent_merging_with_both_neighbours,
-                                   without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static_assert(R::pool_constants<40960, 1>.slab_bytes == 40960);
     static_assert(R::pool_constants<57344, 1>.slab_bytes == 57344);
     R r;
@@ -132,8 +102,7 @@ constexpr slab::tunables single_threaded_without_guard_pages(bool is_slab_of_las
 template<bool IsSlabOfLastDeallocationCached>
 void test_slab_index_reused_with_other_extent()
 {
-    using R = slab::memory_resource<tag_slab_index_reused_with_other_extent,
-                                   single_threaded_without_guard_pages(IsSlabOfLastDeallocationCached)>;
+    using R = slab::memory_resource<void, single_threaded_without_guard_pages(IsSlabOfLastDeallocationCached)>;
     R r;
     const slab::allocator<test_object<40960>, R> a{&r};
     char* p[6];
@@ -158,7 +127,7 @@ void test_slab_index_reused_with_other_extent()
 
 void test_rest_below_4_kib_staying_inside_slab()
 {
-    using R = slab::memory_resource<tag_rest_below_4_kib_staying_inside_slab, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<65536>, R> a{&r};
     const slab::allocator<test_object<48>, R> b{&r};
@@ -189,7 +158,7 @@ void test_rest_below_4_kib_staying_inside_slab()
 
 void test_pools_taking_back_their_given_back_slabs()
 {
-    using R = slab::memory_resource<tag_pools_taking_back_their_given_back_slabs, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     constexpr u32 num_buffers_per_slab_of_a = 1365, num_buffers_per_slab_of_b = 1024;
     R r;
     const slab::allocator<test_object<48>, R> a{&r};
@@ -228,8 +197,7 @@ void test_pools_taking_back_their_given_back_slabs()
 
 void test_64_byte_pool_slab_after_48_byte_pool_slab()
 {
-    using R = slab::memory_resource<tag_64_byte_pool_slab_after_48_byte_pool_slab,
-                                   without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     constexpr u32 num_buffers_per_slab_of_b = 1024;
     R r;
     const slab::allocator<test_object<48>, R> a{&r};
@@ -255,7 +223,7 @@ void test_64_byte_pool_slab_after_48_byte_pool_slab()
 
 void test_4096_aligned_pool_taking_padding_from_free_extent()
 {
-    using R = slab::memory_resource<tag_4096_aligned_pool_taking_padding_from_free_extent, with_8_kib_slabs>;
+    using R = slab::memory_resource<void, with_8_kib_slabs>;
     static_assert(R::pool_constants<4112, 1>.slab_bytes == 4112);
     static_assert(R::pool_constants<4096, 4096>.slab_bytes == 8192);
     R r;
@@ -290,7 +258,7 @@ void test_4096_aligned_pool_taking_padding_from_free_extent()
 
 void test_8192_aligned_pool_leaving_front_of_free_extent()
 {
-    using R = slab::memory_resource<tag_8192_aligned_pool_leaving_front_of_free_extent, with_8_kib_slabs>;
+    using R = slab::memory_resource<void, with_8_kib_slabs>;
     static_assert(R::pool_constants<8192, 8192>.slab_bytes == 8192);
     R r;
     const slab::allocator<test_object<4112>, R> a{&r};
@@ -319,7 +287,7 @@ void test_8192_aligned_pool_leaving_front_of_free_extent()
 
 void test_free_extents_staying_in_their_resource()
 {
-    using R = slab::memory_resource<tag_free_extents_staying_in_their_resource, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r1, r2;
     const slab::allocator<test_object<65536>, R> a1{&r1}, a2{&r2};
     const slab::allocator<test_object<48>, R> b1{&r1}, b2{&r2};
@@ -364,12 +332,12 @@ constexpr bool has_array_size_class_indexes()
 
 static_assert(has_array_size_class_indexes<default_resource, 1>());
 static_assert(has_array_size_class_indexes<default_resource, 16>());
-static_assert(has_array_size_class_indexes<slab::memory_resource<tag_size_classes, with_8_kib_slabs>, 1>());
-static_assert(has_array_size_class_indexes<slab::memory_resource<tag_size_classes, with_8_kib_slabs>, 16>());
+static_assert(has_array_size_class_indexes<slab::memory_resource<void, with_8_kib_slabs>, 1>());
+static_assert(has_array_size_class_indexes<slab::memory_resource<void, with_8_kib_slabs>, 16>());
 
 void test_arrays_at_size_class_boundaries()
 {
-    using R = slab::memory_resource<tag_arrays_at_size_class_boundaries, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static_assert(has_jemalloc_size_classes());
     static_assert(slab::detail::array_size_class_bytes(100, 64) == 128);
     static_assert(slab::detail::array_size_class_bytes(129, 4096) == 4096);
@@ -406,7 +374,7 @@ void test_arrays_at_size_class_boundaries()
 template<slab::thread_model Model>
 void test_arrays_of_each_size_class_through_std_allocator()
 {
-    using R = slab::memory_resource<tag_arrays_of_each_size_class_through_std_allocator, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     constexpr u32 num_classes = std::size(array_size_classes), n = 6;
     // Odd i takes the smallest size of class c.
     // For c = 0 that is 2, since std_allocator allocates a single char as an object.
@@ -449,7 +417,7 @@ void test_arrays_of_each_size_class_through_std_allocator()
 template<slab::tunables Tunables>
 void test_arrays_of_two_sizes_sharing_pool()
 {
-    using R = slab::memory_resource<tag_arrays_of_two_sizes_sharing_pool, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     R r;
     slab::std_allocator<char, R> a{&r};
     slab::std_allocator<u32, R> b{&r};
@@ -472,8 +440,7 @@ void test_arrays_of_two_sizes_sharing_pool()
 
 void test_freed_array_extent_merging_and_serving_slab()
 {
-    using R = slab::memory_resource<tag_freed_array_extent_merging_and_serving_slab,
-                                   without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     slab::std_allocator<char, R> a{&r};
     const slab::allocator<test_object<64>, R> b{&r};
@@ -502,7 +469,7 @@ void test_freed_array_extent_merging_and_serving_slab()
 template<slab::thread_model Model>
 void test_arena_counting_allocated_array_extents()
 {
-    using R = slab::memory_resource<tag_arena_counting_allocated_array_extents, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     slab::std_allocator<char, R> a{&r};
     const slab::allocator<test_object<64>, R> b{&r};
@@ -534,7 +501,7 @@ void test_arena_counting_allocated_array_extents()
 template<slab::thread_model Model>
 void test_array_extent_reused_after_deallocation()
 {
-    using R = slab::memory_resource<tag_array_extent_reused_after_deallocation, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     constexpr u32 bytes = 65536;
     R r;
     slab::std_allocator<char, R> a{&r};
@@ -555,7 +522,7 @@ void test_array_extent_reused_after_deallocation()
 
 void test_free_extent_of_more_than_4_mib()
 {
-    using R = slab::memory_resource<tag_free_extent_of_more_than_4_mib, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     constexpr u32 num_arrays = 80, array_bytes = 65536;
     R r;
     slab::std_allocator<char, R> a{&r};
@@ -580,7 +547,7 @@ void test_free_extent_of_more_than_4_mib()
 
 void test_2_mib_array_at_8192_alignment_from_free_extent()
 {
-    using R = slab::memory_resource<tag_2_mib_array_at_8192_alignment,
+    using R = slab::memory_resource<void,
                                    slab::tunables{.max_slab_bytes = 2 << 20,
                                                  .buffer_source = slab::buffer_source::slabs,
                                                  .is_empty_slab_given_back = true}>;
@@ -602,7 +569,7 @@ void test_2_mib_array_at_8192_alignment_from_free_extent()
 template<slab::thread_model Model>
 void test_freed_1_mib_array_extent_reused()
 {
-    using R = slab::memory_resource<tag_freed_1_mib_array_extent_reused, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     constexpr u32 bytes = 1 << 20;
     static_assert(bytes > R::tunables.max_slab_bytes);
     R r;
@@ -622,7 +589,7 @@ void test_freed_1_mib_array_extent_reused()
 template<slab::thread_model Model>
 void test_net_bytes_freed_counting_bytes_beside_array()
 {
-    using R = slab::memory_resource<tag_net_bytes_freed_counting_bytes_beside_array, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     constexpr u32 extent_bytes = 73728, bytes = extent_bytes - slab::detail::arena::bytes_per_pagemap_entry + 16;
     static_assert(bytes > R::tunables.max_slab_bytes);
     R r;
@@ -644,7 +611,7 @@ void test_net_bytes_freed_counting_bytes_beside_array()
 template<slab::thread_model Model>
 void test_free_extent_ending_at_bump_offset_extended()
 {
-    using R = slab::memory_resource<tag_free_extent_ending_at_bump_offset_extended, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     constexpr u32 bytes = 1 << 20, longer_bytes = 3 << 19;
     R r;
     const slab::detail::arena& arena = r.arena();
@@ -664,8 +631,7 @@ void test_free_extent_ending_at_bump_offset_extended()
 
 void test_uncoalesced_array_extents_fitting_behind_list_head()
 {
-    using R = slab::memory_resource<tag_uncoalesced_array_extents_fitting_behind_list_head,
-                                   without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     // All on one uncoalesced list, and over 4096 bytes apart, so each extent fits only its own size.
     constexpr u32 sizes[] = {1005000, 1000000, 1010000};
     R r;
@@ -695,7 +661,7 @@ void test_uncoalesced_byte_coalesce_threshold()
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::slabs,
                                      .decommit_policy = slab::decommit_policy::none,
                                      .uncoalesced_byte_coalesce_threshold = 4 * bytes};
-    using R = slab::memory_resource<tag_uncoalesced_byte_coalesce_threshold, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     R r;
     const slab::detail::arena& arena = r.arena();
     slab::std_allocator<char, R> a{&r};
@@ -723,7 +689,7 @@ void test_slabs_of_pool_that_stopped_allocating_reused()
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                      .is_empty_slab_given_back = IsEmptySlabGivenBack,
                                      .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_slabs_of_pool_that_stopped_allocating_reused, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 n = 20 * 1024;
     R r;
     const slab::allocator<test_object<64>, R> a{&r};
@@ -747,7 +713,7 @@ void test_slabs_of_pool_that_stopped_allocating_given_back()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_slabs_of_pool_that_stopped_allocating_given_back, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_buffers_per_slab = 64, num_slabs = 4, n = num_slabs * num_buffers_per_slab, slab_bytes = 65536;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
@@ -777,7 +743,7 @@ void test_one_array_per_size_class_reusing_one_slab()
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                      .is_empty_slab_given_back = IsEmptySlabGivenBack,
                                      .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_one_array_per_size_class_reusing_one_slab, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     R r;
     u32 last_index = (u32)-1, num_size_classes = 0;
     for (u32 bytes = 16; bytes <= slab::detail::max_array_size_class_bytes; bytes += 16)
@@ -798,7 +764,7 @@ void test_emptied_slabs_reused_by_arrays()
                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                      .is_empty_slab_given_back = false,
                                      .emptied_slab_byte_reclaim_threshold = 0};
-    using R = slab::memory_resource<tag_emptied_slabs_reused_by_arrays, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_buffers_per_slab = 64, num_slabs = 24, n = num_slabs * num_buffers_per_slab, slab_bytes = 65536;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
@@ -841,7 +807,7 @@ void test_emptied_slab_byte_reclaim_threshold()
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = true,
                                       .emptied_slab_byte_reclaim_threshold = 2 * slab_bytes};
-    using R = slab::memory_resource<tag_emptied_slab_byte_reclaim_threshold, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<test_object<2048>, R> b{&r};
@@ -872,7 +838,7 @@ void test_kept_slab_emptied_again_after_reclaiming()
                                       .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = true,
                                       .emptied_slab_byte_reclaim_threshold = slab_bytes};
-    using R = slab::memory_resource<tag_kept_slab_emptied_again_after_reclaiming, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     R r;
     r.deallocate_array<16>(r.allocate_array<16>(1024), 1024);
     void* const p = r.allocate_array<16>(1024);
@@ -887,14 +853,12 @@ void test_kept_slab_emptied_again_after_reclaiming()
     r.deallocate_array<16>(q, 4096);
 }
 
-struct tag_array_size_classes_with_slab_limit;
-
 template<u32 MaxSlabBytes, slab::thread_model Model, usize Align>
 void test_array_size_classes_with_slab_limit()
 {
     constexpr slab::tunables tunables{.max_slab_bytes = MaxSlabBytes, .thread_model = Model,
                                       .buffer_source = slab::buffer_source::slabs};
-    using R = slab::memory_resource<tag_array_size_classes_with_slab_limit, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     static_assert(R::template array_size_class_index<Align>(32768) ==
                   R::size_class_index(slab::detail::array_size_class_bytes(32768, Align), Align));
     R r;

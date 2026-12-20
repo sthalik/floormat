@@ -13,27 +13,6 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_ascending_order;
-struct tag_slab_boundary;
-struct tag_freed_subset;
-struct tag_pool_keeps_one_empty_slab;
-struct tag_pool_keeps_empty_slabs_until_arena_grows;
-struct tag_pool_shared_by_rounded_size;
-struct tag_alignment_and_large_types;
-struct tag_poisoning;
-struct tag_slabs_sharing_words;
-struct tag_nonfull_slab_bitmap_growth;
-struct tag_freed_subset_after_header_growth;
-struct tag_slabs_of_two_pools;
-struct tag_boundary_inside_unit;
-struct tag_aligned_pools;
-struct tag_merge_of_several_slabs;
-struct tag_far_below_lowest_nonfull_slab;
-struct tag_one_word_and_4096_buffers;
-struct tag_given_back_slabs_reused;
-struct tag_leak_sanitizer_scans_slab_buffers;
-struct tag_leak_sanitizer_scans_guard_page_buffers;
-
 // Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
 constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
 {
@@ -69,7 +48,7 @@ static_assert(!can_destroy<slab::allocator<object_aligned_16384, default_resourc
 
 void test_ascending_order()
 {
-    using R = slab::memory_resource<tag_ascending_order, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<24>, R> a{&r};
     constexpr u32 n = 37;
@@ -94,7 +73,7 @@ void test_ascending_order()
 
 void test_slab_boundary()
 {
-    using R = slab::memory_resource<tag_slab_boundary, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<48>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 1365, n = 2 * num_buffers_per_slab;
@@ -116,7 +95,7 @@ void test_slab_boundary()
 
 void test_freed_subset()
 {
-    using R = slab::memory_resource<tag_freed_subset, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<24>, R> a{&r};
     constexpr u32 n = 5000;
@@ -151,7 +130,7 @@ void test_freed_subset()
 
 void test_pool_keeps_one_empty_slab()
 {
-    using R = slab::memory_resource<tag_pool_keeps_one_empty_slab, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 64, n = 3 * num_buffers_per_slab;
@@ -176,7 +155,7 @@ void test_pool_keeps_one_empty_slab()
 
 void test_pool_keeps_empty_slabs_until_arena_grows()
 {
-    using R = slab::memory_resource<tag_pool_keeps_empty_slabs_until_arena_grows,
+    using R = slab::memory_resource<void,
                                     slab::tunables{.max_first_slab_bytes = 64 << 10,
                                                    .buffer_source = slab::buffer_source::slabs,
                                                    .is_empty_slab_given_back = false,
@@ -207,8 +186,7 @@ void test_pool_keeps_empty_slabs_until_arena_grows()
 
 void test_given_back_slabs_reused()
 {
-    using R = slab::memory_resource<tag_given_back_slabs_reused,
-                                   without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     constexpr u32 n = 128;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
@@ -239,7 +217,7 @@ void test_given_back_slabs_reused()
 
 void test_pool_shared_by_rounded_size()
 {
-    using R = slab::memory_resource<tag_pool_shared_by_rounded_size, without_pool_per_type(single_threaded)>;
+    using R = slab::memory_resource<void, without_pool_per_type(single_threaded)>;
     static_assert(R::size_class_index(40, 1) == R::size_class_index(48, 8) && R::size_class_index(49, 1) != R::size_class_index(48, 8));
     R r;
     const slab::allocator<test_object<40>, R> a{&r};
@@ -260,7 +238,7 @@ void test_pool_shared_by_rounded_size()
 
 void test_alignment_and_large_types()
 {
-    using R = slab::memory_resource<tag_alignment_and_large_types, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<aligned_object, R> a{&r};
     static_assert(sizeof(aligned_object) == 128);
@@ -307,7 +285,7 @@ void test_alignment_and_large_types()
 void test_poisoning()
 {
 #if fm_ASAN
-    using R = slab::memory_resource<tag_poisoning, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<40>, R> a{&r};
     char* p[3];
@@ -328,7 +306,7 @@ void test_poisoning()
 
 void test_slabs_sharing_words()
 {
-    using R = slab::memory_resource<tag_slabs_sharing_words, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<7168>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 9, slab_bytes = 64512, num_slabs = 18, n = num_slabs * num_buffers_per_slab;
@@ -360,7 +338,7 @@ void test_slabs_sharing_words()
 template<slab::thread_model Model>
 void test_nonfull_slab_bitmap_growth()
 {
-    using R = slab::memory_resource<tag_nonfull_slab_bitmap_growth, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     const slab::allocator<test_object<32768>, R> a{&r};
     static_assert(R::template pool_constants<32768, 1>.num_buffers_per_slab == 2);
@@ -395,7 +373,7 @@ void test_nonfull_slab_bitmap_growth()
 template<slab::thread_model Model>
 void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
 {
-    using R = slab::memory_resource<tag_freed_subset_after_header_growth, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     Array<char*> p{NoInit, n};
     for (u32 i = 0; i < n; i++)
@@ -427,7 +405,7 @@ void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
 
 void test_slabs_of_two_pools_end_to_end()
 {
-    using R = slab::memory_resource<tag_slabs_of_two_pools, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
     const slab::allocator<test_object<6000>, R> a{&r};
     const slab::allocator<test_object<7184>, R> b{&r};
@@ -484,7 +462,7 @@ void test_slabs_of_two_pools_end_to_end()
 template<slab::thread_model Model>
 void test_deallocation_at_boundary_inside_unit()
 {
-    using R = slab::memory_resource<tag_boundary_inside_unit, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     const slab::allocator<test_object<48>, R> a{&r};
     const slab::allocator<test_object<16>, R> b{&r};
@@ -526,7 +504,7 @@ void allocate_aligned_slab(const slab::allocator<T, R>& a, ArrayView<char*> p)
 
 void test_aligned_pools_after_16_aligned_slab()
 {
-    using R = slab::memory_resource<tag_aligned_pools, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static_assert(R::pool_constants<48, 1>.slab_bytes == 65520 && R::pool_constants<16, 1>.slab_bytes == 65536);
     static_assert(R::pool_constants<192, 64>.num_buffers_per_slab == 341);
     static_assert(R::pool_constants<192, 64>.slab_bytes == 65472);
@@ -568,7 +546,7 @@ void test_aligned_pools_after_16_aligned_slab()
 template<slab::thread_model Model>
 void test_merge_of_several_slabs()
 {
-    using R = slab::memory_resource<tag_merge_of_several_slabs, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 64, n = 8 * num_buffers_per_slab;
@@ -607,7 +585,7 @@ void test_merge_of_several_slabs()
 template<slab::thread_model Model>
 void test_deallocation_far_below_lowest_nonfull_slab()
 {
-    using R = slab::memory_resource<tag_far_below_lowest_nonfull_slab, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     constexpr u32 num_buffers_per_slab = 64, n = 301 * num_buffers_per_slab - 1;
@@ -641,7 +619,7 @@ void test_deallocation_far_below_lowest_nonfull_slab()
 template<slab::thread_model Model>
 void test_slabs_of_one_word_and_of_4096_buffers()
 {
-    using R = slab::memory_resource<tag_one_word_and_4096_buffers, without_guard_pages(Model)>;
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
     static_assert(R::template pool_constants<6000, 1>.num_bitmap_words_per_slab == 1);
     static_assert(R::template pool_constants<16, 1>.num_buffers_per_slab == 4096);
     R r;
@@ -693,9 +671,8 @@ void test_buffer_index_from_multiplier()
 void test_leak_sanitizer_scans_buffers()
 {
 #if fm_LSAN
-    using R = slab::memory_resource<tag_leak_sanitizer_scans_slab_buffers, with_arrays_mapped_above_largest_slab>;
-    using G = slab::memory_resource<tag_leak_sanitizer_scans_guard_page_buffers,
-                                    without_pool_per_type(single_threaded, slab::buffer_source::guard_pages)>;
+    using R = slab::memory_resource<void, with_arrays_mapped_above_largest_slab>;
+    using G = slab::memory_resource<void, without_pool_per_type(single_threaded, slab::buffer_source::guard_pages)>;
     constexpr usize large_buffer_bytes = with_arrays_mapped_above_largest_slab.max_array_extent_bytes + 16;
     R r;
     G g;

@@ -11,8 +11,9 @@
 
 namespace floormat {
 
-// Static objects in other translation units may allocate from it during their dynamic initialization.
-constinit never_destroyed<slab::memory_resource<json_tag>> json_memory_resource;
+constinit slab::memory_resource<json_tag> json_memory_resource;
+static_assert(std::is_empty_v<json_allocator<char>> && std::is_default_constructible_v<json_allocator<char>>);
+static_assert(!std::is_constructible_v<json_allocator<char>, slab::memory_resource<json_tag>*>);
 
 namespace {
 
