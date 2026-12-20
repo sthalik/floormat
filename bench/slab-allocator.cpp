@@ -1267,6 +1267,12 @@ void register_large_heap_cases(const std::string& name)
     register_random_array_replacement_cases<
         slab::memory_resource<bench_tag, with_decommit_delay_in_passes(default_tunables, 4)>>(
         "single_threaded/decommit_delay_in_passes:4");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_decommit_delay_in_passes(default_tunables, 8)>>(
+        "single_threaded/decommit_delay_in_passes:8");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_decommit_delay_in_passes(default_tunables, 16)>>(
+        "single_threaded/decommit_delay_in_passes:16");
     constexpr bool is_decommit_lazy_by_default = default_tunables.is_free_extent_decommitted_lazily;
     register_random_array_replacement_cases<slab::memory_resource<
         bench_tag, with_free_extent_decommitted_lazily(default_tunables, !is_decommit_lazy_by_default)>>(

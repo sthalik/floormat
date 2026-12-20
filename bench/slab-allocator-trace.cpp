@@ -625,6 +625,10 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
             "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:1" + suffix, workload);
         register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 4)>(
             "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:4" + suffix, workload);
+        register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 8)>(
+            "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:8" + suffix, workload);
+        register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 16)>(
+            "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:16" + suffix, workload);
     }
     return 0;
 }();
