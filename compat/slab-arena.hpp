@@ -142,9 +142,11 @@ struct arena
     static constexpr u32 extent_commit_marker = free_extent_marker - 2;
     // The first and last unit starting inside a free extent whose pages a thread is decommitting.
     static constexpr u32 extent_decommit_marker = free_extent_marker - 3;
-    // The slab index of the first unit starting inside a freed array, until its extent is reused or coalesced.
+    // The slab index of the first and last unit starting inside an array on an uncoalesced array extent list.
     static constexpr u32 freed_array_extent_marker = free_extent_marker - 4;
-    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 5;
+    // The slab index of the first unit starting inside an array push_pending_array_extent() freed.
+    static constexpr u32 pending_array_extent_marker = free_extent_marker - 5;
+    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 6;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
