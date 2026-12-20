@@ -144,11 +144,11 @@ struct arena
     static constexpr u32 extent_commit_marker = free_extent_marker - 2;
     // The first and last unit starting inside a free extent whose pages a thread is decommitting.
     static constexpr u32 extent_decommit_marker = free_extent_marker - 3;
-    // The slab index of the first and last unit starting inside an array on an uncoalesced array extent list.
-    static constexpr u32 freed_array_extent_marker = free_extent_marker - 4;
+    // The slab index of the first and last unit starting inside an array on uncoalesced_array_extent_lists[i].
+    static constexpr u32 freed_array_extent_markers[2] = {free_extent_marker - 4, free_extent_marker - 6};
     // The slab index of the first unit starting inside an array push_pending_array_extent() freed.
     static constexpr u32 pending_array_extent_marker = free_extent_marker - 5;
-    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 6;
+    static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 7;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
@@ -212,13 +212,14 @@ struct arena
         // In 16-byte units from base. Valid while the list's bit is set.
         u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
     } free_extent_lists;
-    // Lists of freed array extents. allocate_extent() coalesces the extents before growing the arena.
+    // Lists of freed array extents, indexed by the parity of num_automatic_decommit_passes when each was freed.
+    // allocate_extent() coalesces the extents before growing the arena.
     struct {
         // Bit j of element i is set when list j of first-level index i holds an extent.
         u32 second_level_bitmaps[num_first_level_indexes] = {};
         // In 16-byte units from base. Valid while the list's bit is set.
         u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
-    } uncoalesced_array_extent_lists;
+    } uncoalesced_array_extent_lists[2];
     u32 num_uncoalesced_array_extents = 0;
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
