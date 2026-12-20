@@ -72,6 +72,7 @@ struct pool_constants
     u32 free_bitmap_bytes = 0, free_bitmap_offset = 0;
     // Offset of slab 0's slab_ownership_record in the pool's reservation, or 0 without thread-owned slabs.
     u32 ownership_record_offset = 0;
+    u32 max_kept_empty_owned_slabs = 0;
     usize header_reservation_bytes = 0;
     bool is_slab_of_last_deallocation_cached = true;
     bool is_empty_slab_given_back = false;
@@ -162,6 +163,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
         ownership_record_offset = to_u32(offset + header_page_offset);
         offset = round_up(ownership_record_offset +
                           u64{max_slabs} * slab_ownership_record_bytes(num_bitmap_words_per_slab), page_bytes);
+        max_kept_empty_owned_slabs = tunables.max_kept_empty_owned_slab_bytes / slab_bytes;
     }
     fm_assert(offset <= (usize)-1);
     header_reservation_bytes = (usize)offset;
@@ -379,6 +381,8 @@ struct owned_slab_state
     // Buffers the thread allocated minus those it freed without the pool's lock. Stored with relaxed atomic stores,
     // since num_allocated_buffers_with_thread_owned_slabs() reads it from other threads.
     i32 net_allocated_buffers;
+    // Slabs on the list that the thread's own frees emptied, at most pool_constants::max_kept_empty_owned_slabs.
+    u32 num_kept_empty_slabs;
 };
 
 // One thread's free buffers of one pool, which that thread alone allocates and frees.

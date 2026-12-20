@@ -71,7 +71,7 @@ constexpr owned_slab_state state_without_owned_slabs = {
     .current_slab_record = nullptr, .first_buffer_address_of_current_slab = nullptr, .current_slab = (u32)-1,
     .first_owned_slab = (u32)-1, .record_of_last_deallocation = nullptr,
     .first_buffer_address_of_last_deallocation = nullptr, .slab_of_last_deallocation = 0,
-    .slab_bytes_of_last_deallocation = 0, .net_allocated_buffers = 0,
+    .slab_bytes_of_last_deallocation = 0, .net_allocated_buffers = 0, .num_kept_empty_slabs = 0,
 };
 
 template<u32 NumWords>
@@ -613,9 +613,17 @@ template<u32 NumWords>
     // The current slab stays when empty, so allocating and freeing one buffer at a time takes no lock.
     if (&R[slab] != o.current_slab_record && is_slab_empty<NumWords>(P, f, slab))
     {
-        remove_from_owned_slab_list(R, o, slab);
-        return_owned_slab_to_pool<NumWords>(pool, o, slab);
-        return false;
+        if (o.num_kept_empty_slabs < P.max_kept_empty_owned_slabs)
+        {
+            o.num_kept_empty_slabs++;
+            return true;
+        }
+        else
+        {
+            remove_from_owned_slab_list(R, o, slab);
+            return_owned_slab_to_pool<NumWords>(pool, o, slab);
+            return false;
+        }
     }
     else
         return true;
@@ -830,6 +838,9 @@ void choose_current_slab(pool<thread_model::multi_threaded>& pool, owned_slab_st
     if (k != (u32)-1)
     {
         remove_from_owned_slab_list(R, o, k);
+        // Checked before collecting, since a slab emptied by remote deallocations isn't counted.
+        if (o.num_kept_empty_slabs && is_slab_empty<NumWords>(pool.P, R[k].free_bitmap, k))
+            o.num_kept_empty_slabs--;
         collect_flagged_remote_deallocations(R[k], slab_owner_id);
     }
     else
@@ -1159,6 +1170,7 @@ void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, 
             }
             k = next;
         }
+        o.num_kept_empty_slabs = 0;
         if (const u32 k = o.current_slab; k != (u32)-1)
         {
             collect_flagged_remote_deallocations(R[k], id);
