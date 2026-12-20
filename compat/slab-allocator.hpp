@@ -391,12 +391,9 @@ struct thread_cache_bin
     thread_cache_bin* prev_of_pool = nullptr;
     thread_cache_bin* next_of_pool = nullptr;
     thread_cache_bin* next_of_thread = nullptr;
-    union
-    {
-        void* buffers[max_thread_cache_buffers];
-        // Active in the bins of pools with thread-owned slabs, whose capacity is 0.
-        owned_slab_state owned_slabs;
-    };
+    void* buffers[max_thread_cache_buffers];
+    // Used only in the bins of pools with thread-owned slabs.
+    owned_slab_state owned_slabs;
 };
 
 struct thread_cache
@@ -423,18 +420,24 @@ char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
 // Puts p in the calling thread's bin for pool, first freeing the older half of a full bin. Frees p when the
 // thread caches no buffers of pool.
 void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
-// Frees the buffers in bin, which is pool's. No other thread may use bin meanwhile.
+// Frees the buffers in bin, which is pool's. The pool has no thread-owned slabs, and no other thread may use bin
+// meanwhile.
 void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
-// Frees the buffers in bin, which is pool's, under the pool lock the caller holds.
-// No other thread may use bin meanwhile.
+// Frees the buffers in bin, which is pool's, under the pool lock the caller holds. The pool has no thread-owned
+// slabs, and no other thread may use bin meanwhile.
 void free_buffers_of_thread_cache_bin_while_pool_locked(pool<thread_model::multi_threaded>& pool,
                                                         thread_cache_bin& bin) noexcept;
 // Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
 void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
-// Returns a buffer from the calling thread's slabs of pool, first taking a slab from the pool when none of them has
-// a free buffer. Here and below, the pool has thread-owned slabs.
-char* allocate_buffer_with_thread_owned_slabs_slowpath(pool<thread_model::multi_threaded>& pool) noexcept;
-void deallocate_buffer_with_thread_owned_slabs_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
+// Here and below, the pool has thread-owned slabs. Returns a buffer from the calling thread's slabs, after filling
+// up to half of its empty bin from the same slab. No slab is taken from the pool only to fill the bin.
+char* refill_thread_cache_bin_from_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
+// Same as push_to_thread_cache_bin_slowpath(). Each freed buffer goes to its slab, whichever thread owns it.
+void push_to_thread_cache_bin_with_thread_owned_slabs_slowpath(pool<thread_model::multi_threaded>& pool,
+                                                               void* p) noexcept;
+// Frees the buffers in bin, the calling thread's bin for pool, into their slabs.
+void free_buffers_of_thread_cache_bin_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool,
+                                                              thread_cache_bin& bin) noexcept;
 // Moves the calling thread's empty slabs to pool, after collecting the buffers other threads freed into them.
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
@@ -507,7 +510,7 @@ class memory_resource final
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
     static constexpr bool has_thread_owned_slabs = is_multi_threaded && has_slabs && Tunables.has_thread_owned_slabs;
-    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs && !Tunables.has_thread_owned_slabs;
+    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
     using pool_type = detail::pool<Tunables.thread_model>;
 
@@ -549,13 +552,8 @@ class memory_resource final
     [[fm_always_inline]] static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
     [[fm_always_inline]] static char* allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept;
     [[fm_always_inline]] static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
-    // NumWords and the u32 arguments are P's members of the same names, so constants can replace their loads.
-    template<u32 NumWords> [[fm_always_inline]]
-    static char* allocate_buffer_with_thread_owned_slabs(pool_type& pool, usize bytes, u32 buffer_bytes) noexcept;
-    template<u32 NumWords> [[fm_always_inline]]
-    static void deallocate_buffer_with_thread_owned_slabs(pool_type& pool, void* p, const detail::pool_constants& P,
-                                                          u32 buffer_bytes, u32 buffer_index_multiplier,
-                                                          u32 num_buffers_per_slab) noexcept;
+    // With thread-owned slabs, the calling thread's empty slabs of pool then go to the pool.
+    [[fm_always_inline]] static void free_cached_buffers_of_calling_thread(pool_type& pool) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;

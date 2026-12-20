@@ -459,9 +459,10 @@ void test_multi_threaded()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+template<slab::tunables Tunables>
 void test_thread_cache_buffers_freed_at_thread_exit()
 {
-    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, Tunables>;
     R r;
     run_threads<2>([&](u32 i) {
         // volatile keeps the size from constant folding, so allocate_array() goes through allocate_array_buffer.
@@ -469,34 +470,32 @@ void test_thread_cache_buffers_freed_at_thread_exit()
         void* buffers[100];
         void* arrays[100];
         for (void*& p : buffers)
-            p = r.allocate<64, 8>();
+            p = r.template allocate<64, 8>();
         for (void*& p : arrays)
-            p = r.allocate_array<8>(array_bytes);
+            p = r.template allocate_array<8>(array_bytes);
         for (void* p : buffers)
-            r.deallocate<64, 8>(p);
+            r.template deallocate<64, 8>(p);
         for (void* p : arrays)
-            r.deallocate_array<8>(p, array_bytes);
-        auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.template pool_state<64, 8>());
-        slab::detail::lock_pool(s);
-        const u32 num_allocated_buffers = s.num_allocated_buffers;
-        slab::detail::unlock_pool(s);
-        fm_assert(num_allocated_buffers > 0);
+            r.template deallocate_array<8>(p, array_bytes);
+        const auto& s = *r.template pool_state<64, 8>();
+        fm_assert(slab::detail::current_thread_cache.bins[s.thread_cache_key]->num_buffers > 0);
     });
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
+template<slab::tunables Tunables>
 void test_thread_cache_buffers_freed_at_resource_destruction()
 {
-    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, Tunables>;
     auto* const r = new R;
     std::latch is_buffer_cached{1}, is_resource_destroyed{1};
     std::thread t{[&] {
-        r->deallocate<64, 8>(r->allocate<64, 8>());
+        r->template deallocate<64, 8>(r->template allocate<64, 8>());
         is_buffer_cached.count_down();
         is_resource_destroyed.wait();
         // The destroyed resource's bin stays until thread exit, beside the new resource's bin.
         R r2;
-        r2.deallocate<64, 8>(r2.allocate<64, 8>());
+        r2.template deallocate<64, 8>(r2.template allocate<64, 8>());
     }};
     is_buffer_cached.wait();
     // Fails in destroy_pool() unless the thread's cached buffers went back to the pool.
@@ -606,6 +605,7 @@ void test_full_slab_claimed_by_deallocating_thread()
     fm_assert(load_slab_owner(r, 0) == slab::detail::no_owner);
     std::thread{[&] {
         r.deallocate<64, 8>(buffers[freed_index]);
+        free_cached_buffers(r);
         fm_assert(load_slab_owner(r, 0) == load_calling_thread_owner_id());
     }}.join();
     fm_assert(load_slab_owner(r, 0) == slab::detail::owned_by_pool);
@@ -613,6 +613,26 @@ void test_full_slab_claimed_by_deallocating_thread()
     for (char* p : buffers)
         r.deallocate<64, 8>(p);
     fm_assert((r.num_allocated_buffers<64, 8>() == 0));
+}
+
+void test_remote_deallocations_delayed_until_cached_buffers_freed()
+{
+    using R = thread_owned_slab_resource;
+    constexpr u32 num_buffers = 8;
+    R r;
+    char* buffers[num_buffers];
+    for (char*& p : buffers)
+        p = static_cast<char*>(r.allocate<64, 8>());
+    const u32 owner_id = load_calling_thread_owner_id();
+    std::thread{[&] {
+        for (char* p : buffers)
+            r.deallocate<64, 8>(p);
+        fm_assert(load_slab_owner(r, 0) == owner_id);
+        free_cached_buffers(r);
+        fm_assert(load_slab_owner(r, 0) == (owner_id | has_remote_deallocations_bit));
+    }}.join();
+    fm_assert((r.num_allocated_buffers<64, 8>() == 0));
+    fm_assert(load_slab_owner(r, 0) == slab::detail::owned_by_pool);
 }
 
 void test_owned_slabs_abandoned_at_thread_exit()
@@ -2016,14 +2036,18 @@ void Test::test_slab_allocator_threads()
                                               with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, true))>>();
     test_remote_deallocation_collected_when_slab_runs_out();
     test_full_slab_claimed_by_deallocating_thread();
+    test_remote_deallocations_delayed_until_cached_buffers_freed();
     // The freeing thread frees into the owner's current slab, racing the owner giving it up once full.
     test_one_allocating_thread<with_thread_owned_slabs(with_8_kib_slabs(multi_threaded, true)), 1, 13>();
     test_owned_slabs_abandoned_at_thread_exit();
     test_slab_emptied_by_remote_deallocations_given_back();
     test_owned_slabs_abandoned_at_resource_destruction();
     test_arrays_freed_by_other_thread_with_thread_owned_slabs();
-    test_thread_cache_buffers_freed_at_thread_exit();
-    test_thread_cache_buffers_freed_at_resource_destruction();
+    test_thread_cache_buffers_freed_at_thread_exit<without_guard_pages(multi_threaded)>();
+    test_thread_cache_buffers_freed_at_thread_exit<with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
+    test_thread_cache_buffers_freed_at_resource_destruction<without_guard_pages(multi_threaded)>();
+    test_thread_cache_buffers_freed_at_resource_destruction<
+        with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
     test_threads_creating_and_reclaiming_slabs();
     test_concurrent_reclamation();
     test_concurrent_maintenance<multi_threaded, 16, false>();
