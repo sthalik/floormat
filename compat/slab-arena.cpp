@@ -1265,7 +1265,8 @@ bool is_automatic_decommit_pass_due(const arena& a)
         return a.net_bytes_freed_since_decommitting >= a.freed_byte_decommit_threshold &&
                a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= a.freed_byte_decommit_threshold;
     case decommit_policy::committed_free_byte_watermarks:
-        return a.decommittable_free_extent_bytes + a.uncoalesced_array_extent_bytes >
+        return a.net_bytes_freed_since_decommitting >= a.freed_byte_decommit_threshold &&
+               a.decommittable_free_extent_bytes + a.uncoalesced_array_extent_bytes >
                committed_free_byte_high_watermark(a);
     }
     fm_assert(false);
