@@ -823,25 +823,29 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
     };
     for (u32 i = 0; i < num_warmup_iterations; i++)
         replace_arrays();
-    u64 num_passes_before = 0, num_extents_decommitted_before = 0;
+    u64 num_passes_before = 0, num_extents_decommitted_before = 0, num_superpage_recommits_before = 0;
     u32 bump_offset_before = 0;
     if constexpr (has_arena<Resource>)
     {
         num_passes_before = r.arena().num_automatic_decommit_passes;
         num_extents_decommitted_before = r.arena().num_extents_decommitted;
+        num_superpage_recommits_before = r.arena().num_superpage_recommits;
         bump_offset_before = r.arena().bump_offset;
     }
     for (auto _ : state)
         replace_arrays();
-    double num_passes = 0, num_extents_decommitted = 0, bump_offset_growth_mib = 0;
+    double num_passes = 0, num_extents_decommitted = 0, num_superpage_recommits = 0, bump_offset_growth_mib = 0;
     if constexpr (has_arena<Resource>)
     {
         num_passes = (double)(r.arena().num_automatic_decommit_passes - num_passes_before);
         num_extents_decommitted = (double)(r.arena().num_extents_decommitted - num_extents_decommitted_before);
+        num_superpage_recommits = (double)(r.arena().num_superpage_recommits - num_superpage_recommits_before);
         bump_offset_growth_mib = (double)(r.arena().bump_offset - bump_offset_before) * 16 / (1 << 20);
     }
     state.counters["automatic_decommit_passes"] = benchmark::Counter{num_passes, benchmark::Counter::kAvgIterations};
     state.counters["extents_decommitted"] = benchmark::Counter{num_extents_decommitted,
+                                                                benchmark::Counter::kAvgIterations};
+    state.counters["superpage_recommits"] = benchmark::Counter{num_superpage_recommits,
                                                                 benchmark::Counter::kAvgIterations};
     state.counters["bump_offset_growth_mib"] = bump_offset_growth_mib;
     u64 live_array_bytes = 0;
