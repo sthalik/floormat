@@ -5,60 +5,36 @@
 
 namespace floormat {
 
-split_string_view::iterator::iterator() noexcept = default;
-StringView split_string_view::iterator::operator*() const noexcept { return _cur; }
-split_string_view::iterator& split_string_view::iterator::operator++() noexcept { scan(); return *this; }
-split_string_view::iterator split_string_view::iterator::operator++(int) noexcept { auto ret = *this; scan(); return ret; }
-bool split_string_view::iterator::operator==(const iterator& other) const noexcept { return _cur.data() == other._cur.data(); }
-split_string_view::iterator split_string_view::begin() const noexcept { return iterator{*this}; }
-split_string_view::iterator split_string_view::end() const noexcept { return {}; }
+namespace {
 
-split_string_view::iterator::iterator(const split_string_view& range) noexcept:
-    _rest{range.str}, _delims{range.delims}, _list{range.delim_list},
-    _delim{range.delim}, _mode{range.mode}, _keep_empty{range.keep_empty}
+template<split_mode Mode> StringView find_delimiter(StringView rest, typename detail::split_string::split_delimiter<Mode>::type delims) noexcept;
+
+template<> StringView find_delimiter<split_mode::character>(StringView rest, char delim) noexcept
 {
-    // Narrow to the cheapest search giving the same answer, in that order. find(char) reaches
-    // the SIMD-dispatched stringFindCharacter, while findAny() is a memchr call per input byte
-    // and find(StringView) a memcmp per position.
-    if (_mode == split_mode::any_substring && _list.size() == 1)
-    {
-        _delims = _list[0];
-        _mode = split_mode::substring;
-    }
-    if ((_mode == split_mode::any_character || _mode == split_mode::substring) && _delims.size() == 1)
-    {
-        _delim = _delims[0];
-        _mode = split_mode::character;
-    }
-    // Corrade's split() yields nothing for an empty input rather than one empty token.
-    if (!range.str.isEmpty())
-        scan();
+    return rest.find(delim);
 }
 
-StringView split_string_view::iterator::find_delimiter() const noexcept
+template<> StringView find_delimiter<split_mode::any_character>(StringView rest, StringView delims) noexcept
 {
-    const char* const end = _rest.end();
-    switch (_mode)
-    {
-    case split_mode::character:
-        return _rest.find(_delim);
-    case split_mode::any_character:
-        return _rest.findAny(_delims, 1);
-    case split_mode::substring:
-        // stringFindString() reports an empty needle as a match at every position. Treat it as
-        // no delimiter at all, like the empty character set, which also keeps a zero-size result
-        // unambiguously "not found".
-        return _delims.isEmpty() ? StringView{end, 0} : _rest.find(_delims);
-    case split_mode::any_substring:
-        break;
-    }
+    return rest.findAny(delims, 1);
+}
 
-    StringView best{end, 0};
-    for (StringView needle : _list)
+template<> StringView find_delimiter<split_mode::substring>(StringView rest, StringView delim) noexcept
+{
+    // stringFindString() reports an empty needle as a match at every position. Treat it as no delimiter at
+    // all, like the empty character set, which also keeps a zero-size result unambiguously "not found".
+    if (delim.isEmpty())
+        return StringView{rest.end(), 0};
+    else
+        return rest.find(delim);
+}
+
+template<> StringView find_delimiter<split_mode::any_substring>(StringView rest, ArrayView<const StringView> delims) noexcept
+{
+    StringView best{rest.end(), 0};
+    for (StringView needle : delims)
     {
-        if (needle.isEmpty())
-            continue;
-        const auto found = _rest.find(needle);
+        const auto found = find_delimiter<split_mode::substring>(rest, needle);
         if (found.isEmpty())
             continue;
         // Longest on a tie, so a list containing both "\n" and "\r\n" consumes "\r\n" whole.
@@ -68,7 +44,41 @@ StringView split_string_view::iterator::find_delimiter() const noexcept
     return best;
 }
 
-void split_string_view::iterator::scan() noexcept
+} // namespace
+
+template<split_mode Mode, bool KeepEmpty>
+split_string_view<Mode, KeepEmpty>::iterator::iterator() noexcept = default;
+
+template<split_mode Mode, bool KeepEmpty>
+StringView split_string_view<Mode, KeepEmpty>::iterator::operator*() const noexcept { return _cur; }
+
+template<split_mode Mode, bool KeepEmpty>
+auto split_string_view<Mode, KeepEmpty>::iterator::operator++() noexcept -> iterator& { scan(); return *this; }
+
+template<split_mode Mode, bool KeepEmpty>
+auto split_string_view<Mode, KeepEmpty>::iterator::operator++(int) noexcept -> iterator { auto ret = *this; scan(); return ret; }
+
+template<split_mode Mode, bool KeepEmpty>
+bool split_string_view<Mode, KeepEmpty>::iterator::operator==(const iterator& other) const noexcept
+{ return _cur.data() == other._cur.data(); }
+
+template<split_mode Mode, bool KeepEmpty>
+auto split_string_view<Mode, KeepEmpty>::begin() const noexcept -> iterator { return iterator{*this}; }
+
+template<split_mode Mode, bool KeepEmpty>
+auto split_string_view<Mode, KeepEmpty>::end() const noexcept -> iterator { return {}; }
+
+template<split_mode Mode, bool KeepEmpty>
+split_string_view<Mode, KeepEmpty>::iterator::iterator(const split_string_view& range) noexcept:
+    _rest{range.str}, _delims{range.delims}
+{
+    // Corrade's split() yields nothing for an empty input rather than one empty token.
+    if (!range.str.isEmpty())
+        scan();
+}
+
+template<split_mode Mode, bool KeepEmpty>
+void split_string_view<Mode, KeepEmpty>::iterator::scan() noexcept
 {
     do
     {
@@ -77,43 +87,52 @@ void split_string_view::iterator::scan() noexcept
             _cur = {};
             return;
         }
-        const auto delim = find_delimiter();
+        const auto delim = find_delimiter<Mode>(_rest, _delims);
         _cur = _rest.prefix(delim.data());
         // Null _rest means exhausted, zero-size _rest with non-null data means a trailing
         // empty token is still owed. "a," yields two parts, so emptiness can't end the scan.
         _rest = delim.isEmpty() ? StringView{} : _rest.suffix(delim.end());
     }
-    while (!_keep_empty && _cur.isEmpty());
+    while (!KeepEmpty && _cur.isEmpty());
 }
 
-split_string_view split_string(StringView str, char delim) noexcept
-{ return { .str = str, .delim = delim, .mode = split_mode::character, .keep_empty = true }; }
+template struct split_string_view<split_mode::character, true>;
+template struct split_string_view<split_mode::character, false>;
+template struct split_string_view<split_mode::any_character, true>;
+template struct split_string_view<split_mode::any_character, false>;
+template struct split_string_view<split_mode::substring, true>;
+template struct split_string_view<split_mode::substring, false>;
+template struct split_string_view<split_mode::any_substring, true>;
+template struct split_string_view<split_mode::any_substring, false>;
 
-split_string_view split_string_without_empty_parts(StringView str, char delim) noexcept
-{ return { .str = str, .delim = delim, .mode = split_mode::character, .keep_empty = false }; }
+split_string_view<split_mode::character, true> split_string(StringView str, char delim) noexcept
+{ return { .str = str, .delims = delim }; }
 
-split_string_view split_string_on_any(StringView str, StringView delims) noexcept
-{ return { .str = str, .delims = delims, .mode = split_mode::any_character, .keep_empty = true }; }
+split_string_view<split_mode::character, false> split_string_without_empty_parts(StringView str, char delim) noexcept
+{ return { .str = str, .delims = delim }; }
 
-split_string_view split_string_on_any_without_empty_parts(StringView str, StringView delims) noexcept
-{ return { .str = str, .delims = delims, .mode = split_mode::any_character, .keep_empty = false }; }
+split_string_view<split_mode::any_character, true> split_string_on_any(StringView str, StringView delims) noexcept
+{ return { .str = str, .delims = delims }; }
 
-split_string_view split_string_on_substring(StringView str, StringView delim) noexcept
-{ return { .str = str, .delims = delim, .mode = split_mode::substring, .keep_empty = true }; }
+split_string_view<split_mode::any_character, false> split_string_on_any_without_empty_parts(StringView str, StringView delims) noexcept
+{ return { .str = str, .delims = delims }; }
 
-split_string_view split_string_on_substring_without_empty_parts(StringView str, StringView delim) noexcept
-{ return { .str = str, .delims = delim, .mode = split_mode::substring, .keep_empty = false }; }
+split_string_view<split_mode::substring, true> split_string_on_substring(StringView str, StringView delim) noexcept
+{ return { .str = str, .delims = delim }; }
 
-split_string_view split_string_on_any_substring(StringView str, ArrayView<const StringView> delims) noexcept
-{ return { .str = str, .delim_list = delims, .mode = split_mode::any_substring, .keep_empty = true }; }
+split_string_view<split_mode::substring, false> split_string_on_substring_without_empty_parts(StringView str, StringView delim) noexcept
+{ return { .str = str, .delims = delim }; }
 
-split_string_view split_string_on_any_substring_without_empty_parts(StringView str, ArrayView<const StringView> delims) noexcept
-{ return { .str = str, .delim_list = delims, .mode = split_mode::any_substring, .keep_empty = false }; }
+split_string_view<split_mode::any_substring, true> split_string_on_any_substring(StringView str, ArrayView<const StringView> delims) noexcept
+{ return { .str = str, .delims = delims }; }
 
-split_string_view split_string_on_any_substring(StringView str, std::initializer_list<StringView> delims) noexcept
+split_string_view<split_mode::any_substring, false> split_string_on_any_substring_without_empty_parts(StringView str, ArrayView<const StringView> delims) noexcept
+{ return { .str = str, .delims = delims }; }
+
+split_string_view<split_mode::any_substring, true> split_string_on_any_substring(StringView str, std::initializer_list<StringView> delims) noexcept
 { return split_string_on_any_substring(str, ArrayView<const StringView>{delims.begin(), delims.size()}); }
 
-split_string_view split_string_on_any_substring_without_empty_parts(StringView str, std::initializer_list<StringView> delims) noexcept
+split_string_view<split_mode::any_substring, false> split_string_on_any_substring_without_empty_parts(StringView str, std::initializer_list<StringView> delims) noexcept
 { return split_string_on_any_substring_without_empty_parts(str, ArrayView<const StringView>{delims.begin(), delims.size()}); }
 
 } // namespace floormat
