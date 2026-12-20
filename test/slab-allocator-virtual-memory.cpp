@@ -1347,6 +1347,45 @@ void test_decommit_delay_in_passes()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+struct tag_pass_limited_to_minimum_committed_free_bytes;
+
+template<bool IsPassLimited>
+void test_pass_limited_to_minimum_committed_free_bytes()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 16 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .buffer_source = slab::buffer_source::slabs,
+                                      .freed_byte_decommit_threshold = 4 << 20,
+                                      .decommit_delay_in_passes = 0,
+                                      .is_pass_limited_to_minimum_committed_free_bytes = IsPassLimited,
+                                      .is_free_extent_decommitted_lazily = false};
+    using R = slab::memory_resource<tag_pass_limited_to_minimum_committed_free_bytes, tunables>;
+    constexpr u32 older_bytes = 8 << 20, freed_bytes = 4 << 20, reused_bytes = 2 << 20, live_bytes = 1 << 20;
+    R r;
+    char* const older = static_cast<char*>(r.template allocate_array<16>(older_bytes));
+    char* const between = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* const freed = static_cast<char*>(r.template allocate_array<16>(freed_bytes));
+    char* const last = static_cast<char*>(r.template allocate_array<16>(live_bytes));
+    char* const older_page = older + (4 << 20);
+    char* const freed_page = freed + (2 << 20);
+    write_pattern(older_page, 65536, 233);
+    write_pattern(freed_page, 65536, 227);
+    // The arena starts with no free extents, so a limited first pass decommits nothing.
+    r.template deallocate_array<16>(older, older_bytes);
+    fm_assert(r.arena().num_automatic_decommit_passes == 1 && is_page_committed(older_page) == IsPassLimited);
+    char* const reused = static_cast<char*>(r.template allocate_array<16>(reused_bytes));
+    fm_assert(reused == older);
+    // A limited pass decommits at most the 6 MiB left of older, which stayed free since this allocation.
+    r.template deallocate_array<16>(freed, freed_bytes);
+    fm_assert(r.arena().num_automatic_decommit_passes == 2 && !is_page_committed(older_page));
+    fm_assert(is_page_committed(freed_page) == IsPassLimited);
+    r.template deallocate_array<16>(reused, reused_bytes);
+    r.template deallocate_array<16>(between, live_bytes);
+    r.template deallocate_array<16>(last, live_bytes);
+    fm_assert(r.arena().num_allocated_array_extents == 0);
+}
+
 struct tag_slabs_given_back_by_merge_decommitted;
 
 template<slab::thread_model Model>
@@ -1530,6 +1569,8 @@ void run_slab_allocator_virtual_memory_tests()
     test_decommit_delay_in_passes<single_threaded, 0>();
     test_decommit_delay_in_passes<single_threaded, 3>();
     test_decommit_delay_in_passes<multi_threaded, 3>();
+    test_pass_limited_to_minimum_committed_free_bytes<false>();
+    test_pass_limited_to_minimum_committed_free_bytes<true>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();
