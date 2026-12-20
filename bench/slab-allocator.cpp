@@ -149,12 +149,10 @@ constexpr slab::tunables with_freed_byte_decommit_threshold(usize freed_byte_dec
     return tunables;
 }
 
-consteval slab::tunables with_committed_free_byte_watermarks(double high_watermark_fraction,
-                                                             usize freed_byte_decommit_threshold = 8 << 20)
+consteval slab::tunables with_committed_free_byte_watermarks(double high_watermark_fraction)
 {
     slab::tunables tunables = without_guard_pages(slab::thread_model::single_threaded);
     tunables.decommit_policy = slab::decommit_policy::committed_free_byte_watermarks;
-    tunables.freed_byte_decommit_threshold = freed_byte_decommit_threshold;
     tunables.committed_free_byte_high_watermark_fraction = high_watermark_fraction;
     tunables.committed_free_byte_low_watermark_fraction = high_watermark_fraction / 2;
     return tunables;
@@ -166,9 +164,16 @@ constexpr slab::tunables with_decommit_delay_in_passes(slab::tunables tunables, 
     return tunables;
 }
 
-constexpr slab::tunables without_lazy_decommitting(slab::tunables tunables)
+constexpr slab::tunables with_decommit_policy(slab::tunables tunables, slab::decommit_policy decommit_policy)
 {
-    tunables.is_free_extent_decommitted_lazily = false;
+    tunables.decommit_policy = decommit_policy;
+    return tunables;
+}
+
+constexpr slab::tunables with_free_extent_decommitted_lazily(slab::tunables tunables,
+                                                             bool is_free_extent_decommitted_lazily)
+{
+    tunables.is_free_extent_decommitted_lazily = is_free_extent_decommitted_lazily;
     return tunables;
 }
 
@@ -893,8 +898,8 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * num_replacements_per_iteration);
 }
 
-// The large arrays add up to freed_byte_decommit_threshold, so the last free of each iteration calls
-// decommit_extents_on_free_lists(), which visits the N freed small arrays.
+// Under decommit_policy::freed_byte_threshold, the large arrays add up to freed_byte_decommit_threshold, so
+// each iteration's last free starts a pass. Watermarks start none while live small arrays hold more bytes.
 template<typename Resource, u32 N>
 void Slab_ArraysInFragmentedHeap(benchmark::State& state)
 {
@@ -1073,21 +1078,9 @@ void register_random_array_replacement_cases(const std::string& name)
         ->Setup(&warm_up_new_delete)->Iterations(1024)->Unit(benchmark::kMicrosecond);
 }
 
-template<slab::tunables Tunables>
-void register_random_array_replacement_decommit_cases(const std::string& name)
-{
-    register_random_array_replacement_cases<
-        slab::memory_resource<bench_tag, with_decommit_delay_in_passes(Tunables, 0)>>(
-        name + "/decommit_delay_in_passes:0");
-    register_random_array_replacement_cases<
-        slab::memory_resource<bench_tag, with_decommit_delay_in_passes(Tunables, 4)>>(
-        name + "/decommit_delay_in_passes:4");
-}
-
 template<typename Resource>
-void register_array_extent_cases(const std::string& name)
+void register_arrays_in_fragmented_heap_cases(const std::string& name)
 {
-    register_random_array_replacement_cases<Resource>(name);
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0",
                                  &Slab_ArraysInFragmentedHeap<Resource, 0>)
         ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
@@ -1109,7 +1102,7 @@ void register_cases(const std::string& name)
     benchmark::RegisterBenchmark("Slab_PairsThroughStdAllocator/" + name, &Slab_PairsThroughStdAllocator<Resource>);
     register_vector_push_back_cases<Resource>(name);
     register_short_lived_vector_cases<Resource>(name);
-    register_array_extent_cases<Resource>(name);
+    register_random_array_replacement_cases<Resource>(name);
     register_cases_with_n<Resource, 4096>(name);
     register_cases_with_n<Resource, 262144>(name);
 }
@@ -1197,6 +1190,13 @@ void register_large_heap_cases(const std::string& name)
     register_cases<new_delete_resource>("new_delete");
     register_cases<slab_resource<single_threaded>>("single_threaded");
     register_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_arrays_in_fragmented_heap_cases<new_delete_resource>("new_delete");
+    register_arrays_in_fragmented_heap_cases<slab::memory_resource<bench_tag, with_decommit_delay_in_passes(
+        with_decommit_policy(without_guard_pages(single_threaded), slab::decommit_policy::freed_byte_threshold), 1)>>(
+        "single_threaded/decommit_policy:freed_byte_threshold/decommit_delay_in_passes:1");
+    register_arrays_in_fragmented_heap_cases<slab::memory_resource<bench_tag, with_decommit_delay_in_passes(
+        with_decommit_policy(without_guard_pages(multi_threaded), slab::decommit_policy::freed_byte_threshold), 1)>>(
+        "multi_threaded/decommit_policy:freed_byte_threshold/decommit_delay_in_passes:1");
     register_contended_cases<new_delete_resource>("new_delete");
     register_contended_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_replacement_cases<new_delete_resource>("new_delete");
@@ -1257,19 +1257,20 @@ void register_large_heap_cases(const std::string& name)
     register_random_array_replacement_cases<
         slab::memory_resource<bench_tag, with_committed_free_byte_watermarks(.5)>>(
         "single_threaded/committed_free_byte_high_watermark_fraction:0.5");
-    register_random_array_replacement_cases<
-        slab::memory_resource<bench_tag, with_committed_free_byte_watermarks(1)>>(
-        "single_threaded/committed_free_byte_high_watermark_fraction:1");
     constexpr slab::tunables default_tunables = without_guard_pages(single_threaded);
-    register_random_array_replacement_decommit_cases<default_tunables>("single_threaded");
+    register_random_array_replacement_cases<slab::memory_resource<
+        bench_tag, with_decommit_policy(default_tunables, slab::decommit_policy::freed_byte_threshold)>>(
+        "single_threaded/decommit_policy:freed_byte_threshold");
     register_random_array_replacement_cases<
-        slab::memory_resource<bench_tag, without_lazy_decommitting(default_tunables)>>(
-        "single_threaded/free_extent_decommitted_lazily:off");
-    constexpr slab::tunables watermark_tunables = with_committed_free_byte_watermarks(1, 64 << 20);
-    register_random_array_replacement_cases<slab::memory_resource<bench_tag, watermark_tunables>>(
-        "single_threaded/committed_free_byte_high_watermark_fraction:1/freed_byte_decommit_threshold:64mib");
-    register_random_array_replacement_decommit_cases<watermark_tunables>(
-        "single_threaded/committed_free_byte_high_watermark_fraction:1/freed_byte_decommit_threshold:64mib");
+        slab::memory_resource<bench_tag, with_decommit_delay_in_passes(default_tunables, 1)>>(
+        "single_threaded/decommit_delay_in_passes:1");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_decommit_delay_in_passes(default_tunables, 4)>>(
+        "single_threaded/decommit_delay_in_passes:4");
+    constexpr bool is_decommit_lazy_by_default = default_tunables.is_free_extent_decommitted_lazily;
+    register_random_array_replacement_cases<slab::memory_resource<
+        bench_tag, with_free_extent_decommitted_lazily(default_tunables, !is_decommit_lazy_by_default)>>(
+        std::string{"single_threaded/free_extent_decommitted_lazily:"} + (is_decommit_lazy_by_default ? "off" : "on"));
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 4096>(
         "single_threaded/pool_per_type:off");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 262144>(

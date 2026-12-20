@@ -327,7 +327,7 @@ template<slab::thread_model ThreadModel,
          usize FreedByteDecommitThreshold = slab::tunables{}.freed_byte_decommit_threshold,
          bool IsFreeExtentDecommittedLazily = slab::tunables{}.is_free_extent_decommitted_lazily>
 using trace_resource = slab::memory_resource<
-    trace_tag, trace_tunables(ThreadModel, slab::decommit_policy::freed_byte_threshold, FreedByteDecommitThreshold,
+    trace_tag, trace_tunables(ThreadModel, slab::tunables{}.decommit_policy, FreedByteDecommitThreshold,
                               IsFreeExtentDecommittedLazily)>;
 
 template<slab::thread_model ThreadModel, slab::decommit_policy DecommitPolicy>
@@ -335,12 +335,11 @@ using trace_resource_with_decommit_policy = slab::memory_resource<
     trace_tag, trace_tunables(ThreadModel, DecommitPolicy, slab::tunables{}.freed_byte_decommit_threshold,
                               slab::tunables{}.is_free_extent_decommitted_lazily)>;
 
-consteval slab::tunables trace_tunables_with_watermarks(double high_watermark_fraction,
-                                                        usize freed_byte_decommit_threshold = 8 << 20)
+consteval slab::tunables trace_tunables_with_watermarks(double high_watermark_fraction)
 {
     slab::tunables tunables = trace_tunables(slab::thread_model::single_threaded,
                                              slab::decommit_policy::committed_free_byte_watermarks,
-                                             freed_byte_decommit_threshold,
+                                             slab::tunables{}.freed_byte_decommit_threshold,
                                              slab::tunables{}.is_free_extent_decommitted_lazily);
     tunables.committed_free_byte_high_watermark_fraction = high_watermark_fraction;
     tunables.committed_free_byte_low_watermark_fraction = high_watermark_fraction / 2;
@@ -363,15 +362,6 @@ void register_replay_trace_case(const std::string& name, const char* workload)
     benchmark::RegisterBenchmark(name, &Slab_ReplayTrace<slab_replayer<slab::memory_resource<trace_tag, Tunables>>>,
                                  workload)
         ->Unit(benchmark::kMicrosecond);
-}
-
-template<slab::tunables Tunables>
-void register_replay_trace_decommit_cases(const std::string& prefix, const std::string& suffix, const char* workload)
-{
-    register_replay_trace_case<with_decommit_delay_in_passes(Tunables, 0)>(
-        prefix + "/decommit_delay_in_passes:0" + suffix, workload);
-    register_replay_trace_case<with_decommit_delay_in_passes(Tunables, 4)>(
-        prefix + "/decommit_delay_in_passes:4" + suffix, workload);
 }
 
 constexpr const char* workload_names[] = {
@@ -607,9 +597,13 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
                                      workload)
             ->Unit(benchmark::kMicrosecond);
         constexpr usize default_threshold = slab::tunables{}.freed_byte_decommit_threshold;
+        constexpr bool is_decommit_lazy_by_default = slab::tunables{}.is_free_extent_decommitted_lazily;
         benchmark::RegisterBenchmark(
-            "Slab_ReplayTrace/single_threaded/free_extent_decommitted_lazily:off" + suffix,
-            &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, default_threshold, false>>>, workload)
+            std::string{"Slab_ReplayTrace/single_threaded/free_extent_decommitted_lazily:"}
+            + (is_decommit_lazy_by_default ? "off" : "on") + suffix,
+            &Slab_ReplayTrace<slab_replayer<
+                trace_resource<single_threaded, default_threshold, !is_decommit_lazy_by_default>>>,
+            workload)
             ->Unit(benchmark::kMicrosecond);
         const std::string watermarks = "Slab_ReplayTrace/single_threaded/committed_free_byte_high_watermark_fraction:";
         benchmark::RegisterBenchmark(watermarks + "0.25" + suffix,
@@ -618,17 +612,19 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         benchmark::RegisterBenchmark(watermarks + "0.5" + suffix,
                                      &Slab_ReplayTrace<slab_replayer<trace_resource_with_watermarks<.5>>>, workload)
             ->Unit(benchmark::kMicrosecond);
-        benchmark::RegisterBenchmark(watermarks + "1" + suffix,
-                                     &Slab_ReplayTrace<slab_replayer<trace_resource_with_watermarks<1.>>>, workload)
+        constexpr auto freed_byte_threshold = slab::decommit_policy::freed_byte_threshold;
+        benchmark::RegisterBenchmark(
+            "Slab_ReplayTrace/single_threaded/decommit_policy:freed_byte_threshold" + suffix,
+            &Slab_ReplayTrace<slab_replayer<
+                trace_resource_with_decommit_policy<single_threaded, freed_byte_threshold>>>,
+            workload)
             ->Unit(benchmark::kMicrosecond);
         constexpr slab::tunables default_tunables = trace_tunables(
-            single_threaded, slab::decommit_policy::freed_byte_threshold, default_threshold,
-            slab::tunables{}.is_free_extent_decommitted_lazily);
-        register_replay_trace_decommit_cases<default_tunables>("Slab_ReplayTrace/single_threaded", suffix, workload);
-        constexpr slab::tunables watermark_tunables = trace_tunables_with_watermarks(1, 64 << 20);
-        const std::string watermark_prefix = watermarks + "1/freed_byte_decommit_threshold:64mib";
-        register_replay_trace_case<watermark_tunables>(watermark_prefix + suffix, workload);
-        register_replay_trace_decommit_cases<watermark_tunables>(watermark_prefix, suffix, workload);
+            single_threaded, slab::tunables{}.decommit_policy, default_threshold, is_decommit_lazy_by_default);
+        register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 1)>(
+            "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:1" + suffix, workload);
+        register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 4)>(
+            "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:4" + suffix, workload);
     }
     return 0;
 }();
