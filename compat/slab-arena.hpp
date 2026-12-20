@@ -66,9 +66,6 @@ struct tunables
                                         ? slab::buffer_source::operator_new
                                         : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
-    // Under multi_threaded with slabs, each thread keeps free buffers of each pool and allocates and frees them
-    // without the pool's lock. They go back to their pools when the thread exits or the resource is destroyed.
-    bool has_thread_cache = false;
     // When true, a pool keeps one empty slab and gives back the others as each empties.
     bool is_empty_slab_given_back = true;
     // An arena with no fitting free extent uses more of its reservation while its pools' emptied slabs hold
@@ -161,7 +158,7 @@ struct arena
     // Debug3 stores an array's byte count minus one in the first two pagemap units starting inside its payload.
     // The first unit's marker holds bit 24, and the second holds the low 24 bits. Both keep their boundary bits.
     u32* pagemap = nullptr;
-    // In 16-byte units from base. Lock-free deallocate() reads it.
+    // In 16-byte units from base. push_pending_array_extent() reads it without the arena's lock.
     u32 bump_offset = 0, max_bump_offset = 0;
     // reserve_arena_addr_range() sets it to no_superpages when the system isn't expected to back 2 MiB pages.
     u32 bytes_until_superpages;
