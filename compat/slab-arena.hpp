@@ -84,6 +84,9 @@ struct tunables
     fixed_point_fraction committed_free_byte_low_watermark_fraction = .25;
     // Automatic passes that skip a newly freed extent before one may decommit it.
     u8 decommit_delay_in_passes = 1;
+    // When true, an automatic pass decommits at most the lowest byte count of free extents it may decommit that
+    // an allocation since the pass before left. It decommits extents put on a free list longest ago first.
+    bool is_pass_limited_to_minimum_committed_free_bytes = false;
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
@@ -170,11 +173,14 @@ struct arena
     slab::decommit_policy decommit_policy;
     u8 decommit_delay_in_passes;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
+    bool is_pass_limited_to_minimum_committed_free_bytes;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
     // Bytes of listed free extents an automatic pass may decommit, 0 under decommit_policy::none.
     // A merged extent counts whole, decommitted parts included.
     u64 decommittable_free_extent_bytes = 0;
+    // Its lowest value after an allocation since the last pass ended.
+    u64 lowest_decommittable_free_extent_bytes = 0;
     // Bytes of the extents freed since free extents were last decommitted, minus the bytes allocations took back
     // from those extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
     u64 net_bytes_freed_since_decommitting = 0;
@@ -242,7 +248,8 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     decommit_policy{tunables.decommit_policy},
     decommit_delay_in_passes{tunables.decommit_delay_in_passes},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
-    is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily}
+    is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily},
+    is_pass_limited_to_minimum_committed_free_bytes{tunables.is_pass_limited_to_minimum_committed_free_bytes}
 {
 }
 
