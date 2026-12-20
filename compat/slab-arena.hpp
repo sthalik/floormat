@@ -215,6 +215,8 @@ struct arena
     // Lists of freed array extents, indexed by the parity of num_automatic_decommit_passes when each was freed.
     // allocate_extent() coalesces the extents before growing the arena.
     struct {
+        // Bit i is set when a list of first-level index i holds an extent.
+        u32 first_level_bitmap = 0;
         // Bit j of element i is set when list j of first-level index i holds an extent.
         u32 second_level_bitmaps[num_first_level_indexes] = {};
         // In 16-byte units from base. Valid while the list's bit is set.
