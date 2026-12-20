@@ -310,8 +310,6 @@ void Slab_ReplayTrace(benchmark::State& state, const char* workload)
     }
 }
 
-struct trace_tag;
-
 constexpr slab::tunables trace_tunables(slab::thread_model thread_model, slab::decommit_policy decommit_policy,
                                         usize freed_byte_decommit_threshold,
                                         bool is_free_extent_decommitted_lazily)
@@ -327,12 +325,12 @@ template<slab::thread_model ThreadModel,
          usize FreedByteDecommitThreshold = slab::tunables{}.freed_byte_decommit_threshold,
          bool IsFreeExtentDecommittedLazily = slab::tunables{}.is_free_extent_decommitted_lazily>
 using trace_resource = slab::memory_resource<
-    trace_tag, trace_tunables(ThreadModel, slab::tunables{}.decommit_policy, FreedByteDecommitThreshold,
+    void, trace_tunables(ThreadModel, slab::tunables{}.decommit_policy, FreedByteDecommitThreshold,
                               IsFreeExtentDecommittedLazily)>;
 
 template<slab::thread_model ThreadModel, slab::decommit_policy DecommitPolicy>
 using trace_resource_with_decommit_policy = slab::memory_resource<
-    trace_tag, trace_tunables(ThreadModel, DecommitPolicy, slab::tunables{}.freed_byte_decommit_threshold,
+    void, trace_tunables(ThreadModel, DecommitPolicy, slab::tunables{}.freed_byte_decommit_threshold,
                               slab::tunables{}.is_free_extent_decommitted_lazily)>;
 
 consteval slab::tunables trace_tunables_with_watermarks(double high_watermark_fraction)
@@ -348,7 +346,7 @@ consteval slab::tunables trace_tunables_with_watermarks(double high_watermark_fr
 
 template<double HighWatermarkFraction>
 using trace_resource_with_watermarks =
-    slab::memory_resource<trace_tag, trace_tunables_with_watermarks(HighWatermarkFraction)>;
+    slab::memory_resource<void, trace_tunables_with_watermarks(HighWatermarkFraction)>;
 
 constexpr slab::tunables with_decommit_delay_in_passes(slab::tunables tunables, u8 decommit_delay_in_passes)
 {
@@ -365,7 +363,7 @@ constexpr slab::tunables with_thread_cache(slab::tunables tunables)
 template<slab::tunables Tunables>
 void register_replay_trace_case(const std::string& name, const char* workload)
 {
-    benchmark::RegisterBenchmark(name, &Slab_ReplayTrace<slab_replayer<slab::memory_resource<trace_tag, Tunables>>>,
+    benchmark::RegisterBenchmark(name, &Slab_ReplayTrace<slab_replayer<slab::memory_resource<void, Tunables>>>,
                                  workload)
         ->Unit(benchmark::kMicrosecond);
 }
@@ -564,7 +562,7 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         return make_world_save_workload(path_in_temp_dir("bench/save/proto-32-quicksave.dat"_s));
     });
     register_record_case("world_save_generated", [] { return make_world_save_workload(generated_save_path()); });
-    if constexpr (decltype(json_memory_resource.value)::tunables.buffer_source == slab::buffer_source::slabs)
+    if constexpr (decltype(json_memory_resource)::tunables.buffer_source == slab::buffer_source::slabs)
         benchmark::RegisterBenchmark("Slab_RecordTrace/json_atlas_defs", [](benchmark::State& state) {
             state.SkipWithError("needs a build that defines fm_ALLOC_TRACE_SHIM=1, since the shim doesn't see "
                                 "the slab buffers that nlohmann_json gets from json_memory_resource");

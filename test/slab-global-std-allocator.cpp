@@ -18,18 +18,13 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_containers;
-struct tag_json;
-struct tag_resource_of_type;
-struct tag_json_with_pool_per_type;
-
 constexpr slab::tunables tunables = without_guard_pages(single_threaded);
 
-constinit never_destroyed<slab::memory_resource<tag_containers, tunables>> container_resource;
-constinit never_destroyed<slab::memory_resource<tag_json, slab::tunables{.buffer_source = slab::buffer_source::slabs}>>
+constinit never_destroyed<slab::memory_resource<void, tunables>> container_resource;
+constinit never_destroyed<slab::memory_resource<void, slab::tunables{.buffer_source = slab::buffer_source::slabs}>>
     json_resource;
-template<typename U> constinit never_destroyed<slab::memory_resource<tag_resource_of_type, tunables>> resource_of_type;
-constinit never_destroyed<slab::memory_resource<tag_json_with_pool_per_type, with_pool_per_type(single_threaded)>>
+template<typename U> constinit never_destroyed<slab::memory_resource<void, tunables>> resource_of_type;
+constinit never_destroyed<slab::memory_resource<void, with_pool_per_type(single_threaded)>>
     json_with_pool_per_type_resource;
 
 struct resource_per_type

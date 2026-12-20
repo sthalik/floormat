@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <list>
 #include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -16,18 +17,16 @@ namespace {
 
 using enum slab::thread_model;
 
-struct tag_construct_and_destroy;
-struct tag_allocator_and_resource;
-struct tag_std_allocator;
-struct tag_std_containers;
-struct tag_destroying_after_lock_free_deallocation;
-struct tag_aligned_8_kib;
-struct tag_operator_new;
-struct tag_64_byte_alignment;
-struct tag_vector_growth_keeping_elements;
-struct tag_pools_of_types_with_one_rounded_size;
-struct tag_pool_per_type_index_used_by_second_resource;
-struct tag_std_allocator_objects_at_each_bitmap_word_count;
+struct global_test_tag;
+using global_test_resource = slab::memory_resource<global_test_tag, without_guard_pages(single_threaded)>;
+constinit global_test_resource global_test_memory_resource;
+
+} // namespace
+
+template<>
+constexpr inline global_test_resource* slab::global_resource<global_test_resource> = &global_test_memory_resource;
+
+namespace {
 
 // std::vector allows an incomplete element type, which slab::std_allocator must support.
 struct self_referential_node
@@ -78,7 +77,7 @@ throwing_destructor::~throwing_destructor() noexcept(false)
 
 void test_construct_and_destroy()
 {
-    using R = slab::memory_resource<tag_construct_and_destroy, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     struct derived_object : product_or_sum {};
     static_assert(can_destroy<slab::allocator<product_or_sum, R>, product_or_sum>);
     static_assert(!can_destroy<slab::allocator<product_or_sum, R>, derived_object>);
@@ -133,7 +132,7 @@ void test_construct_and_destroy()
 template<slab::tunables Tunables>
 void test_allocator_and_resource_share_pools()
 {
-    using R = slab::memory_resource<tag_allocator_and_resource, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     R r;
     const slab::allocator<test_object<64>, R> a{&r};
     void* const p = a.allocate();
@@ -166,12 +165,13 @@ struct alignas(64) aligned_element { u64 values[8]; };
 template<slab::tunables Tunables>
 void test_std_allocator()
 {
-    using R = slab::memory_resource<tag_std_allocator, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<key_value, R>;
     using B = slab::std_allocator<u32, R>;
     using traits = std::allocator_traits<A>;
     static_assert(std::is_same_v<typename traits::template rebind_alloc<u32>, B>);
     static_assert(!traits::is_always_equal::value && !std::is_default_constructible_v<A>);
+    static_assert(std::is_constructible_v<A, R*> && !std::is_convertible_v<R*, A>);
     static_assert(!traits::propagate_on_container_copy_assignment::value);
     static_assert(!traits::propagate_on_container_move_assignment::value);
     static_assert(!traits::propagate_on_container_swap::value);
@@ -211,7 +211,7 @@ void test_std_allocator()
 template<slab::tunables Tunables>
 void test_std_containers()
 {
-    using R = slab::memory_resource<tag_std_containers, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     using allocator = slab::std_allocator<key_value, R>;
     constexpr u32 n = 10000;
     // The list fills several slabs, which a pool without is_empty_slab_given_back keeps after they empty.
@@ -265,10 +265,114 @@ void test_std_containers()
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
+template<slab::tunables Tunables>
+void test_array_of_std_allocators()
+{
+    using R = slab::memory_resource<void, Tunables>;
+    using A = slab::std_allocator<key_value, R>;
+    using string = std::basic_string<char, std::char_traits<char>, slab::std_allocator<char, R>>;
+    constexpr u32 num_resources = 3, num_allocators = 2 * num_resources;
+    constexpr usize num_elements_above_largest_slab = Tunables.max_slab_bytes / sizeof(key_value) + 1;
+    static_assert(sizeof(A) == sizeof(R*));
+    R r[num_resources];
+    A a[num_allocators] = {A{&r[0]}, A{&r[1]}, A{&r[2]}, A{&r[0]}, A{&r[1]}, A{&r[2]}};
+    for (u32 i = 0; i < num_allocators; i++)
+        for (u32 j = 0; j < num_allocators; j++)
+            fm_assert((a[i] == a[j]) == (i % num_resources == j % num_resources));
+
+    key_value* p[num_allocators];
+    key_value* q[num_allocators];
+    for (u32 i = 0; i < num_allocators; i++)
+    {
+        p[i] = construct_at(a[i].allocate(1), key_value{i, i * 3});
+        q[i] = a[i].allocate(7);
+    }
+    for (R& x : r)
+        fm_assert(x.template num_allocated_buffers<sizeof(key_value), alignof(key_value), key_value>() == 2);
+    // Each buffer is freed through the other allocator of its resource.
+    for (u32 i = 0; i < num_allocators; i++)
+    {
+        A& b = a[(i + num_resources) % num_allocators];
+        fm_assert(p[i]->key == i && p[i]->value == i * 3);
+        b.deallocate(p[i], 1);
+        b.deallocate(q[i], 7);
+    }
+    for (R& x : r)
+        fm_assert(x.num_allocated_buffers() == 0);
+
+    {
+        std::vector<std::list<key_value, A>> lists;
+        std::vector<std::vector<key_value, A>> vectors;
+        std::vector<string> strings;
+        lists.reserve(num_allocators);
+        vectors.reserve(num_allocators);
+        strings.reserve(num_allocators);
+        for (u32 i = 0; i < num_allocators; i++)
+        {
+            std::list<key_value, A>& list = lists.emplace_back(a[i]);
+            for (u32 j = 0; j < 100; j++)
+                list.push_back({i, j});
+            vectors.emplace_back(num_elements_above_largest_slab, key_value{i, i}, a[i]);
+            strings.emplace_back(1000, (char)('a' + i), slab::std_allocator<char, R>{a[i]});
+        }
+        for (R& x : r)
+            fm_assert(x.num_allocated_buffers() > 0);
+
+        const std::list<key_value, A> copy = lists[0];
+        fm_assert(copy.get_allocator() == a[0] && copy.size() == 100 && copy.back().value == 99);
+        lists[1] = std::move(lists[2]);
+        fm_assert(lists[1].get_allocator() == a[1] && lists[1].size() == 100 && lists[1].front().key == 2);
+        const key_value* const node = &lists[1].front();
+        lists[4] = std::move(lists[1]);
+        fm_assert(&lists[4].front() == node && lists[4].size() == 100);
+        for (u32 i = 0; i < num_allocators; i++)
+        {
+            fm_assert(vectors[i].get_allocator() == a[i] && vectors[i].back().key == i);
+            fm_assert(strings[i].get_allocator() == a[i] && strings[i][999] == (char)('a' + i));
+        }
+    }
+    for (R& x : r)
+        fm_assert(x.num_allocated_buffers() == 0);
+}
+
+void test_array_of_global_resource_allocators()
+{
+    using G = slab::std_allocator<key_value, global_test_resource>;
+    using traits = std::allocator_traits<G>;
+    constexpr u32 n = 4;
+    constexpr usize num_elements_above_largest_slab =
+        global_test_resource::tunables.max_slab_bytes / sizeof(key_value) + 1;
+    static_assert(std::is_empty_v<G> && traits::is_always_equal::value);
+    global_test_resource& r = global_test_memory_resource;
+    G g[n];
+    key_value* p[n];
+    for (u32 i = 0; i < n; i++)
+        p[i] = construct_at(g[i].allocate(1), key_value{i, i * 5});
+    fm_assert(r.num_allocated_buffers<sizeof(key_value), alignof(key_value), key_value>() == n);
+    for (u32 i = 0; i < n; i++)
+    {
+        fm_assert(p[i]->key == i && p[i]->value == i * 5);
+        g[n - 1 - i].deallocate(p[i], 1);
+    }
+    fm_assert(r.num_allocated_buffers() == 0);
+
+    {
+        std::list<key_value, G> lists[n];
+        for (u32 i = 0; i < n; i++)
+            for (u32 j = 0; j < 100; j++)
+                lists[i].push_back({i, j});
+        const key_value* const node = &lists[1].front();
+        lists[0] = std::move(lists[1]);
+        fm_assert(&lists[0].front() == node && lists[0].size() == 100);
+        const std::vector<key_value, G> vector(num_elements_above_largest_slab, key_value{7, 11});
+        fm_assert(vector.back().key == 7 && r.num_allocated_buffers() > 0);
+    }
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
 void test_destroying_after_lock_free_deallocation()
 {
-    using R = slab::memory_resource<tag_destroying_after_lock_free_deallocation,
-                                   without_guard_pages(multi_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
     void* p[3];
     for (u32 i = 0; i < 3; i++)
@@ -279,7 +383,7 @@ void test_destroying_after_lock_free_deallocation()
 
 void test_alignment_above_4096()
 {
-    using R = slab::memory_resource<tag_aligned_8_kib, without_guard_pages(single_threaded)>;
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static_assert(has_num_committed_slabs<R, 8192, 8192>);
     static_assert(can_count_committed_slabs<slab::allocator<aligned_8_kib_object, R>>);
     R r;
@@ -302,7 +406,7 @@ void test_alignment_above_4096()
 template<slab::tunables Tunables>
 void test_64_byte_alignment()
 {
-    using R = slab::memory_resource<tag_64_byte_alignment, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<aligned_element, R>;
     constexpr usize num_elements_above_largest_slab = Tunables.max_slab_bytes / sizeof(aligned_element) + 1;
     R r;
@@ -347,7 +451,7 @@ void test_64_byte_alignment()
 void test_operator_new_in_slab_allocator()
 {
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::operator_new, .has_pool_per_type = false};
-    using R = slab::memory_resource<tag_operator_new, tunables>;
+    using R = slab::memory_resource<void, tunables>;
     static_assert(!has_num_committed_slabs<R, 48, 16>);
     static_assert(!can_count_committed_slabs<slab::allocator<test_object<40>, R>>);
     R r;
@@ -413,7 +517,7 @@ void test_align_val_t_for_sizes_not_multiple_of_alignment()
 template<slab::tunables Tunables>
 void test_vector_growth_keeping_elements()
 {
-    using R = slab::memory_resource<tag_vector_growth_keeping_elements, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<u64, R>;
     constexpr u32 n = 20000;
     static_assert(n * sizeof(u64) > Tunables.max_slab_bytes);
@@ -441,7 +545,7 @@ void test_vector_growth_keeping_elements()
 template<slab::tunables Tunables>
 void test_pools_of_types_with_one_rounded_size()
 {
-    using R = slab::memory_resource<tag_pools_of_types_with_one_rounded_size, Tunables>;
+    using R = slab::memory_resource<void, Tunables>;
     constexpr bool has_pool_per_type = Tunables.has_pool_per_type;
     R r;
     const slab::allocator<same_size_a, R> a{&r};
@@ -476,8 +580,7 @@ void test_pools_of_types_with_one_rounded_size()
 template<u32... I>
 void test_pool_per_type_index_used_by_second_resource(std::integer_sequence<u32, I...>)
 {
-    using R = slab::memory_resource<tag_pool_per_type_index_used_by_second_resource,
-                                   with_pool_per_type(single_threaded)>;
+    using R = slab::memory_resource<void, with_pool_per_type(single_threaded)>;
     constexpr u32 last = sizeof...(I) - 1;
     using L = distinct_16_byte_object<last>;
     R r1, r2;
@@ -530,7 +633,7 @@ void check_std_allocator_objects(R& r, u32 serial)
 template<slab::thread_model Model, usize... I>
 void test_std_allocator_objects_at_each_bitmap_word_count(std::index_sequence<I...>)
 {
-    using R = slab::memory_resource<tag_std_allocator_objects_at_each_bitmap_word_count, with_pool_per_type(Model)>;
+    using R = slab::memory_resource<void, with_pool_per_type(Model)>;
     static_assert(((R::template pool_constants<(usize)16 << I, 1>.num_bitmap_words_per_slab == 64u >> I) && ...));
     R r;
     (check_std_allocator_objects<test_object<(usize)16 << I>>(r, (u32)I), ...);
@@ -552,6 +655,11 @@ void run_slab_allocator_object_tests()
     test_std_containers<slab::tunables{.has_pool_per_type = false}>();
     test_std_containers<without_guard_pages(single_threaded)>();
     test_std_containers<without_pool_per_type(single_threaded)>();
+    test_array_of_std_allocators<slab::tunables{.buffer_source = slab::buffer_source::slabs}>();
+    test_array_of_std_allocators<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
+    test_array_of_std_allocators<without_guard_pages(single_threaded)>();
+    test_array_of_std_allocators<with_arrays_mapped_above_largest_slab>();
+    test_array_of_global_resource_allocators();
     test_destroying_after_lock_free_deallocation();
     test_alignment_above_4096();
     test_64_byte_alignment<without_guard_pages(single_threaded)>();

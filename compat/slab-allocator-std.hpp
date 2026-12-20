@@ -3,14 +3,49 @@
 #include "integer-types.hpp"
 #include "assert.hpp"
 #include "assume-aligned.hpp"
+#include "slab-allocator.hpp"
 #include <type_traits>
 
 namespace floormat::slab {
 
-template<typename T, typename Resource>
-class std_allocator
+// A memory_resource whose Tag isn't void needs a specialization pointing at the instance that
+// std_allocator<T, Resource> allocates from. Such an allocator holds no pointer.
+template<typename Resource> constexpr inline Resource* global_resource = nullptr;
+
+namespace detail {
+
+template<typename Resource> struct resource_tag { using type = void; };
+template<typename Tag, tunables Tunables> struct resource_tag<memory_resource<Tag, Tunables>> { using type = Tag; };
+
+template<typename Resource>
+concept has_global_resource = !std::is_void_v<typename resource_tag<Resource>::type>;
+
+template<typename Resource>
+class std_allocator_resource
 {
     Resource* _resource;
+
+public:
+    explicit constexpr std_allocator_resource(Resource* resource) noexcept;
+    constexpr Resource* resource() const noexcept;
+};
+
+template<has_global_resource Resource>
+class std_allocator_resource<Resource>
+{
+    static_assert(slab::global_resource<Resource> != nullptr, "specialize slab::global_resource for this resource");
+
+public:
+    static constexpr Resource* resource() noexcept;
+};
+
+} // namespace detail
+
+template<typename T, typename Resource>
+class std_allocator : detail::std_allocator_resource<Resource>
+{
+    using base = detail::std_allocator_resource<Resource>;
+    template<typename, typename> friend class std_allocator;
 
     T* allocate_slow(usize n);
     static T* allocate_buffer(Resource* resource);
@@ -18,17 +53,19 @@ class std_allocator
 
 public:
     using value_type = T;
+    using is_always_equal = std::bool_constant<detail::has_global_resource<Resource>>;
     using propagate_on_container_copy_assignment = std::false_type;
     using propagate_on_container_move_assignment = std::false_type;
     using propagate_on_container_swap = std::false_type;
+    using base::resource;
 
-    explicit constexpr std_allocator(Resource* resource) noexcept;
+    constexpr std_allocator() noexcept requires detail::has_global_resource<Resource> = default;
+    explicit constexpr std_allocator(Resource* resource) noexcept requires (!detail::has_global_resource<Resource>);
     template<typename U> constexpr std_allocator(const std_allocator<U, Resource>& other) noexcept;
 
     [[nodiscard]] T* allocate(usize n);
     void deallocate(T* p, usize n) noexcept;
     std_allocator select_on_container_copy_construction() const noexcept;
-    constexpr Resource* resource() const noexcept;
 };
 
 template<typename T, typename U, typename Resource>
@@ -45,14 +82,6 @@ template<typename T, auto Resource> consteval auto* global_resource() noexcept
 }
 
 } // namespace detail
-
-// &Object.value as Resource instantiates Object's type wherever the allocator is named. With this type, only
-// instantiating allocate() or deallocate() does, so headers can use the allocator without slab-allocator.inl.
-template<auto& Object>
-struct never_destroyed_resource
-{
-    template<typename T> static constexpr auto* resource = &Object.value;
-};
 
 template<typename T, auto Resource>
 class global_std_allocator
@@ -74,15 +103,33 @@ template<typename T, typename U, auto Resource>
 constexpr bool operator==(const global_std_allocator<T, Resource>& a,
                           const global_std_allocator<U, Resource>& b) noexcept;
 
+template<typename Resource>
+constexpr detail::std_allocator_resource<Resource>::std_allocator_resource(Resource* resource) noexcept:
+    _resource{resource}
+{
+}
+
+template<typename Resource>
+constexpr Resource* detail::std_allocator_resource<Resource>::resource() const noexcept
+{
+    return _resource;
+}
+
+template<detail::has_global_resource Resource>
+constexpr Resource* detail::std_allocator_resource<Resource>::resource() noexcept
+{
+    return slab::global_resource<Resource>;
+}
+
 template<typename T, typename Resource>
-constexpr std_allocator<T, Resource>::std_allocator(Resource* resource) noexcept: _resource{resource}
+constexpr std_allocator<T, Resource>::std_allocator(Resource* resource) noexcept
+    requires (!detail::has_global_resource<Resource>): base{resource}
 {
 }
 
 template<typename T, typename Resource>
 template<typename U>
-constexpr std_allocator<T, Resource>::std_allocator(const std_allocator<U, Resource>& other) noexcept:
-    _resource{other.resource()}
+constexpr std_allocator<T, Resource>::std_allocator(const std_allocator<U, Resource>& other) noexcept: base{other}
 {
 }
 
@@ -108,12 +155,12 @@ template<typename T, typename Resource>
     return floormat::assume_aligned<alignment>(allocate_slow(n));
 #else
     if (__builtin_constant_p(n) && n == 1)
-        return static_cast<T*>(_resource->template allocate<sizeof(T), alignof(T), T>());
+        return static_cast<T*>(this->resource()->template allocate<sizeof(T), alignof(T), T>());
     else if (__builtin_constant_p(n))
     {
         fm_assert(n <= (usize)-1 / sizeof(T));
         return floormat::assume_aligned<alignment>(
-            static_cast<T*>(_resource->template allocate_array<alignof(T)>(n * sizeof(T))));
+            static_cast<T*>(this->resource()->template allocate_array<alignof(T)>(n * sizeof(T))));
     }
     else
         return floormat::assume_aligned<alignment>(allocate_slow(n));
@@ -126,11 +173,11 @@ template<typename T, typename Resource>
 {
     static_assert(alignof(T) <= Resource::max_alignment);
     if (n == 1) [[unlikely]]
-        return allocate_buffer(_resource);
+        return allocate_buffer(this->resource());
     else
     {
         fm_assert(n <= (usize)-1 / sizeof(T));
-        return static_cast<T*>(_resource->template allocate_array<alignof(T)>(n * sizeof(T)));
+        return static_cast<T*>(this->resource()->template allocate_array<alignof(T)>(n * sizeof(T)));
     }
 }
 
@@ -139,25 +186,19 @@ template<typename T, typename Resource>
 {
 #if !defined _MSC_VER || defined __clang__
     if (__builtin_constant_p(n) && n == 1)
-        _resource->template deallocate<sizeof(T), alignof(T), T>(p);
+        this->resource()->template deallocate<sizeof(T), alignof(T), T>(p);
     else
 #endif
     if (n == 1)
-        deallocate_buffer(_resource, p);
+        deallocate_buffer(this->resource(), p);
     else
-        _resource->template deallocate_array<alignof(T)>(p, n * sizeof(T));
+        this->resource()->template deallocate_array<alignof(T)>(p, n * sizeof(T));
 }
 
 template<typename T, typename Resource>
 std_allocator<T, Resource> std_allocator<T, Resource>::select_on_container_copy_construction() const noexcept
 {
     return *this;
-}
-
-template<typename T, typename Resource>
-constexpr Resource* std_allocator<T, Resource>::resource() const noexcept
-{
-    return _resource;
 }
 
 template<typename T, typename U, typename Resource>

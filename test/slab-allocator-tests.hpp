@@ -27,9 +27,7 @@ concept can_allocate_object = requires (const A& a) { a.allocate(); };
 template<typename A>
 concept can_count_committed_slabs = requires (const A& a) { a.num_committed_slabs(); };
 
-struct tag_size_classes;
-
-using default_resource = slab::memory_resource<tag_size_classes>;
+using default_resource = slab::memory_resource<void>;
 static_assert(default_resource::size_class_index(1, 1) == default_resource::size_class_index(16, 16));
 static_assert(default_resource::size_class_index(32, 32) != default_resource::size_class_index(32, 16));
 static_assert(default_resource::size_class_index(65536, 8192) < default_resource::num_size_classes);
