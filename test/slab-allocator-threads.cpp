@@ -27,6 +27,8 @@ struct tag_lock_free_poisoning;
 struct tag_live_bytes_with_deallocating_threads;
 struct tag_one_allocating_thread;
 struct tag_multi_threaded;
+struct tag_thread_cache_buffers_freed_at_thread_exit;
+struct tag_thread_cache_buffers_freed_at_resource_destruction;
 struct tag_deallocating_while_allocating;
 struct tag_guard_pages_with_deallocating_threads;
 struct tag_slab_given_back_in_merge;
@@ -423,9 +425,9 @@ void test_one_allocating_thread()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+template<typename R>
 void test_multi_threaded()
 {
-    using R = slab::memory_resource<tag_multi_threaded, without_guard_pages(multi_threaded)>;
     R r;
     const slab::allocator<stamped_buffer, R> a{&r};
     constexpr u32 num_threads = 4, num_rounds = 2000, num_buffers_per_round = 16, max_buffers_out = 64;
@@ -493,6 +495,56 @@ void test_multi_threaded()
     for (u32 i = 0; i < num_buffers; i++)
         fm_assert(seen[i] == 1);
     fm_assert(a.num_allocated_buffers() == 0);
+}
+
+constexpr slab::tunables with_thread_cache(slab::tunables tunables)
+{
+    tunables.has_thread_cache = true;
+    return tunables;
+}
+
+void test_thread_cache_buffers_freed_at_thread_exit()
+{
+    using R = slab::memory_resource<tag_thread_cache_buffers_freed_at_thread_exit,
+                                    with_thread_cache(without_guard_pages(multi_threaded))>;
+    R r;
+    run_threads<2>([&](u32 i) {
+        // volatile keeps the size from constant folding, so allocate_array() goes through allocate_array_buffer.
+        volatile usize array_bytes = 48 + i;
+        void* buffers[100];
+        void* arrays[100];
+        for (void*& p : buffers)
+            p = r.allocate<64, 8>();
+        for (void*& p : arrays)
+            p = r.allocate_array<8>(array_bytes);
+        for (void* p : buffers)
+            r.deallocate<64, 8>(p);
+        for (void* p : arrays)
+            r.deallocate_array<8>(p, array_bytes);
+        fm_assert(r.num_allocated_buffers() > 0);
+    });
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
+void test_thread_cache_buffers_freed_at_resource_destruction()
+{
+    using R = slab::memory_resource<tag_thread_cache_buffers_freed_at_resource_destruction,
+                                    with_thread_cache(without_guard_pages(multi_threaded))>;
+    auto* const r = new R;
+    std::latch is_buffer_cached{1}, is_resource_destroyed{1};
+    std::thread t{[&] {
+        r->deallocate<64, 8>(r->allocate<64, 8>());
+        is_buffer_cached.count_down();
+        is_resource_destroyed.wait();
+        // The destroyed resource's bin stays until thread exit, beside the new resource's bin.
+        R r2;
+        r2.deallocate<64, 8>(r2.allocate<64, 8>());
+    }};
+    is_buffer_cached.wait();
+    // Fails in destroy_pool() unless the thread's cached buffers went back to the pool.
+    delete r;
+    is_resource_destroyed.count_down();
+    t.join();
 }
 
 constexpr slab::tunables with_8_kib_slabs(slab::thread_model thread_model, bool is_empty_slab_given_back)
@@ -2084,7 +2136,11 @@ void Test::test_slab_allocator_threads()
     test_lock_free_poisoning();
     test_live_bytes_with_deallocating_threads();
     test_one_allocating_thread();
-    test_multi_threaded();
+    test_multi_threaded<slab::memory_resource<tag_multi_threaded, without_guard_pages(multi_threaded)>>();
+    test_multi_threaded<
+        slab::memory_resource<tag_multi_threaded, with_thread_cache(without_guard_pages(multi_threaded))>>();
+    test_thread_cache_buffers_freed_at_thread_exit();
+    test_thread_cache_buffers_freed_at_resource_destruction();
     test_threads_creating_and_reclaiming_slabs();
     test_concurrent_reclamation();
     test_concurrent_maintenance<multi_threaded, 16, false>();

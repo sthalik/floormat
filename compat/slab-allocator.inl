@@ -186,6 +186,7 @@ template<u32 NumWords, thread_model ThreadModel>
     }
     else
     {
+        fm_debug3_assert(atomic_load(&s.thread_cache_key, memory_order::relaxed) == (u32)-1);
         auto& d = static_cast<slab_deallocation_bitmap<NumWords>*>(s.deallocation_bitmaps)[k];
         const u64 old = atomic_fetch_or(&d.words[w], mask, memory_order::acq_rel);
         // Passes a second free of p whose lookup ran before a merge gave back slab k. Catching that would need a
@@ -609,7 +610,9 @@ template<typename Tag, tunables Tunables>
 template<u32 NumWords>
 constexpr auto memory_resource<Tag, Tunables>::allocate_array_buffer_function()
 {
-    if constexpr (Tunables.thread_model != thread_model::single_threaded)
+    if constexpr (has_thread_cache)
+        return &allocate_buffer_with_thread_cache;
+    else if constexpr (Tunables.thread_model != thread_model::single_threaded)
         return &detail::allocate_buffer_in_pool<NumWords, Tunables.thread_model>;
     else
         return &detail::allocate_buffer_in_pool_fastpath<NumWords>;
@@ -620,7 +623,9 @@ template<u32 NumWords>
 constexpr auto memory_resource<Tag, Tunables>::deallocate_array_buffer_function()
 {
     constexpr bool is_empty_slab_given_back = Tunables.is_empty_slab_given_back;
-    if constexpr (Tunables.thread_model != thread_model::single_threaded)
+    if constexpr (has_thread_cache)
+        return &deallocate_buffer_with_thread_cache;
+    else if constexpr (Tunables.thread_model != thread_model::single_threaded)
         return &detail::deallocate_buffer_in_pool<NumWords, Tunables.thread_model, false, is_empty_slab_given_back>;
     else if constexpr (Tunables.is_slab_of_last_deallocation_cached)
         return &detail::deallocate_buffer_in_pool_fastpath<NumWords, is_empty_slab_given_back>;
@@ -724,6 +729,45 @@ void memory_resource<Tag, Tunables>::deallocate_without_slabs(void* p, usize byt
 }
 
 template<typename Tag, tunables Tunables>
+[[fm_always_inline]] inline detail::thread_cache_bin*
+memory_resource<Tag, Tunables>::find_thread_cache_bin(pool_type& pool) noexcept
+{
+    const detail::thread_cache& cache = detail::current_thread_cache;
+    const u32 key = atomic_load(&pool.s.thread_cache_key, memory_order::relaxed);
+    detail::thread_cache_bin* const bin = key < cache.num_bins ? cache.bins[key] : nullptr;
+    fm_debug3_assert(!bin || bin->pool == &pool);
+    return bin;
+}
+
+template<typename Tag, tunables Tunables>
+[[fm_always_inline]] inline char*
+memory_resource<Tag, Tunables>::allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept
+{
+    detail::thread_cache_bin* const bin = find_thread_cache_bin(pool);
+    char* p;
+    if (bin && bin->num_buffers) [[likely]]
+        p = static_cast<char*>(bin->buffers[--bin->num_buffers]);
+    else
+        p = detail::refill_thread_cache_bin(pool);
+    detail::unpoison_memory_region(p, bytes);
+    return p;
+}
+
+template<typename Tag, tunables Tunables>
+[[fm_always_inline]] inline void
+memory_resource<Tag, Tunables>::deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept
+{
+    detail::thread_cache_bin* const bin = find_thread_cache_bin(pool);
+    if (bin && bin->num_buffers < bin->capacity) [[likely]]
+    {
+        detail::poison_memory_region(p, pool.P.buffer_bytes);
+        bin->buffers[bin->num_buffers++] = p;
+    }
+    else
+        detail::push_to_thread_cache_bin_slowpath(pool, p);
+}
+
+template<typename Tag, tunables Tunables>
 auto memory_resource<Tag, Tunables>::check_thread_collision() noexcept
 {
 #ifdef FM_NO_DEBUG3
@@ -761,6 +805,8 @@ template<usize Size, usize Align, typename T>
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
             return assume_aligned<min_buffer_alignment<Align>>(p);
         }
+        else if constexpr (has_thread_cache)
+            return assume_aligned<P.buffer_align>(allocate_buffer_with_thread_cache(*pool, Size));
         else
         {
             if constexpr (is_multi_threaded)
@@ -797,6 +843,8 @@ template<usize Size, usize Align, typename T>
             deallocate_without_slabs(p, Size, min_buffer_alignment<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
+        else if constexpr (has_thread_cache)
+            deallocate_buffer_with_thread_cache(*pool, p);
         else
             detail::deallocate_buffer<P.num_bitmap_words_per_slab>(
                 P, pool->s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab,
