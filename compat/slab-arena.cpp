@@ -304,9 +304,12 @@ void assert_extent_boundary_entries(const arena& a, usize start, usize end, u32 
 u32 exchange_slab_index(arena& a, u32 unit, u32 slab)
 {
     u32 entry = load_pagemap_entry(a, unit), new_entry;
-    do
-        new_entry = slab << arena::num_extent_start_bits | (entry & extent_start_mask);
-    while (!atomic_compare_exchange_weak(&a.pagemap[unit], entry, new_entry, memory_order::relaxed));
+    if (a.thread_model == thread_model::single_threaded)
+        store_pagemap_entry(a, unit, slab << arena::num_extent_start_bits | (entry & extent_start_mask));
+    else
+        do
+            new_entry = slab << arena::num_extent_start_bits | (entry & extent_start_mask);
+        while (!atomic_compare_exchange_weak(&a.pagemap[unit], entry, new_entry, memory_order::relaxed));
     return slab_index(entry);
 }
 
@@ -350,12 +353,17 @@ void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
         store_extent_boundary_entries(a, start, end, entry);
     if (start % bytes_per_pagemap_entry)
     {
-        // Keeps the slab index, which a lock-free push_pending_array_extent() may change meanwhile.
         const u32 u = (u32)(start / bytes_per_pagemap_entry);
         u32 entry = load_pagemap_entry(a, u), new_entry;
-        do
-            new_entry = (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16);
-        while (!atomic_compare_exchange_weak(&a.pagemap[u], entry, new_entry, memory_order::relaxed));
+        if (a.thread_model == thread_model::single_threaded)
+            store_pagemap_entry(a, u, (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16));
+        else
+        {
+            // Keeps the slab index, which a lock-free push_pending_array_extent() may change meanwhile.
+            do
+                new_entry = (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16);
+            while (!atomic_compare_exchange_weak(&a.pagemap[u], entry, new_entry, memory_order::relaxed));
+        }
     }
 }
 
