@@ -32,6 +32,15 @@ constexpr u64 buffer_index_multiplier(u64 buffer_bytes)
     return ((u64{1} << 32) + buffer_bytes - 1) / buffer_bytes;
 }
 
+constexpr u32 slab_ownership_record_bytes(u32 num_words)
+{
+    constexpr u32 line_bytes = (u32)hardware_destructive_interference_size;
+    const u32 free_bitmap_bytes = num_words == 1 ? 16 : 16 + num_words * 8;
+    const u32 remote_deallocation_bitmap_bytes = num_words == 1 ? 8 : 8 + num_words * 8;
+    return (8 + free_bitmap_bytes + line_bytes - 1) / line_bytes * line_bytes +
+           (8 + remote_deallocation_bitmap_bytes + line_bytes - 1) / line_bytes * line_bytes;
+}
+
 struct pool_constants
 {
     static constexpr u32 max_nonfull_slab_bitmap_levels = 4, max_given_back_slab_bitmap_levels = 4;
@@ -61,16 +70,20 @@ struct pool_constants
     u32 given_back_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 emptied_slab_bitmap_level_offset[max_given_back_slab_bitmap_levels] = {};
     u32 free_bitmap_bytes = 0, free_bitmap_offset = 0;
+    // Offset of slab 0's slab_ownership_record in the pool's reservation, or 0 without thread-owned slabs.
+    u32 ownership_record_offset = 0;
     usize header_reservation_bytes = 0;
     bool is_slab_of_last_deallocation_cached = true;
     bool is_empty_slab_given_back = false;
+    bool has_thread_owned_slabs = false;
 
     constexpr pool_constants(usize size, usize alignment, const tunables& tunables);
 };
 
 constexpr pool_constants::pool_constants(usize size, usize alignment, const tunables& tunables):
     is_slab_of_last_deallocation_cached{tunables.is_slab_of_last_deallocation_cached},
-    is_empty_slab_given_back{tunables.is_empty_slab_given_back}
+    is_empty_slab_given_back{tunables.is_empty_slab_given_back},
+    has_thread_owned_slabs{tunables.thread_model == thread_model::multi_threaded && tunables.has_thread_owned_slabs}
 {
     auto to_u32 = [](u64 x) {
         fm_assert(x <= (u32)-1);
@@ -144,6 +157,12 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     free_bitmap_bytes = num_bitmap_words_per_slab == 1 ? 16 : 16 + num_bitmap_words_per_slab * 8;
     free_bitmap_offset = to_u32(round_up(offset, page_bytes) + header_page_offset);
     offset = round_up(free_bitmap_offset + u64{max_slabs} * free_bitmap_bytes, page_bytes);
+    if (has_thread_owned_slabs)
+    {
+        ownership_record_offset = to_u32(offset + header_page_offset);
+        offset = round_up(ownership_record_offset +
+                          u64{max_slabs} * slab_ownership_record_bytes(num_bitmap_words_per_slab), page_bytes);
+    }
     fm_assert(offset <= (usize)-1);
     header_reservation_bytes = (usize)offset;
 }
@@ -195,6 +214,44 @@ struct slab_free_bitmap<1>
 
 // pool_constants computes free_bitmap_bytes as these sizes.
 static_assert(sizeof(slab_free_bitmap<1>) == 16 && sizeof(slab_free_bitmap<2>) == 16 + 2 * 8);
+
+// Bit i of words is set when a thread freed buffer i into a slab another thread owned, after the slab's owner last
+// collected such buffers. Bit w of summary is set when words[w] may be nonzero.
+template<u32 NumWords>
+struct remote_deallocation_bitmap
+{
+    alignas(8) u64 summary;
+    u64 words[NumWords];
+};
+
+template<>
+struct remote_deallocation_bitmap<1>
+{
+    alignas(8) u64 words[1];
+};
+
+// Values of slab_ownership_record::owner other than the owning thread's thread_cache::slab_owner_id. A slab whose
+// owner released it full has no_owner. The pool's lock guards a slab owned_by_pool.
+constexpr inline u32 no_owner = 0, owned_by_pool = 1;
+// Set in an owning thread's owner word by threads that freed buffers into its slab, so the owner collects them.
+constexpr inline u32 has_remote_deallocations_bit = 1u << 31;
+
+// Element k of pool_state::ownership_records, under thread-owned slabs.
+template<u32 NumWords>
+struct slab_ownership_record
+{
+    // Links of the owning thread's list of its slabs other than its current one.
+    alignas(hardware_destructive_interference_size) u32 next_owned_slab;
+    u32 prev_owned_slab;
+    // The slab's free buffers while a thread owns it or it has no_owner. The pool's free bitmap shows it full then.
+    slab_free_bitmap<NumWords> free_bitmap;
+    alignas(hardware_destructive_interference_size) u32 owner;
+    remote_deallocation_bitmap<NumWords> remote_deallocations;
+};
+
+static_assert(sizeof(slab_ownership_record<1>) == slab_ownership_record_bytes(1) &&
+              sizeof(slab_ownership_record<2>) == slab_ownership_record_bytes(2) &&
+              sizeof(slab_ownership_record<64>) == slab_ownership_record_bytes(64));
 
 template<thread_model ThreadModel> struct pool_state;
 
@@ -252,6 +309,7 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     // Index of the pool's bin in every thread's thread_cache::bins, or (u32)-1 before a thread first caches its
     // buffers. Never reused by another pool.
     u32 thread_cache_key = (u32)-1;
+    void* ownership_records = nullptr;
 
     alignas(hardware_destructive_interference_size) u32 is_locked = 0;
     // Read and written only with the pool locked.
@@ -304,6 +362,25 @@ constexpr u32 thread_cache_bin_capacity(u32 buffer_bytes)
     return capacity >= 2 ? capacity : 0;
 }
 
+// One thread's slabs of one pool with thread-owned slabs.
+struct owned_slab_state
+{
+    // The slab the thread allocates from, which has a free buffer, or nullptr and (u32)-1.
+    void* current_slab_record;
+    char* first_buffer_address_of_current_slab;
+    u32 current_slab;
+    // Head of the list of the thread's other slabs, each with a free buffer, or (u32)-1.
+    u32 first_owned_slab;
+    // The slab the thread last freed into while owning it. Its bytes are 0 once the thread no longer owns it.
+    void* record_of_last_deallocation;
+    char* first_buffer_address_of_last_deallocation;
+    u32 slab_of_last_deallocation;
+    u32 slab_bytes_of_last_deallocation;
+    // Buffers the thread allocated minus those it freed without the pool's lock. Stored with relaxed atomic stores,
+    // since num_allocated_buffers_with_thread_owned_slabs() reads it from other threads.
+    i32 net_allocated_buffers;
+};
+
 // One thread's free buffers of one pool, which that thread alone allocates and frees.
 struct thread_cache_bin
 {
@@ -314,7 +391,12 @@ struct thread_cache_bin
     thread_cache_bin* prev_of_pool = nullptr;
     thread_cache_bin* next_of_pool = nullptr;
     thread_cache_bin* next_of_thread = nullptr;
-    void* buffers[max_thread_cache_buffers];
+    union
+    {
+        void* buffers[max_thread_cache_buffers];
+        // Active in the bins of pools with thread-owned slabs, whose capacity is 0.
+        owned_slab_state owned_slabs;
+    };
 };
 
 struct thread_cache
@@ -322,6 +404,9 @@ struct thread_cache
     // Indexed by pool_state::thread_cache_key. Bins of destroyed pools stay until the thread exits.
     thread_cache_bin** bins = nullptr;
     u32 num_bins = 0;
+    // The thread's value in the owner words of its slabs, never given to another thread, or 0 before its first bin
+    // for a pool with thread-owned slabs.
+    u32 slab_owner_id = 0;
     thread_cache_bin* first_bin = nullptr;
     // True once thread exit freed the thread's cached buffers. Destructors of thread_local objects that run later
     // allocate and free without the cache.
@@ -342,6 +427,13 @@ void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool,
 void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 // Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
 void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
+// Returns a buffer from the calling thread's slabs of pool, first taking a slab from the pool when none of them has
+// a free buffer. Here and below, the pool has thread-owned slabs.
+char* allocate_buffer_with_thread_owned_slabs_slowpath(pool<thread_model::multi_threaded>& pool) noexcept;
+void deallocate_buffer_with_thread_owned_slabs_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
+// Moves the calling thread's empty slabs to pool, after collecting the buffers other threads freed into them.
+void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
+u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
 
 // The caller holds the pool's lock under multi_threaded. Slow memory operations temporarily release it.
 template<u32 NumWords, thread_model ThreadModel>
@@ -410,7 +502,8 @@ class memory_resource final
 
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
-    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs;
+    static constexpr bool has_thread_owned_slabs = is_multi_threaded && has_slabs && Tunables.has_thread_owned_slabs;
+    static constexpr bool has_thread_cache = is_multi_threaded && has_slabs && !Tunables.has_thread_owned_slabs;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
     using pool_type = detail::pool<Tunables.thread_model>;
 
@@ -452,6 +545,13 @@ class memory_resource final
     [[fm_always_inline]] static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
     [[fm_always_inline]] static char* allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept;
     [[fm_always_inline]] static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
+    // NumWords and the u32 arguments are P's members of the same names, so constants can replace their loads.
+    template<u32 NumWords> [[fm_always_inline]]
+    static char* allocate_buffer_with_thread_owned_slabs(pool_type& pool, usize bytes, u32 buffer_bytes) noexcept;
+    template<u32 NumWords> [[fm_always_inline]]
+    static void deallocate_buffer_with_thread_owned_slabs(pool_type& pool, void* p, const detail::pool_constants& P,
+                                                          u32 buffer_bytes, u32 buffer_index_multiplier,
+                                                          u32 num_buffers_per_slab) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;
@@ -551,10 +651,11 @@ public:
         requires (std::has_single_bit(Align) && Align <= max_alignment);
 
     // Gives back empty slabs and decommits free extents except their end pages and the 2 MiB pages they hold in
-    // part. Slabs holding buffers cached by other threads stay.
+    // part. Slabs holding buffers cached by other threads, or owned by them, stay.
     void release_unused_memory() noexcept;
 
-    // Each is exact only while no deallocate() is running. Buffers in other threads' caches count as allocated.
+    // Each is exact only while no allocate() or deallocate() is running. Buffers in other threads' caches count as
+    // allocated.
     template<usize Size, usize Align, typename T = void> u32 num_allocated_buffers() noexcept;
     // Returns the number of allocated buffers in all pools, array extents and large buffers included.
     u32 num_allocated_buffers() noexcept;

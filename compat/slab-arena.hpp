@@ -66,6 +66,8 @@ struct tunables
                                         ? slab::buffer_source::operator_new
                                         : slab::buffer_source::slabs;
     bool has_pool_per_type = true;
+    // Under multi_threaded, when true, threads allocate from and free into slabs they own without the pool's lock.
+    bool has_thread_owned_slabs = false;
     // When true, a pool keeps one empty slab and gives back the others as each empties.
     bool is_empty_slab_given_back = true;
     // An arena with no fitting free extent uses more of its reservation while its pools' emptied slabs hold
