@@ -2,12 +2,10 @@
 #include "compat/split-string.hpp"
 #include "compat/assert.hpp"
 #include "compat/array-size.hpp"
-#include "compat/zip.hpp"
 #include <algorithm>
 #include <ranges>
 #include <cr/Array.h>
 #include <cr/String.h>
-#include <cr/StringIterable.h>
 
 namespace floormat {
 
@@ -17,8 +15,6 @@ static_assert(std::forward_iterator<split_string_view::iterator>);
 static_assert(!std::bidirectional_iterator<split_string_view::iterator>);
 static_assert(std::is_same_v<std::iterator_traits<split_string_view::iterator>::iterator_category, std::input_iterator_tag>);
 static_assert(std::ranges::forward_range<split_string_view>);
-static_assert(std::ranges::contiguous_range<split_array>);
-static_assert(std::ranges::sized_range<split_array>);
 
 // Pointers are compared, not just contents: a token that matches by value but points
 // elsewhere means the view was rebuilt instead of sliced out of the input.
@@ -170,47 +166,6 @@ void test_ranges()
     fm_assert(n == 2);
 }
 
-void test_split_array()
-{
-    constexpr auto str = "a,bb,,ccc"_s;
-    const split_array arr{split_string_without_empty_parts(str, ',')};
-    fm_assert(arr.size() == 3);
-    fm_assert(!arr.isEmpty());
-    fm_assert(arr.data() == arr.begin());
-    fm_assert(arr.end() - arr.begin() == 3);
-
-    // Indexing is through the ArrayView conversion rather than a member operator[].
-    const ArrayView<const StringView> view = arr;
-    constexpr part expected[] = { {0, 1}, {2, 2}, {6, 3} };
-    for (const auto& [v, e] : zip(view, expected))
-    {
-        fm_assert(v.data() == str.data() + e.offset);
-        fm_assert(v.size() == e.size);
-    }
-
-    fm_assert(std::ranges::equal(arr, split_string_without_empty_parts(str, ',')));
-    fm_assert("/"_s.join(arr) == "a/bb/ccc"_s);
-
-    fm_assert(split_array{}.isEmpty());
-    fm_assert(split_array{split_string(""_s, ',')}.isEmpty());
-}
-
-void test_split_array_full()
-{
-    char buf[split_array::max_size * 2];
-    u32 n = 0;
-    for (u32 i = 0; i < split_array::max_size; i++)
-    {
-        if (i > 0)
-            buf[n++] = ',';
-        buf[n++] = char('a' + i);
-    }
-    const StringView str{buf, n};
-    const split_array arr{split_string(str, ',')};
-    fm_assert(arr.size() == split_array::max_size);
-    fm_assert(std::ranges::equal(arr, split_string(str, ',')));
-}
-
 void test_embedded_nul()
 {
     constexpr char raw[] = { 'a', '\0', 'b', ',', 'c' };
@@ -265,30 +220,6 @@ void test_long_input()
     const StringView str{buf, n};
     compare(split_string(str, ','), str.split(','));
     compare(split_string_on_any_without_empty_parts(str, ",;"_s), str.splitOnAnyWithoutEmptyParts(",;"_s));
-}
-
-void test_split_into()
-{
-    StringView buf[8];
-    const auto parts = split_string_into(buf, split_string_without_empty_parts("a,,b,c"_s, ','));
-    fm_assert(parts.size() == 3);
-    fm_assert(parts[0] == "a"_s);
-    fm_assert(parts[1] == "b"_s);
-    fm_assert(parts[2] == "c"_s);
-
-    // The returned prefix is what makes this usable as a StringIterable.
-    fm_assert("/"_s.join(parts) == "a/b/c"_s);
-
-    StringView buf2[3];
-    const auto parts2 = split_string_into(buf2, split_string("a,b,c"_s, ','));
-    fm_assert(parts2.data() == buf2);
-    fm_assert(parts2.size() == 3);
-
-    StringView buf3[4];
-    fm_assert(split_string_into(buf3, split_string(",,"_s, ',')).size() == 3);
-
-    StringView buf4[4];
-    fm_assert(split_string_into(buf4, split_string(""_s, ',')).isEmpty());
 }
 
 constexpr StringView substring_inputs[] = {
@@ -448,20 +379,6 @@ void test_substring_alignment_sweep()
         }
 }
 
-void test_substring_containers()
-{
-    constexpr auto str = "a::bb::::ccc"_s;
-    const split_array arr{split_string_on_substring_without_empty_parts(str, "::"_s)};
-    fm_assert(arr.size() == 3);
-    fm_assert("/"_s.join(arr) == "a/bb/ccc"_s);
-
-    constexpr StringView delims[] = { "::"_s, "--"_s };
-    StringView buf[8];
-    const auto parts = split_string_into(buf, split_string_on_any_substring_without_empty_parts("a--b::c"_s, delims));
-    fm_assert(parts.size() == 3);
-    fm_assert("/"_s.join(parts) == "a/b/c"_s);
-}
-
 void test_any_substring_initializer_list()
 {
     constexpr auto str = "a\r\nb\nc\r\n"_s;
@@ -478,15 +395,6 @@ void test_any_substring_initializer_list()
         compare(split_string_on_any_substring(s, {","_s}), s.split(','));
         compare(split_string_on_any_substring_without_empty_parts(s, {","_s}), s.splitWithoutEmptyParts(','));
     }
-
-    const split_array arr{split_string_on_any_substring_without_empty_parts("a::bb--ccc"_s, {"::"_s, "--"_s})};
-    fm_assert(arr.size() == 3);
-    fm_assert("/"_s.join(arr) == "a/bb/ccc"_s);
-
-    StringView buf[8];
-    const auto tokens = split_string_into(buf, split_string_on_any_substring("x||y|z"_s, {"||"_s, "|"_s}));
-    fm_assert(tokens.size() == 3);
-    fm_assert("/"_s.join(tokens) == "x/y/z"_s);
 }
 
 } // namespace
@@ -499,13 +407,10 @@ void Test::test_split()
     test_iterator();
     test_multipass();
     test_ranges();
-    test_split_array();
-    test_split_array_full();
     test_embedded_nul();
     test_non_ascii();
     test_alignment_sweep();
     test_long_input();
-    test_split_into();
     test_substring_against_corrade();
     test_substring_empty_delimiter();
     test_substring_without_empty_parts();
@@ -517,7 +422,6 @@ void Test::test_split()
     test_any_substring_degenerate();
     test_any_substring_narrowing();
     test_substring_alignment_sweep();
-    test_substring_containers();
     test_any_substring_initializer_list();
 }
 

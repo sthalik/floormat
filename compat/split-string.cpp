@@ -116,28 +116,4 @@ split_string_view split_string_on_any_substring(StringView str, std::initializer
 split_string_view split_string_on_any_substring_without_empty_parts(StringView str, std::initializer_list<StringView> delims) noexcept
 { return split_string_on_any_substring_without_empty_parts(str, ArrayView<const StringView>{delims.begin(), delims.size()}); }
 
-ArrayView<StringView> split_string_into(ArrayView<StringView> out, split_string_view range)
-{
-    u32 i = 0;
-    for (StringView token : range)
-    {
-        fm_assert(i < out.size());
-        out[i++] = token;
-    }
-    return out.prefix(i);
-}
-
-split_array::split_array(split_string_view range)
-{
-    for (StringView token : range)
-        _parts.push_back(token);
-}
-
-u32 split_array::size() const noexcept { return _parts.size(); }
-bool split_array::isEmpty() const noexcept { return _parts.empty(); }
-const StringView* split_array::data() const noexcept { return _parts.data(); }
-const StringView* split_array::begin() const noexcept { return _parts.begin(); }
-const StringView* split_array::end() const noexcept { return _parts.end(); }
-split_array::operator ArrayView<const StringView>() const noexcept { return _parts; }
-
 } // namespace floormat
