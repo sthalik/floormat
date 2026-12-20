@@ -425,6 +425,10 @@ char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
 void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
 // Frees the buffers in bin, which is pool's. No other thread may use bin meanwhile.
 void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
+// Frees the buffers in bin, which is pool's, under the pool lock the caller holds.
+// No other thread may use bin meanwhile.
+void free_buffers_of_thread_cache_bin_while_pool_locked(pool<thread_model::multi_threaded>& pool,
+                                                        thread_cache_bin& bin) noexcept;
 // Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
 void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
 // Returns a buffer from the calling thread's slabs of pool, first taking a slab from the pool when none of them has
