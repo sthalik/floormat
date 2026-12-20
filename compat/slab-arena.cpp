@@ -813,24 +813,31 @@ extent_bounds take_last_extent_if_free(arena& a)
 // The first bytes of an uncoalesced array extent. Offsets are in 16-byte units from the arena's base.
 struct uncoalesced_array_extent_header
 {
-    u32 next, start, end;
+    u32 next, end;
+    bool is_merged_into_free_extent;
 };
 
 // Returns the extent's size, which can exceed bytes by the unused bytes beside the array. The bytes are
 // those allocate_extent() got for the array extent at first.
+template<thread_model ThreadModel>
 usize push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
 {
     const usize first_byte = (usize)first * 16;
     const extent_bounds e = find_extent(a, first_byte, bytes);
+    // is_uncoalesced_array_extent_at() reads the marker at the payload's first unit from the extent's start.
+    fm_debug3_assert((e.start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry ==
+                     (first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+    // is_preceded_by_uncoalesced_array_extent() reads this marker from the next extent's start.
+    (void)exchange_slab_index<ThreadModel>(a, (u32)((e.end - 1) / bytes_per_pagemap_entry),
+                                           arena::freed_array_extent_marker);
 #if fm_ASAN
     __asan_poison_memory_region(a.base + e.start, e.end - e.start);
 #endif
     const auto [fl, sl] = free_list_of_size(bytes / 16);
     auto& lists = a.uncoalesced_array_extent_lists;
     const u32 next = lists.second_level_bitmaps[fl] & 1u << sl ? lists.first_extents[fl][sl] : (u32)-1;
-    store_into_free_extent(a.base + first_byte,
-                           uncoalesced_array_extent_header{next, (u32)(e.start / 16), (u32)(e.end / 16)});
-    lists.first_extents[fl][sl] = first;
+    store_into_free_extent(a.base + e.start, uncoalesced_array_extent_header{next, (u32)(e.end / 16), false});
+    lists.first_extents[fl][sl] = (u32)(e.start / 16);
     lists.second_level_bitmaps[fl] |= 1u << sl;
     a.num_uncoalesced_array_extents++;
     a.uncoalesced_array_extent_bytes += e.end - e.start;
@@ -852,9 +859,9 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
     u32 previous = (u32)-1, current = lists.first_extents[fl][sl];
     for (u32 i = 0; i < max_uncoalesced_array_extents_tested && current != (u32)-1; i++)
     {
-        const usize freed_first_byte = (usize)current * 16;
-        const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + freed_first_byte);
-        const usize start = (usize)h.start * 16, end = (usize)h.end * 16;
+        const usize start = (usize)current * 16;
+        const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
+        const usize end = (usize)h.end * 16;
         const usize first = round_up(start, alignment), last = first + bytes;
         // find_extent() must find the same bounds from the new first and bytes.
         if (first - start >= bytes_per_pagemap_entry || last > end || end - last >= bytes_per_pagemap_entry)
@@ -880,9 +887,12 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
             a.num_uncoalesced_array_extents--;
             a.uncoalesced_array_extent_bytes -= end - start;
             subtract_from_net_bytes_freed(a, end - start);
-            const u32 unit = (u32)((freed_first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+            const u32 unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
             const u32 old_slab = exchange_slab_index<ThreadModel>(a, unit, arena::array_extent_marker);
             fm_assert(old_slab == arena::freed_array_extent_marker);
+            [[maybe_unused]] const u32 old_last_slab = exchange_slab_index<ThreadModel>(
+                a, (u32)((end - 1) / bytes_per_pagemap_entry), arena::array_extent_marker);
+            fm_debug3_assert(old_last_slab == arena::freed_array_extent_marker);
 #ifndef FM_NO_DEBUG3
             (void)exchange_slab_index<ThreadModel>(a, unit + 1, arena::array_extent_marker);
             store_array_extent_size<ThreadModel>(a, (u32)(first / 16), array_bytes);
@@ -910,6 +920,21 @@ u32 reverse_uncoalesced_array_extent_list(arena& a, u32 first)
     return reversed;
 }
 
+// start is an extent boundary in bytes.
+bool is_uncoalesced_array_extent_at(const arena& a, usize start)
+{
+    return start < (usize)a.bump_offset * 16 &&
+           slab_index(load_pagemap_entry(a, (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry)))
+           == arena::freed_array_extent_marker;
+}
+
+bool is_preceded_by_uncoalesced_array_extent(const arena& a, usize start)
+{
+    return start > 0 && slab_index(load_pagemap_entry(a, (u32)((start - 1) / bytes_per_pagemap_entry)))
+                        == arena::freed_array_extent_marker;
+}
+
+// Puts each run of adjacent uncoalesced array extents on a free list as one extent.
 template<decommit_policy DecommitPolicy>
 void coalesce_array_extents(arena& a)
 {
@@ -917,6 +942,7 @@ void coalesce_array_extents(arena& a)
     // Lists start with their newest extent. Passes that stop early decommit extents listed longest ago first.
     const bool is_oldest_extent_listed_first =
         DecommitPolicy == decommit_policy::committed_free_byte_watermarks;
+    // put_extent_on_free_list() overwrites no header this loop reads later.
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 bits = std::exchange(lists.second_level_bitmaps[fl], 0u); bits; bits &= bits - 1)
         {
@@ -925,8 +951,22 @@ void coalesce_array_extents(arena& a)
                 first = reverse_uncoalesced_array_extent_list(a, first);
             while (first != (u32)-1)
             {
-                const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + (usize)first * 16);
-                put_extent_on_free_list<DecommitPolicy>(a, (usize)h.start * 16, (usize)h.end * 16);
+                const usize start = (usize)first * 16;
+                const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
+                // Only a run's first extent puts it on a free list. That can change the pagemap entry read for
+                // the second extent, so the walk flags the extents it merges.
+                if (!h.is_merged_into_free_extent && !is_preceded_by_uncoalesced_array_extent(a, start))
+                {
+                    usize end = (usize)h.end * 16;
+                    while (is_uncoalesced_array_extent_at(a, end))
+                    {
+                        auto successor = load_from_free_extent<uncoalesced_array_extent_header>(a.base + end);
+                        successor.is_merged_into_free_extent = true;
+                        store_into_free_extent(a.base + end, successor);
+                        end = (usize)successor.end * 16;
+                    }
+                    put_extent_on_free_list<DecommitPolicy>(a, start, end);
+                }
                 first = h.next;
             }
         }
@@ -954,8 +994,11 @@ void free_pending_extents(arena& a)
         const auto h = load_from_free_extent<pending_extent_header>(a.base + first_byte);
         const u32 unit = (u32)((first_byte + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
         usize extent_bytes;
-        if (slab_index(load_pagemap_entry(a, unit)) == arena::freed_array_extent_marker)
-            extent_bytes = push_uncoalesced_array_extent(a, first, h.bytes);
+        if (slab_index(load_pagemap_entry(a, unit)) == arena::pending_array_extent_marker)
+        {
+            (void)exchange_slab_index<thread_model::multi_threaded>(a, unit, arena::freed_array_extent_marker);
+            extent_bytes = push_uncoalesced_array_extent<thread_model::multi_threaded>(a, first, h.bytes);
+        }
         else
         {
             const extent_bounds e = find_extent(a, first_byte, h.bytes);
@@ -1785,7 +1828,7 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
             fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
             (void)exchange_slab_index<ThreadModel>(a, unit, arena::freed_array_extent_marker);
             a.num_allocated_array_extents--;
-            extent_bytes = push_uncoalesced_array_extent(a, first, bytes);
+            extent_bytes = push_uncoalesced_array_extent<ThreadModel>(a, first, bytes);
         }
         else
         {
@@ -1811,7 +1854,7 @@ void push_pending_array_extent(arena& a, u32 first, u32 bytes, [[maybe_unused]] 
     fm_debug3_assert(array_extent_bytes(a, unit, first_slab) == array_bytes);
 #endif
     const u32 old_slab =
-        exchange_slab_index<thread_model::multi_threaded>(a, unit, arena::freed_array_extent_marker);
+        exchange_slab_index<thread_model::multi_threaded>(a, unit, arena::pending_array_extent_marker);
 #ifdef FM_NO_DEBUG3
     fm_assert(old_slab == arena::array_extent_marker);
 #else
