@@ -134,7 +134,7 @@ using slab_resource_with_superpages_from_arena_base =
 constexpr slab::tunables without_automatic_decommitting(slab::thread_model thread_model)
 {
     slab::tunables tunables = without_guard_pages(thread_model);
-    tunables.freed_byte_decommit_threshold = slab::tunables::no_automatic_decommitting;
+    tunables.decommit_policy = slab::decommit_policy::none;
     return tunables;
 }
 

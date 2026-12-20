@@ -693,7 +693,7 @@ void test_uncoalesced_byte_coalesce_threshold()
 {
     constexpr u32 bytes = 1 << 20;
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::slabs,
-                                     .freed_byte_decommit_threshold = slab::tunables::no_automatic_decommitting,
+                                     .decommit_policy = slab::decommit_policy::none,
                                      .uncoalesced_byte_coalesce_threshold = 4 * bytes};
     using R = slab::memory_resource<tag_uncoalesced_byte_coalesce_threshold, tunables>;
     R r;
