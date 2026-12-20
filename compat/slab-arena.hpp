@@ -84,11 +84,6 @@ struct tunables
     fixed_point_fraction committed_free_byte_low_watermark_fraction = .25;
     // Automatic passes that skip a newly freed extent before one may decommit it. At most 31.
     u8 decommit_delay_in_passes = 1;
-    // When true, an automatic pass decommits at most the lowest byte count of free extents it may decommit that
-    // an allocation since the pass before left. It decommits extents put on a free list longest ago first.
-    bool is_pass_limited_to_minimum_committed_free_bytes = false;
-    // When true, allocation prefers free extents without decommitted pages among those under twice its size.
-    bool is_committed_free_extent_preferred = false;
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
@@ -177,14 +172,11 @@ struct arena
     slab::decommit_policy decommit_policy;
     u8 decommit_delay_in_passes;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
-    bool is_pass_limited_to_minimum_committed_free_bytes, is_committed_free_extent_preferred;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
     // Committed bytes of listed free extents an automatic pass may decommit, 0 under decommit_policy::none.
     // Splits of partly committed extents can make it count more.
     u64 decommittable_free_extent_bytes = 0;
-    // Its lowest value after an allocation since the last pass ended.
-    u64 lowest_decommittable_free_extent_bytes = 0;
     // Bytes of the extents freed since free extents were last decommitted, minus the bytes allocations took back
     // from those extents without decommitted pages, at least 0. Reusing older extents doesn't delay decommitting.
     u64 net_bytes_freed_since_decommitting = 0;
@@ -200,7 +192,6 @@ struct arena
     // The decommit worklist holds free extents freed since the last automatic pass and those a pass may decommit.
     // Its head was put on it last. Both are extent ends in 16-byte units, or (u32)-1.
     u32 decommit_worklist_head = (u32)-1, decommit_worklist_tail = (u32)-1;
-    // decommitted_free_extent_lists holds extents with decommitted pages if is_committed_free_extent_preferred.
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
@@ -208,7 +199,7 @@ struct arena
         u32 second_level_bitmaps[num_first_level_indexes] = {};
         // In 16-byte units from base. Valid while the list's bit is set.
         u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
-    } free_extent_lists, decommitted_free_extent_lists;
+    } free_extent_lists;
     // Lists of freed array extents. allocate_extent() coalesces the extents before growing the arena.
     struct {
         // Bit j of element i is set when list j of first-level index i holds an extent.
@@ -255,9 +246,7 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     decommit_policy{tunables.decommit_policy},
     decommit_delay_in_passes{tunables.decommit_delay_in_passes},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
-    is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily},
-    is_pass_limited_to_minimum_committed_free_bytes{tunables.is_pass_limited_to_minimum_committed_free_bytes},
-    is_committed_free_extent_preferred{tunables.is_committed_free_extent_preferred}
+    is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily}
 {
 }
 
