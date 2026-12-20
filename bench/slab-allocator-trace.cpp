@@ -312,10 +312,12 @@ void Slab_ReplayTrace(benchmark::State& state, const char* workload)
 
 struct trace_tag;
 
-constexpr slab::tunables trace_tunables(slab::thread_model thread_model, usize freed_byte_decommit_threshold,
+constexpr slab::tunables trace_tunables(slab::thread_model thread_model, slab::decommit_policy decommit_policy,
+                                        usize freed_byte_decommit_threshold,
                                         bool is_free_extent_decommitted_lazily)
 {
     slab::tunables tunables = {.thread_model = thread_model, .buffer_source = slab::buffer_source::slabs};
+    tunables.decommit_policy = decommit_policy;
     tunables.freed_byte_decommit_threshold = freed_byte_decommit_threshold;
     tunables.is_free_extent_decommitted_lazily = is_free_extent_decommitted_lazily;
     return tunables;
@@ -325,7 +327,13 @@ template<slab::thread_model ThreadModel,
          usize FreedByteDecommitThreshold = slab::tunables{}.freed_byte_decommit_threshold,
          bool IsFreeExtentDecommittedLazily = slab::tunables{}.is_free_extent_decommitted_lazily>
 using trace_resource = slab::memory_resource<
-    trace_tag, trace_tunables(ThreadModel, FreedByteDecommitThreshold, IsFreeExtentDecommittedLazily)>;
+    trace_tag, trace_tunables(ThreadModel, slab::decommit_policy::freed_byte_threshold, FreedByteDecommitThreshold,
+                              IsFreeExtentDecommittedLazily)>;
+
+template<slab::thread_model ThreadModel, slab::decommit_policy DecommitPolicy>
+using trace_resource_with_decommit_policy = slab::memory_resource<
+    trace_tag, trace_tunables(ThreadModel, DecommitPolicy, slab::tunables{}.freed_byte_decommit_threshold,
+                              slab::tunables{}.is_free_extent_decommitted_lazily)>;
 
 constexpr const char* workload_names[] = {
     "world_load_proto_31", "world_load_proto_32", "world_load_generated",
@@ -542,10 +550,10 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
                                      &Slab_ReplayTrace<slab_replayer<trace_resource<multi_threaded>>>,
                                      workload)
             ->Unit(benchmark::kMicrosecond);
-        constexpr usize never = slab::tunables::no_automatic_decommitting;
-        benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded/automatic_decommitting:off" + suffix,
-                                     &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, never>>>,
-                                     workload)
+        constexpr auto none = slab::decommit_policy::none;
+        benchmark::RegisterBenchmark(
+            "Slab_ReplayTrace/single_threaded/automatic_decommitting:off" + suffix,
+            &Slab_ReplayTrace<slab_replayer<trace_resource_with_decommit_policy<single_threaded, none>>>, workload)
             ->Unit(benchmark::kMicrosecond);
         benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded/freed_byte_decommit_threshold:8mib" + suffix,
                                      &Slab_ReplayTrace<slab_replayer<trace_resource<single_threaded, 8 << 20>>>,

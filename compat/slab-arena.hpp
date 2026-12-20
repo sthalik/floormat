@@ -20,11 +20,16 @@ enum class buffer_source : u8
     operator_new,
 };
 
+enum class decommit_policy : u8
+{
+    // Leaves decommitting free extents to release_unused_memory().
+    none,
+    freed_byte_threshold,
+};
+
 struct tunables
 {
     static constexpr u32 no_superpages = (u32)-1;
-    // As freed_byte_decommit_threshold, leaves decommitting free extents to release_unused_memory().
-    static constexpr usize no_automatic_decommitting = (usize)-1;
 
     // A power of two, at most 64 GiB.
     usize arena_reservation_bytes = sizeof(void*) == 8 ? usize{64} << 30 : usize{256} << 20;
@@ -48,8 +53,9 @@ struct tunables
     // An arena with no fitting free extent uses more of its reservation while its pools' emptied slabs hold
     // at most this many bytes. Past it, the pools give those slabs back first.
     usize emptied_slab_byte_reclaim_threshold = 2 << 20;
-    // The arena decommits free extents once it has freed this many bytes since it last did, less those reused.
-    // It skips extents freed since then, which stay committed until it next decommits.
+    slab::decommit_policy decommit_policy = slab::decommit_policy::freed_byte_threshold;
+    // Under freed_byte_threshold, the arena decommits free extents once it has freed this many bytes since it last
+    // did, less those reused. It skips extents freed since then, which stay committed until it next decommits.
     usize freed_byte_decommit_threshold = 64 << 20;
     // Once freed arrays not yet merged hold this many bytes, allocation merges them with free extents beside them.
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
@@ -133,6 +139,7 @@ struct arena
     usize uncoalesced_byte_coalesce_threshold;
     u32 min_decommitted_extent_bytes;
     slab::thread_model thread_model;
+    slab::decommit_policy decommit_policy;
     bool is_free_superpage_kept_committed, is_free_extent_decommitted_lazily;
     u32 num_allocated_array_extents = 0;
     u64 free_extent_bytes = 0, uncoalesced_array_extent_bytes = 0;
@@ -197,6 +204,7 @@ constexpr arena::arena(const tunables& tunables) noexcept:
     uncoalesced_byte_coalesce_threshold{tunables.uncoalesced_byte_coalesce_threshold},
     min_decommitted_extent_bytes{tunables.min_decommitted_extent_bytes},
     thread_model{tunables.thread_model},
+    decommit_policy{tunables.decommit_policy},
     is_free_superpage_kept_committed{tunables.is_free_superpage_kept_committed},
     is_free_extent_decommitted_lazily{tunables.is_free_extent_decommitted_lazily}
 {

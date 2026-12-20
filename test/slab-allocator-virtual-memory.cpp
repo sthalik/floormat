@@ -1165,18 +1165,17 @@ void test_reused_free_memory_postpones_decommitting()
 
 struct tag_automatic_decommitting;
 
-template<slab::thread_model Model, usize FreedByteDecommitThreshold, bool IsFreeExtentDecommittedLazily>
+template<slab::thread_model Model, slab::decommit_policy DecommitPolicy, bool IsFreeExtentDecommittedLazily>
 void test_automatic_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
-                                      .freed_byte_decommit_threshold = FreedByteDecommitThreshold,
+                                      .decommit_policy = DecommitPolicy,
                                       .is_free_extent_decommitted_lazily = IsFreeExtentDecommittedLazily};
     using R = slab::memory_resource<tag_automatic_decommitting, tunables>;
-    constexpr bool is_decommitting_automatic =
-        FreedByteDecommitThreshold != slab::tunables::no_automatic_decommitting;
+    constexpr bool is_decommitting_automatic = DecommitPolicy != slab::decommit_policy::none;
     // Freeing either set starts a decommit pass under the default freed_byte_decommit_threshold.
     // The second pass decommits the first set, which the first pass skips as freed since the pass before.
     constexpr u32 live_bytes = 1 << 20, free_bytes = 24 << 20;
@@ -1422,11 +1421,11 @@ void run_slab_allocator_virtual_memory_tests()
     test_decommitted_free_extents<multi_threaded, true>();
     test_reused_free_memory_postpones_decommitting<single_threaded>();
     test_reused_free_memory_postpones_decommitting<multi_threaded>();
-    test_automatic_decommitting<single_threaded, slab::tunables::no_automatic_decommitting, true>();
-    test_automatic_decommitting<multi_threaded, slab::tunables::no_automatic_decommitting, true>();
-    test_automatic_decommitting<single_threaded, slab::tunables{}.freed_byte_decommit_threshold, true>();
-    test_automatic_decommitting<single_threaded, slab::tunables{}.freed_byte_decommit_threshold, false>();
-    test_automatic_decommitting<multi_threaded, slab::tunables{}.freed_byte_decommit_threshold, false>();
+    test_automatic_decommitting<single_threaded, slab::decommit_policy::none, true>();
+    test_automatic_decommitting<multi_threaded, slab::decommit_policy::none, true>();
+    test_automatic_decommitting<single_threaded, slab::decommit_policy::freed_byte_threshold, true>();
+    test_automatic_decommitting<single_threaded, slab::decommit_policy::freed_byte_threshold, false>();
+    test_automatic_decommitting<multi_threaded, slab::decommit_policy::freed_byte_threshold, false>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
     test_slabs_given_back_by_merge_decommitted<multi_threaded>();

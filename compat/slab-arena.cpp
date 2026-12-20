@@ -441,7 +441,7 @@ bool is_free_extent_kept_committed(const arena& a, usize end)
 // Returns whether automatic decommitting visits the free extent [start, end), in 16-byte units, with this state.
 bool is_on_decommit_worklist(const arena& a, u32 start, u32 end, free_extent_state state)
 {
-    return a.freed_byte_decommit_threshold != tunables::no_automatic_decommitting &&
+    return a.decommit_policy != decommit_policy::none &&
            (state.is_freed_since_decommitting ||
             state.has_committed_pages && (u64)(end - start) * 16 >= a.min_decommitted_extent_bytes &&
             !is_free_extent_kept_committed(a, (usize)end * 16));
@@ -1115,8 +1115,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
 
 void maybe_decommit_free_extents(arena& a)
 {
-    if (a.net_bytes_freed_since_decommitting >= a.freed_byte_decommit_threshold &&
-        a.freed_byte_decommit_threshold != tunables::no_automatic_decommitting &&
+    if (a.decommit_policy == decommit_policy::freed_byte_threshold &&
+        a.net_bytes_freed_since_decommitting >= a.freed_byte_decommit_threshold &&
         a.free_extent_bytes + a.uncoalesced_array_extent_bytes >= a.freed_byte_decommit_threshold)
     {
         decommit_extents_on_free_lists(a, false);
