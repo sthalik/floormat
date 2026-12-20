@@ -73,7 +73,7 @@ struct tunables
     usize emptied_slab_byte_reclaim_threshold = 2 << 20;
     slab::decommit_policy decommit_policy = slab::decommit_policy::freed_byte_threshold;
     // Under freed_byte_threshold, the arena decommits free extents once it has freed this many bytes since it last
-    // did, less those reused.
+    // did, less those reused. Under committed_free_byte_watermarks, a pass also needs that many freed.
     usize freed_byte_decommit_threshold = 64 << 20;
     // Under committed_free_byte_watermarks, a pass starts once free extents it may decommit hold more bytes than
     // this fraction of allocated extents' bytes, and more than min_committed_free_byte_high_watermark.
