@@ -19,8 +19,6 @@
 
 namespace floormat::slab::detail {
 
-template<typename Tag> struct is_slab_allocator_inl_included<Tag, void> : std::true_type {};
-
 void poison_memory_region(const void* p, usize bytes) noexcept;
 void unpoison_memory_region(const void* p, usize bytes) noexcept;
 
@@ -436,7 +434,7 @@ auto memory_resource<Tag, Tunables>::find_pool(u32 index) const noexcept -> pool
 }
 
 template<typename Tag, tunables Tunables>
-[[fm_always_inline]] inline auto memory_resource<Tag, Tunables>::find_array_size_class_pool(usize bytes) const
+inline auto memory_resource<Tag, Tunables>::find_array_size_class_pool(usize bytes) const
     noexcept -> pool_type*
 {
     fm_debug3_assert(bytes <= num_pool_pointer_copies * 16);
@@ -448,7 +446,7 @@ template<typename Tag, tunables Tunables>
 }
 
 template<typename Tag, tunables Tunables>
-[[fm_always_inline]] inline auto memory_resource<Tag, Tunables>::find_size_class_pool(u32 index) const noexcept
+inline auto memory_resource<Tag, Tunables>::find_size_class_pool(u32 index) const noexcept
     -> pool_type*
 {
     fm_debug3_assert(index < num_pool_pointers_committed_at_reservation);
@@ -635,7 +633,6 @@ constexpr auto memory_resource<Tag, Tunables>::deallocate_array_buffer_function(
 }
 
 template<typename Tag, tunables Tunables>
-[[fm_noinline]]
 auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept
     -> pool_type*
 {
@@ -729,7 +726,7 @@ void memory_resource<Tag, Tunables>::deallocate_without_slabs(void* p, usize byt
 }
 
 template<typename Tag, tunables Tunables>
-[[fm_always_inline]] inline detail::thread_cache_bin*
+inline detail::thread_cache_bin*
 memory_resource<Tag, Tunables>::find_thread_cache_bin(pool_type& pool) noexcept
 {
     const detail::thread_cache& cache = detail::current_thread_cache;
@@ -740,7 +737,7 @@ memory_resource<Tag, Tunables>::find_thread_cache_bin(pool_type& pool) noexcept
 }
 
 template<typename Tag, tunables Tunables>
-[[fm_always_inline]] inline char*
+inline char*
 memory_resource<Tag, Tunables>::allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept
 {
     detail::thread_cache_bin* const bin = find_thread_cache_bin(pool);
@@ -754,7 +751,7 @@ memory_resource<Tag, Tunables>::allocate_buffer_with_thread_cache(pool_type& poo
 }
 
 template<typename Tag, tunables Tunables>
-[[fm_always_inline]] inline void
+inline void
 memory_resource<Tag, Tunables>::deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept
 {
     detail::thread_cache_bin* const bin = find_thread_cache_bin(pool);
@@ -782,7 +779,7 @@ auto memory_resource<Tag, Tunables>::check_thread_collision() noexcept
 
 template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
-[[fm_always_inline]] inline void* memory_resource<Tag, Tunables>::allocate() noexcept
+inline void* memory_resource<Tag, Tunables>::allocate() noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     if constexpr (!std::is_void_v<T>)
@@ -822,7 +819,7 @@ template<usize Size, usize Align, typename T>
 
 template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
-[[fm_always_inline]] inline void memory_resource<Tag, Tunables>::deallocate(void* p) noexcept
+inline void memory_resource<Tag, Tunables>::deallocate(void* p) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     if constexpr (!std::is_void_v<T>)
@@ -855,7 +852,7 @@ template<usize Size, usize Align, typename T>
 // With a constant bytes, the size class and the functions its pool calls are known at compile time.
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_always_inline]] inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcept
+inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     if (!has_slabs || !__builtin_constant_p(bytes) || bytes > detail::max_array_size_class_bytes ||
@@ -896,7 +893,7 @@ template<usize Align>
 
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array_fastpath(usize bytes) noexcept
+void* memory_resource<Tag, Tunables>::allocate_array_fastpath(usize bytes) noexcept
 {
     if constexpr (has_slabs)
     {
@@ -924,7 +921,7 @@ template<usize Align>
 
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_noinline]] void* memory_resource<Tag, Tunables>::allocate_array_slowpath(usize bytes) noexcept
+void* memory_resource<Tag, Tunables>::allocate_array_slowpath(usize bytes) noexcept
 {
     constexpr usize align = Align < 16 ? 16 : Align;
     const auto _ = check_thread_collision();
@@ -975,7 +972,7 @@ template<usize Align>
 
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_always_inline]] inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
+inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
     if (!has_slabs || !__builtin_constant_p(bytes) || bytes > detail::max_array_size_class_bytes ||
@@ -1011,7 +1008,7 @@ template<usize Align>
 
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array_fastpath(void* p, usize bytes) noexcept
+void memory_resource<Tag, Tunables>::deallocate_array_fastpath(void* p, usize bytes) noexcept
 {
     if constexpr (has_slabs)
     {
@@ -1039,7 +1036,7 @@ template<usize Align>
 
 template<typename Tag, tunables Tunables>
 template<usize Align>
-[[fm_noinline]] void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize bytes) noexcept
+void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize bytes) noexcept
 {
     const auto _ = check_thread_collision();
     const u32 index = bytes <= detail::max_array_size_class_bytes ? array_size_class_index<Align>(bytes) : (u32)-1;
@@ -1207,14 +1204,12 @@ const detail::pool_state<Tunables.thread_model>* memory_resource<Tag, Tunables>:
 }
 
 template<typename T, typename Resource>
-[[fm_always_inline]]
 void* allocator<T, Resource>::allocate() const noexcept requires (alignof(T) <= Resource::max_alignment)
 {
     return _resource->template allocate<sizeof(T), alignof(T), T>();
 }
 
 template<typename T, typename Resource>
-[[fm_always_inline]]
 void allocator<T, Resource>::deallocate(void* p) const noexcept requires (alignof(T) <= Resource::max_alignment)
 {
     _resource->template deallocate<sizeof(T), alignof(T), T>(p);

@@ -15,10 +15,6 @@
 
 namespace floormat::slab::detail {
 
-// Clang 24 and GCC 16 drop the attributes slab-allocator.inl puts on memory_resource members if the class is
-// instantiated first. The .inl specializes this as true. https://github.com/llvm/llvm-project/issues/20160
-template<typename Tag, typename = void> struct is_slab_allocator_inl_included : std::false_type {};
-
 constexpr u64 num_buffers_per_slab(u64 buffer_bytes, u64 max_slab_bytes)
 {
     return max_slab_bytes / buffer_bytes < 4096 ? max_slab_bytes / buffer_bytes : 4096;
@@ -495,13 +491,15 @@ class memory_resource final
     static constexpr u32 num_pool_pointer_copies = 32;
 
     pool_type* find_pool(u32 index) const noexcept;
+    // Clang 23 drops attributes from member definitions after the class's instantiation, and GCC 16 from members
+    // that aren't member templates. https://github.com/llvm/llvm-project/issues/20160
     // Returns find_pool(index) for an index below num_pool_pointers_committed_at_reservation.
-    pool_type* find_size_class_pool(u32 index) const noexcept;
+    [[fm_always_inline]] pool_type* find_size_class_pool(u32 index) const noexcept;
     // Returns the pool of the array size class holding bytes, or nullptr before its creation.
     // The bytes must be at most num_pool_pointer_copies * 16.
-    pool_type* find_array_size_class_pool(usize bytes) const noexcept;
+    [[fm_always_inline]] pool_type* find_array_size_class_pool(usize bytes) const noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_pool() const noexcept;
-    pool_type* find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept;
+    [[fm_noinline]] pool_type* find_or_create_pool(u32 index, usize bytes, usize alignment) noexcept;
     template<usize Size, usize Align, typename T> pool_type* find_or_create_pool() noexcept;
     // Returns the pool pointers, reserving them at the first call.
     void** reserve_pool_pointers() noexcept;
@@ -514,18 +512,18 @@ class memory_resource final
     // Stored in arena::give_back_empty_slabs_of_all_pools.
     static void give_back_empty_slabs_of_all_pools(void* resource, bool should_wait_for_held_locks) noexcept;
     [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
-    template<usize Align> [[nodiscard]] void* allocate_array_fastpath(usize bytes) noexcept;
-    template<usize Align> void deallocate_array_fastpath(void* p, usize bytes) noexcept;
-    template<usize Align> [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
-    template<usize Align> void deallocate_array_slowpath(void* p, usize bytes) noexcept;
+    template<usize Align> [[fm_noinline]] [[nodiscard]] void* allocate_array_fastpath(usize bytes) noexcept;
+    template<usize Align> [[fm_noinline]] void deallocate_array_fastpath(void* p, usize bytes) noexcept;
+    template<usize Align> [[fm_noinline]] [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
+    template<usize Align> [[fm_noinline]] void deallocate_array_slowpath(void* p, usize bytes) noexcept;
     // Return the functions a pool whose slabs have NumWords bitmap words calls through its pointers.
     template<u32 NumWords> static constexpr auto allocate_array_buffer_function();
     template<u32 NumWords> static constexpr auto deallocate_array_buffer_function();
     void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
     // Returns the calling thread's bin for pool, or nullptr when it has none.
-    static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
-    static char* allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept;
-    static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
+    [[fm_always_inline]] static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
+    [[fm_always_inline]] static char* allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept;
+    [[fm_always_inline]] static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;
@@ -569,8 +567,6 @@ public:
     static_assert(Tunables.bytes_until_superpages == slab::tunables::no_superpages ||
                   Tunables.bytes_until_superpages % (64 << 10) == 0);
     static_assert(Tunables.decommit_delay_in_passes <= detail::arena::max_decommit_delay_in_passes);
-    static_assert(detail::is_slab_allocator_inl_included<Tag>::value,
-                  "include compat/slab-allocator.inl before instantiating slab::memory_resource");
 
     static constexpr slab::tunables tunables = Tunables;
     // Clang and MSVC reject alignas above 8192 on Windows.
@@ -616,12 +612,14 @@ public:
     // Free each buffer with the deallocate() or deallocate_array() matching its allocation and the same arguments,
     // except T when neither T has its own pool. Only buffer_source::slabs accepts others selecting the same pool.
     template<usize Size, usize Align, typename T = void>
-    [[nodiscard]] void* allocate() noexcept requires (std::has_single_bit(Align) && Align <= max_alignment);
-    template<usize Size, usize Align, typename T = void>
-    void deallocate(void* p) noexcept requires (std::has_single_bit(Align) && Align <= max_alignment);
-    template<usize Align> [[nodiscard]] void* allocate_array(usize bytes) noexcept
+    [[fm_always_inline]] [[nodiscard]] void* allocate() noexcept
         requires (std::has_single_bit(Align) && Align <= max_alignment);
-    template<usize Align> void deallocate_array(void* p, usize bytes) noexcept
+    template<usize Size, usize Align, typename T = void>
+    [[fm_always_inline]] void deallocate(void* p) noexcept
+        requires (std::has_single_bit(Align) && Align <= max_alignment);
+    template<usize Align> [[fm_always_inline]] [[nodiscard]] void* allocate_array(usize bytes) noexcept
+        requires (std::has_single_bit(Align) && Align <= max_alignment);
+    template<usize Align> [[fm_always_inline]] void deallocate_array(void* p, usize bytes) noexcept
         requires (std::has_single_bit(Align) && Align <= max_alignment);
 
     // Gives back empty slabs and decommits free extents except their end pages and the 2 MiB pages they hold in
@@ -658,8 +656,8 @@ class allocator
 public:
     explicit constexpr allocator(Resource* resource) noexcept;
 
-    [[nodiscard]] void* allocate() const noexcept requires (alignof(T) <= Resource::max_alignment);
-    void deallocate(void* p) const noexcept requires (alignof(T) <= Resource::max_alignment);
+    [[fm_always_inline]] [[nodiscard]] void* allocate() const noexcept requires (alignof(T) <= Resource::max_alignment);
+    [[fm_always_inline]] void deallocate(void* p) const noexcept requires (alignof(T) <= Resource::max_alignment);
 
     template<typename... Xs>
     [[nodiscard]] T* construct(Xs&&... xs) const noexcept(std::is_nothrow_constructible_v<T, Xs...>)
