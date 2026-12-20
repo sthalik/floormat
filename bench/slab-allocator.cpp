@@ -142,6 +142,23 @@ template<slab::thread_model ThreadModel>
 using slab_resource_without_automatic_decommitting =
     slab::memory_resource<bench_tag, without_automatic_decommitting(ThreadModel)>;
 
+constexpr slab::tunables with_freed_byte_decommit_threshold(usize freed_byte_decommit_threshold)
+{
+    slab::tunables tunables = without_guard_pages(slab::thread_model::single_threaded);
+    tunables.freed_byte_decommit_threshold = freed_byte_decommit_threshold;
+    return tunables;
+}
+
+consteval slab::tunables with_committed_free_byte_watermarks(double high_watermark_fraction)
+{
+    slab::tunables tunables = without_guard_pages(slab::thread_model::single_threaded);
+    tunables.decommit_policy = slab::decommit_policy::committed_free_byte_watermarks;
+    tunables.freed_byte_decommit_threshold = 8 << 20;
+    tunables.committed_free_byte_high_watermark_fraction = high_watermark_fraction;
+    tunables.committed_free_byte_low_watermark_fraction = high_watermark_fraction / 2;
+    return tunables;
+}
+
 #ifdef _WIN32
 template<typename T>
 double share_on_superpages(const Array<T*>& objects)
@@ -1032,7 +1049,7 @@ void register_short_lived_vector_cases(const std::string& name)
 }
 
 template<typename Resource>
-void register_array_extent_cases(const std::string& name)
+void register_random_array_replacement_cases(const std::string& name)
 {
     // Each call repeats the warm-up, so a fixed count avoids the calls that pick one to fill min_time.
     benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:16",
@@ -1041,6 +1058,12 @@ void register_array_extent_cases(const std::string& name)
     benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/" + name + "/n:256",
                                  &Slab_RandomArrayReplacement<Resource, 256>)
         ->Setup(&warm_up_new_delete)->Iterations(1024)->Unit(benchmark::kMicrosecond);
+}
+
+template<typename Resource>
+void register_array_extent_cases(const std::string& name)
+{
+    register_random_array_replacement_cases<Resource>(name);
     benchmark::RegisterBenchmark("Slab_ArraysInFragmentedHeap/" + name + "/n:0",
                                  &Slab_ArraysInFragmentedHeap<Resource, 0>)
         ->Setup(&warm_up_new_delete)->Unit(benchmark::kMicrosecond);
@@ -1199,13 +1222,20 @@ void register_large_heap_cases(const std::string& name)
     register_random_read_cases<slab_resource_with_superpages_from_arena_base<single_threaded>>(
         "single_threaded/superpages:from_arena_base");
     register_random_read_cases<slab_resource_without_superpages<single_threaded>>("single_threaded/superpages:off");
-    using churn_resource_without_decommitting = slab_resource_without_automatic_decommitting<single_threaded>;
-    benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/single_threaded/automatic_decommitting:off/n:16",
-                                 &Slab_RandomArrayReplacement<churn_resource_without_decommitting, 16>)
-        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
-    benchmark::RegisterBenchmark("Slab_RandomArrayReplacement/single_threaded/automatic_decommitting:off/n:256",
-                                 &Slab_RandomArrayReplacement<churn_resource_without_decommitting, 256>)
-        ->Iterations(1024)->Unit(benchmark::kMicrosecond);
+    register_random_array_replacement_cases<slab_resource_without_automatic_decommitting<single_threaded>>(
+        "single_threaded/automatic_decommitting:off");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_freed_byte_decommit_threshold(1 << 20)>>(
+        "single_threaded/freed_byte_decommit_threshold:1mib");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_committed_free_byte_watermarks(.25)>>(
+        "single_threaded/committed_free_byte_high_watermark_fraction:0.25");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_committed_free_byte_watermarks(.5)>>(
+        "single_threaded/committed_free_byte_high_watermark_fraction:0.5");
+    register_random_array_replacement_cases<
+        slab::memory_resource<bench_tag, with_committed_free_byte_watermarks(1)>>(
+        "single_threaded/committed_free_byte_high_watermark_fraction:1");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 4096>(
         "single_threaded/pool_per_type:off");
     register_mixed_sizes_case_with_n<slab_resource_without_pool_per_type<single_threaded>, 262144>(
