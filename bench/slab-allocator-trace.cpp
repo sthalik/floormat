@@ -621,14 +621,18 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
             ->Unit(benchmark::kMicrosecond);
         constexpr slab::tunables default_tunables = trace_tunables(
             single_threaded, slab::tunables{}.decommit_policy, default_threshold, is_decommit_lazy_by_default);
+        if constexpr (default_tunables.decommit_delay_in_passes != 0)
+            register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 0)>(
+                "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:0" + suffix, workload);
         register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 1)>(
             "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:1" + suffix, workload);
         register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 4)>(
             "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:4" + suffix, workload);
         register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 8)>(
             "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:8" + suffix, workload);
-        register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 16)>(
-            "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:16" + suffix, workload);
+        if constexpr (default_tunables.decommit_delay_in_passes != 16)
+            register_replay_trace_case<with_decommit_delay_in_passes(default_tunables, 16)>(
+                "Slab_ReplayTrace/single_threaded/decommit_delay_in_passes:16" + suffix, workload);
     }
     return 0;
 }();
