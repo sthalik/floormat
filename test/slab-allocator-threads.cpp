@@ -556,12 +556,13 @@ void test_deallocating_while_allocating()
 using thread_owned_slab_resource =
     slab::memory_resource<void, with_thread_owned_slabs(without_guard_pages(multi_threaded))>;
 
-template<typename R>
+template<usize Size = 64, usize Align = 8, typename R>
 u32 load_slab_owner(const R& r, u32 slab)
 {
-    constexpr u32 num_words = R::template pool_constants<64, 8>.num_bitmap_words_per_slab;
+    constexpr u32 num_words = R::template pool_constants<Size, Align>.num_bitmap_words_per_slab;
     using record = slab::detail::slab_ownership_record<num_words>;
-    const auto* const records = static_cast<const record*>(r.template pool_state<64, 8>()->ownership_records);
+    const void* const records_memory = r.template pool_state<Size, Align>()->ownership_records;
+    const auto* const records = static_cast<const record*>(records_memory);
     return atomic_load(&records[slab].owner, memory_order::relaxed);
 }
 
@@ -699,6 +700,48 @@ void test_owned_slabs_abandoned_at_resource_destruction()
     delete r;
     is_resource_destroyed.count_down();
     t.join();
+}
+
+constexpr slab::tunables with_max_kept_empty_owned_slab_bytes(slab::tunables tunables, u32 bytes)
+{
+    tunables.max_kept_empty_owned_slab_bytes = bytes;
+    return tunables;
+}
+
+void test_empty_owned_slabs_kept_up_to_limit()
+{
+    constexpr auto tunables = with_thread_owned_slabs(without_guard_pages(multi_threaded));
+    constexpr u32 slab_bytes = slab::detail::pool_constants{16384, 16, tunables}.slab_bytes;
+    using R = slab::memory_resource<void, with_max_kept_empty_owned_slab_bytes(tunables, slab_bytes)>;
+    constexpr auto P = R::pool_constants<16384, 16>;
+    static_assert(P.max_kept_empty_owned_slabs == 1);
+    constexpr u32 n0 = P.num_buffers_in_first_slab, n = P.num_buffers_per_slab;
+    R r;
+    Array<void*> buffers{NoInit, n0 + 2*n + 1};
+    for (void*& p : buffers)
+        p = r.allocate<16384, 16>();
+    const u32 id = load_calling_thread_owner_id();
+    for (u32 k = 0; k < 3; k++)
+        fm_assert(load_slab_owner<16384, 16>(r, k) == slab::detail::no_owner);
+    fm_assert(load_slab_owner<16384, 16>(r, 3) == id);
+    for (u32 i = n0; i < n0 + n; i++)
+        r.deallocate<16384, 16>(buffers[i]);
+    fm_assert(load_slab_owner<16384, 16>(r, 1) == id);
+    for (u32 i = n0 + n; i < n0 + 2*n; i++)
+        r.deallocate<16384, 16>(buffers[i]);
+    fm_assert(load_slab_owner<16384, 16>(r, 2) == slab::detail::owned_by_pool);
+    fm_assert(load_slab_owner<16384, 16>(r, 1) == id);
+    Array<void*> more{NoInit, n};
+    for (void*& p : more)
+        p = r.allocate<16384, 16>();
+    fm_assert(load_slab_owner<16384, 16>(r, 3) == slab::detail::no_owner);
+    fm_assert(more[n - 1] == buffers[n0]);
+    for (void* p : more)
+        r.deallocate<16384, 16>(p);
+    for (u32 i = 0; i < n0; i++)
+        r.deallocate<16384, 16>(buffers[i]);
+    r.deallocate<16384, 16>(buffers[n0 + 2*n]);
+    fm_assert((r.num_allocated_buffers<16384, 16>() == 0));
 }
 
 void test_arrays_freed_by_other_thread_with_thread_owned_slabs()
@@ -2042,6 +2085,7 @@ void Test::test_slab_allocator_threads()
     test_owned_slabs_abandoned_at_thread_exit();
     test_slab_emptied_by_remote_deallocations_given_back();
     test_owned_slabs_abandoned_at_resource_destruction();
+    test_empty_owned_slabs_kept_up_to_limit();
     test_arrays_freed_by_other_thread_with_thread_owned_slabs();
     test_thread_cache_buffers_freed_at_thread_exit<without_guard_pages(multi_threaded)>();
     test_thread_cache_buffers_freed_at_thread_exit<with_thread_owned_slabs(without_guard_pages(multi_threaded))>();
