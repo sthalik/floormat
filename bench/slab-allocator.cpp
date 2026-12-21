@@ -996,6 +996,28 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * num_replacements_per_iteration);
 }
 
+// Each allocation fits neither a listed freed array nor a free extent, so allocate_extent() first coalesces
+// the array of the other size, freed just before.
+template<typename Resource>
+void Slab_ArrayReallocatedBetweenTwoSizes(benchmark::State& state)
+{
+    constexpr u32 smaller_bytes = 48 << 10, larger_bytes = 64 << 10;
+    static_assert(smaller_bytes > slab::detail::max_array_size_class_bytes);
+    Resource r;
+    void* p = allocate_array(r, smaller_bytes);
+    const auto reallocate_twice = [&] [[fm_always_inline]] () {
+        deallocate_array(r, p, smaller_bytes);
+        p = allocate_array(r, larger_bytes);
+        deallocate_array(r, p, larger_bytes);
+        p = allocate_array(r, smaller_bytes);
+    };
+    reallocate_twice();
+    for (auto _ : state)
+        reallocate_twice();
+    deallocate_array(r, p, smaller_bytes);
+    state.SetItemsProcessed(state.iterations() * 2);
+}
+
 // Under decommit_policy::freed_byte_threshold, the large arrays add up to freed_byte_decommit_threshold, so
 // each iteration's last free starts a pass. Watermarks start none while live small arrays hold more bytes.
 template<typename Resource, u32 N, bool HasMixedSizes>
@@ -1220,6 +1242,8 @@ void register_cases(const std::string& name)
     register_vector_push_back_cases<Resource>(name);
     register_short_lived_vector_cases<Resource>(name);
     register_random_array_replacement_cases<Resource>(name);
+    benchmark::RegisterBenchmark("Slab_ArrayReallocatedBetweenTwoSizes/" + name,
+                                 &Slab_ArrayReallocatedBetweenTwoSizes<Resource>);
     register_cases_with_n<Resource, 4096>(name);
     register_cases_with_n<Resource, 262144>(name);
 }
