@@ -784,19 +784,46 @@ template<u32 NumWords>
     }
 }
 
-// Frees p, a buffer leaving bin, into its slab. It skips testing the slab of the last deallocation, which
-// mispredicts on buffers freed in random order.
+// Frees bin's first n buffers into their slabs. Testing the slab of the last deallocation first mispredicts on
+// buffers freed in random order, so it runs only when 3/4 of the first 8 are within slab_bytes of the one before.
 template<u32 NumWords>
-[[fm_always_inline]] void deallocate_buffer_from_thread_cache_bin(pool<thread_model::multi_threaded>& pool,
-                                                                  thread_cache_bin& bin, u32 slab_owner_id,
-                                                                  void* p)
+void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin, u32 n)
 {
-    const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, p);
-    const u32 owner = atomic_load(&ownership_records<NumWords>(pool.s)[k].owner, memory_order::acquire);
-    if ((owner & ~has_remote_deallocations_bit) == slab_owner_id) [[likely]]
-        deallocate_buffer_in_owned_slab<NumWords>(pool, bin.owned_slabs, k, i);
+    const u32 id = current_thread_cache.slab_owner_id;
+    owned_slab_state& o = bin.owned_slabs;
+    auto* const R = ownership_records<NumWords>(pool.s);
+    const uptr slab_bytes = pool.P.slab_bytes;
+    const u32 num_pairs = n > 8 ? 7 : n ? n - 1 : 0;
+    u32 num_pairs_within_slab_bytes = 0;
+    for (u32 j = 1; j <= num_pairs; j++)
+        num_pairs_within_slab_bytes += (uptr)bin.buffers[j] - (uptr)bin.buffers[j - 1] + slab_bytes < 2 * slab_bytes;
+    if (pool.P.is_slab_of_last_deallocation_cached && num_pairs_within_slab_bytes * 4 >= num_pairs * 3)
+        for (u32 j = 0; j < n; j++)
+        {
+            void* const p = bin.buffers[j];
+            if (!deallocate_buffer_in_owned_slab_of_last_deallocation<NumWords>(pool.P, o, p))
+            {
+                const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, p);
+                const u32 owner = atomic_load(&R[k].owner, memory_order::acquire);
+                if ((owner & ~has_remote_deallocations_bit) == id) [[likely]]
+                {
+                    if (deallocate_buffer_in_owned_slab<NumWords>(pool, o, k, i))
+                        set_slab_of_last_deallocation<NumWords>(pool, o, k);
+                }
+                else
+                    deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
+            }
+        }
     else
-        deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
+        for (u32 j = 0; j < n; j++)
+        {
+            const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, bin.buffers[j]);
+            const u32 owner = atomic_load(&R[k].owner, memory_order::acquire);
+            if ((owner & ~has_remote_deallocations_bit) == id) [[likely]]
+                deallocate_buffer_in_owned_slab<NumWords>(pool, o, k, i);
+            else
+                deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
+        }
 }
 
 template<u32 NumWords>
@@ -1021,9 +1048,8 @@ void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool,
         {
             if (bin->num_buffers == bin->capacity)
             {
-                const u32 num_freed = bin->capacity / 2, id = current_thread_cache.slab_owner_id;
-                for (u32 i = 0; i < num_freed; i++)
-                    deallocate_buffer_from_thread_cache_bin<N>(pool, *bin, id, bin->buffers[i]);
+                const u32 num_freed = bin->capacity / 2;
+                free_first_buffers_of_thread_cache_bin<N>(pool, *bin, num_freed);
                 for (u32 i = num_freed; i < bin->capacity; i++)
                     bin->buffers[i - num_freed] = bin->buffers[i];
                 bin->num_buffers -= num_freed;
@@ -1038,9 +1064,7 @@ void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, 
 {
     if (bin.num_buffers)
         call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
-            const u32 id = current_thread_cache.slab_owner_id;
-            for (u32 i = 0; i < bin.num_buffers; i++)
-                deallocate_buffer_from_thread_cache_bin<decltype(num_words)::value>(pool, bin, id, bin.buffers[i]);
+            free_first_buffers_of_thread_cache_bin<decltype(num_words)::value>(pool, bin, bin.num_buffers);
         });
     bin.num_buffers = 0;
 }

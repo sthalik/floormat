@@ -35,7 +35,7 @@ template<u32 Size>
 void test_buffer_freed_again_after_merge()
 {
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
-    // Each size takes its own NumWords instantiation of deallocate_buffer_from_thread_cache_bin().
+    // Each size takes its own NumWords instantiation of free_first_buffers_of_thread_cache_bin().
     static_assert(R::template pool_constants<16, 16>.num_bitmap_words_per_slab > 1);
     static_assert(R::template pool_constants<1024, 16>.num_bitmap_words_per_slab == 1);
     R r;
