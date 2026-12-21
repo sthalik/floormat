@@ -107,8 +107,9 @@ bool sprite_image_button(editor& e, sprite s, const char* str_id, ImVec2 image_s
 
     bool hovered, held;
     const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
-    const ImU32 col = ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive
-                                         : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+    const ImU32 col = ImGui::GetColorU32(!hovered ? ImGuiCol_Button :
+                                         !held    ? ImGuiCol_ButtonHovered :
+                                                    ImGuiCol_ButtonActive);
     ImGui::RenderNavCursor(bb, id);
     ImGui::RenderFrame(bb.Min, bb.Max, col, true, style.FrameRounding);
 
@@ -139,7 +140,7 @@ void palette_thumbnail(editor& e, ImVec2 img_size, const wall_cell&, wall_atlas&
 void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, const bptr<ground_atlas>& atlas,
                                Vector2 dpi, ImDrawListSplitter& splitter)
 {
-    const auto _ = push_id("tile-pane");
+    auto _ = push_id("tile-pane");
 
     constexpr Color4 color_perm_selected{1, 1, 1, .7f},
                      color_selected{1, 0.843f, 0, .8f},
@@ -167,7 +168,7 @@ void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, co
         ImGui::SameLine(window_width - ImGui::CalcTextSize(buf).x - style.FramePadding.x - 4*dpi[0]);
         text({buf, len});
     };
-    if (const auto flags = ImGuiTreeNodeFlags_(ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_Framed);
+    if (constexpr auto flags = ImGuiTreeNodeFlags_(ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_Framed);
         auto _ = tree_node(name.data(), flags))
     {
         do_caption();
@@ -208,7 +209,7 @@ void draw_ground_palette_atlas(editor& e, ground_editor& ed, StringView name, co
 template<typename T>
 void draw_palette_pane(editor& e, T& ed, Vector2 dpi)
 {
-    const auto _ = push_id("palette-pane");
+    auto _ = push_id("palette-pane");
     constexpr ImGuiTableFlags table_flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
     constexpr int ncolumns = has_type_and_group_columns<T> ? 4 : has_path_column<T> ? 3 : 2;
     const auto window_size = ImGui::GetWindowSize();
@@ -248,7 +249,7 @@ void draw_palette_pane(editor& e, T& ed, Vector2 dpi)
         auto atlasʹ = get_atlas(item);
         fm_debug_assert(atlasʹ);
         auto& atlas = *atlasʹ;
-        const auto _ = push_id(name);
+        auto _ = push_id(name);
         ImGui::TableNextRow(ImGuiTableRowFlags_None, row_height);
 
         if (ImGui::TableSetColumnIndex(0))
@@ -332,7 +333,7 @@ void app::draw_editor_pane(float main_menu_height)
         constexpr auto igwf = ImGuiWindowFlags_(ImGuiWindowFlags_NoDecoration |
                                                 ImGuiWindowFlags_NoMove |
                                                 ImGuiWindowFlags_NoSavedSettings);
-        const auto _ = push_id("editor");
+        auto _ = push_id("editor");
 
         const auto& style = ImGui::GetStyle();
         const float width = 425 * dpi.x();
@@ -343,8 +344,8 @@ void app::draw_editor_pane(float main_menu_height)
         ImGui::SetNextWindowSize({width, (float)window_size.y()-main_menu_height - style.WindowPadding.y});
         if (auto _ = begin_window({}, nullptr, igwf))
         {
-            const auto _ = push_id("editor-pane");
-            const auto _ = push_id((int)_editor->mode());
+            auto _ = push_id("editor-pane");
+            auto _ = push_id((int)_editor->mode());
             if (auto _ = begin_list_box("##atlases", {-FLT_MIN, -1}))
             {
                 if (ed)
@@ -365,7 +366,7 @@ void app::draw_editor_pane(float main_menu_height)
                 else if (_editor->mode() == editor_mode::tests)
                 {
                     // With no frame, an unchecked checkbox shows only its label.
-                    const auto _ = push_style_color(ImGuiCol_FrameBg, Color4(frame_bg));
+                    auto _ = push_style_color(ImGuiCol_FrameBg, Color4(frame_bg));
                     draw_tests_pane(width);
                 }
             }
