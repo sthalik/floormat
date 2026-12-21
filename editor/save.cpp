@@ -143,8 +143,7 @@ void app::draw_load_pane(float main_menu_height)
     if (auto _ = begin_window("Load save file"_s, &is_open))
     {
         using LF = Path::ListFlag;
-        constexpr StringView dirs[] = { save_dir ""_s, driver_save_dir ""_s };
-        for (const auto& dir_name : dirs)
+        for (const auto& dir_name : { save_dir ""_s, driver_save_dir ""_s })
         {
             const auto _ = push_id(dir_name);
             auto dir = Path::join(loader.TEMP_PATH, dir_name);
@@ -163,7 +162,7 @@ void app::draw_load_pane(float main_menu_height)
                 char date[24] = "";
                 if (const auto ns = Path::lastModification(path))
                 {
-                    const auto t = (std::time_t)(*ns / 1000000000);
+                    const auto t = std::time_t(*ns / 1000000000);
                     if (const auto* tm = std::localtime(&t))
                         std::strftime(date, sizeof date, "%Y-%m-%d %H:%M", tm);
                 }
