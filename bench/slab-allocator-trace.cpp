@@ -1,3 +1,4 @@
+#include "alloc-trace-recorder.hpp"
 #include "alloc-trace-replay.hpp"
 #include "compat/slab-allocator.inl"
 #include "compat/assert.hpp"
@@ -44,16 +45,33 @@
 
 namespace floormat {
 
+#ifdef __linux__
+alloc_trace::trace_recorder alloc_trace::find_trace_recorder(benchmark::State& state, StringView workload)
+{
+    const char* const dir = std::getenv("FLOORMAT_ALLOC_TRACE_DIR");
+    const auto start = reinterpret_cast<void (*)(const char*)>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_start"));
+    const auto stop = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_stop"));
+    if (!dir || !*dir || !start || !stop)
+    {
+        state.SkipWithError("needs FLOORMAT_ALLOC_TRACE_DIR and LD_PRELOAD of the library that the "
+                            "floormat-benchmark-alloc-trace-shim target builds");
+        return {};
+    }
+    else
+        return {start, stop, Path::join(StringView{dir}, workload + ".trace"_s)};
+}
+#endif
+
 namespace {
 
 using namespace floormat::alloc_trace;
 
-Optional<replay_trace> read_replay_trace(const char* workload)
+Optional<replay_trace> read_replay_trace(StringView workload)
 {
     const char* const dir = std::getenv("FLOORMAT_ALLOC_TRACE_DIR");
     if (!dir || !*dir)
         return {};
-    const Optional<Array<char>> data = Path::read(Path::join(StringView{dir}, StringView{workload} + ".trace"_s));
+    const Optional<Array<char>> data = Path::read(Path::join(StringView{dir}, workload + ".trace"_s));
     if (!data || data->size() % sizeof(trace_record))
         return {};
     Array<trace_record> records{NoInit, data->size() / sizeof(trace_record)};
@@ -239,7 +257,7 @@ resident_bytes read_resident_bytes()
 template<typename Replayer> constexpr bool is_slab_replayer = requires (const Replayer& h) { h.r.arena(); };
 
 template<typename Replayer>
-void Slab_ReplayTrace(benchmark::State& state, const char* workload)
+void Slab_ReplayTrace(benchmark::State& state, StringView workload)
 {
     const Optional<replay_trace> t = read_replay_trace(workload);
     if (!t)
@@ -355,23 +373,12 @@ constexpr slab::tunables with_decommit_delay_in_passes(slab::tunables tunables, 
 }
 
 template<slab::tunables Tunables>
-void register_replay_trace_case(const std::string& name, const char* workload)
+void register_replay_trace_case(const std::string& name, StringView workload)
 {
     benchmark::RegisterBenchmark(name, &Slab_ReplayTrace<slab_replayer<slab::memory_resource<void, Tunables>>>,
                                  workload)
         ->Unit(benchmark::kMicrosecond);
 }
-
-constexpr const char* workload_names[] = {
-    "world_load_proto_31", "world_load_proto_32", "world_load_generated",
-    "world_save_proto_32", "world_save_generated", "json_atlas_defs",
-    // contrib/memory-replay-to-alloc-trace.py writes these from AOSP's memory_replay traces.
-    "android_angry_birds2", "android_candy_crush_saga", "android_pubg", "android_camera", "android_gmail",
-    "android_maps", "android_photos", "android_youtube", "android_surfaceflinger", "android_system_server",
-    "android_systemui",
-    // bench/alloc-trace-shim records these from mimalloc-bench's cfrac, espresso, gs and z3.
-    "cfrac", "espresso", "gs", "z3",
-};
 
 #ifdef __linux__
 String path_in_temp_dir(StringView name)
@@ -453,6 +460,17 @@ auto make_world_save_workload(const String& from)
     return [w = std::move(w), to = std::move(to)]() mutable { w.serialize(to); };
 }
 
+auto make_world_create_workload()
+{
+    auto run_workload = [] {
+        auto w = world();
+        make_generated_world(w, 16);
+        benchmark::DoNotOptimize(&w);
+    };
+    run_workload();
+    return run_workload;
+}
+
 String generated_save_path()
 {
     String path = path_in_temp_dir("slab-trace-generated.dat"_s);
@@ -505,27 +523,17 @@ auto make_json_atlas_defs_workload()
     return run_workload;
 }
 
-using trace_start_fn = void (*)(const char*);
-using trace_stop_fn = void (*)();
-
 template<typename MakeWorkload>
 void Slab_RecordTrace(benchmark::State& state, const char* workload, MakeWorkload make_workload)
 {
-    const char* const dir = std::getenv("FLOORMAT_ALLOC_TRACE_DIR");
-    const auto start_trace = reinterpret_cast<trace_start_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_start"));
-    const auto stop_trace = reinterpret_cast<trace_stop_fn>(dlsym(RTLD_DEFAULT, "fm_alloc_trace_stop"));
-    if (!dir || !*dir || !start_trace || !stop_trace)
-        state.SkipWithError("needs FLOORMAT_ALLOC_TRACE_DIR and LD_PRELOAD of the library that the "
-                            "floormat-benchmark-alloc-trace-shim target builds");
-    else
+    if (const trace_recorder r = find_trace_recorder(state, workload); r.start)
     {
-        const String path = Path::join(StringView{dir}, StringView{workload} + ".trace"_s);
         auto run_workload = make_workload();
         for (auto _ : state)
         {
-            start_trace(path.data());
+            r.start(r.path.data());
             run_workload();
-            stop_trace();
+            r.stop();
         }
     }
 }
@@ -551,11 +559,18 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
     register_record_case("world_load_proto_32", [] {
         return make_world_load_workload(path_in_temp_dir("bench/save/proto-32-quicksave.dat"_s));
     });
+    register_record_case("world_load_proto_32_copy_4", [] {
+        return make_world_load_workload(path_in_temp_dir("bench/save/proto-32-quicksave-copy-4.dat"_s));
+    });
     register_record_case("world_load_generated", [] { return make_world_load_workload(generated_save_path()); });
     register_record_case("world_save_proto_32", [] {
         return make_world_save_workload(path_in_temp_dir("bench/save/proto-32-quicksave.dat"_s));
     });
+    register_record_case("world_save_proto_32_copy_4", [] {
+        return make_world_save_workload(path_in_temp_dir("bench/save/proto-32-quicksave-copy-4.dat"_s));
+    });
     register_record_case("world_save_generated", [] { return make_world_save_workload(generated_save_path()); });
+    register_record_case("world_create_generated", [] { return make_world_create_workload(); });
     if constexpr (decltype(json_memory_resource)::tunables.buffer_source == slab::buffer_source::slabs)
         benchmark::RegisterBenchmark("Slab_RecordTrace/json_atlas_defs", [](benchmark::State& state) {
             state.SkipWithError("needs a build that defines fm_ALLOC_TRACE_SHIM=1, since the shim doesn't see "
@@ -565,9 +580,16 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         register_record_case("json_atlas_defs", [] { return make_json_atlas_defs_workload(); });
 #endif
     using enum slab::thread_model;
-    for (const char* workload : workload_names)
+    // Static, since the registered cases keep views of these names.
+    static const auto names = Path::list(StringView{dir}, Path::ListFlag::SkipDirectories |
+                                                              Path::ListFlag::SkipDotAndDotDot |
+                                                              Path::ListFlag::SortAscending);
+    for (const String& name : names ? arrayView(*names) : nullptr)
     {
-        const std::string suffix = std::string{"/"} + workload;
+        if (!name.hasSuffix(".trace"_s))
+            continue;
+        const StringView workload = name.exceptSuffix(".trace"_s);
+        const std::string suffix = "/" + std::string{workload.data(), workload.size()};
         benchmark::RegisterBenchmark("Slab_ReplayTrace/system" + suffix, &Slab_ReplayTrace<system_replayer>, workload)
             ->Unit(benchmark::kMicrosecond);
         benchmark::RegisterBenchmark("Slab_ReplayTrace/single_threaded" + suffix,

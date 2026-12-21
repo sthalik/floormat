@@ -1,3 +1,4 @@
+#include "alloc-trace-recorder.hpp"
 #include "cover-world.hpp"
 #include "compat/debug.hpp"
 #include "compat/assert.hpp"
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
 #include <mg/Functions.h>
@@ -680,7 +682,7 @@ void make_cover_chase_world(world& w)
 
 // 5 s after the npc first stands exposed at a cover, the threat goes where it sees the npc's body at that cover,
 // from each of chase_bearings in turn, and the next cycle starts once the npc hides at another cover.
-void Critter_cover_chase(benchmark::State& st)
+void run_cover_chase(benchmark::State& st, bool is_teleport, bool has_moving_critter, const char* trace_workload)
 {
     using state = Cover::Script::status::state;
     constexpr u32 div_size = 8, max_dijkstra_calls_per_bearing = 8;
@@ -693,7 +695,6 @@ void Critter_cover_chase(benchmark::State& st)
     constexpr auto body = Vector2ui{24, 24};
     constexpr auto time_before_chase = 5*Second, max_phase_time = 60*Second;
     constexpr auto hidden_time = 2*Second; // the script's hidden_time
-    const bool is_teleport = st.range(0), has_moving_critter = st.range(1);
 
     auto w = world();
     make_cover_chase_world(w);
@@ -900,6 +901,19 @@ void Critter_cover_chase(benchmark::State& st)
     reset_critters();
     run_cycles();
     times.discard_iteration();
+#ifdef __linux__
+    if (trace_workload)
+        if (const auto r = alloc_trace::find_trace_recorder(st, trace_workload); r.start)
+        {
+            r.start(r.path.data());
+            reset_critters();
+            run_cycles();
+            r.stop();
+            times.discard_iteration();
+        }
+#else
+    fm_assert(!trace_workload);
+#endif
     for (auto _ : st)
     {
         st.PauseTiming();
@@ -944,9 +958,24 @@ void Critter_cover_chase(benchmark::State& st)
     w.finish_scripts();
 }
 
+void Critter_cover_chase(benchmark::State& st)
+{
+    run_cover_chase(st, st.range(0), st.range(1), nullptr);
+}
+
 BENCHMARK(Critter_cover_chase)
     ->ArgNames({"teleport", "moving_critter"})->Args({0, 0})->Args({1, 0})->Args({0, 1})->Args({1, 1})
     ->Unit(benchmark::kMillisecond);
+
+#ifdef __linux__
+[[maybe_unused]] const int registered = [] {
+    if (const char* const dir = std::getenv("FLOORMAT_ALLOC_TRACE_DIR"); dir && *dir)
+        benchmark::RegisterBenchmark("Slab_RecordTrace/critter_cover_chase", [](benchmark::State& st) {
+            run_cover_chase(st, false, true, "critter_cover_chase");
+        })->Iterations(1)->Unit(benchmark::kMillisecond);
+    return 0;
+}();
+#endif
 
 } // namespace
 
