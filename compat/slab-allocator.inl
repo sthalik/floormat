@@ -220,20 +220,16 @@ char* allocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool
     return p;
 }
 
-// Frees p and returns true, or returns false having changed nothing when deallocate_buffer_in_pool() must run.
-// The caller passes P's members of the same names, so constants can replace their loads.
+// Frees p, offset_in_slab bytes into slab k, and returns true, or returns false having changed nothing when
+// deallocate_buffer() must run. The caller passes P's members of the same names, so constants can replace them.
 template<u32 NumWords, bool IsEmptySlabGivenBack>
-[[fm_always_inline]] inline bool deallocate_buffer_in_slab_of_last_deallocation(
-    const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
-    u32 buffer_index_multiplier, u32 num_buffers_per_slab) noexcept
+[[fm_always_inline]] inline bool try_deallocate_buffer_in_slab(
+    const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u64 offset_in_slab, u32 k,
+    slab_free_bitmap<NumWords>& f, u32 buffer_bytes, u32 buffer_index_multiplier,
+    u32 num_buffers_per_slab) noexcept
 {
-    const u64 offset_in_slab = (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
-    if (offset_in_slab >= s.slab_bytes_of_last_deallocation) [[unlikely]]
-        return false;
-    const u32 k = s.slab_of_last_deallocation;
-    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
-    fm_debug3_assert(s.first_buffer_address_of_last_deallocation ==
-                     s.arena_base + (usize)f.first_buffer_offset * 16);
+    fm_debug3_assert(&f == static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k);
+    fm_debug3_assert((char*)p - offset_in_slab == s.arena_base + (usize)f.first_buffer_offset * 16);
     const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
     fm_assert(i * buffer_bytes == offset_in_slab);
     const u32 w = i / 64;
@@ -254,9 +250,15 @@ template<u32 NumWords, bool IsEmptySlabGivenBack>
     }
     const bool is_emptied_bit_set = s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64);
     fm_debug3_assert(!IsEmptySlabGivenBack || s.kept_empty_slab != k || is_emptied_bit_set);
-    if (!had_free_buffer ||
-        (is_slab_emptied && (IsEmptySlabGivenBack ? s.kept_empty_slab != k : !is_emptied_bit_set))) [[unlikely]]
+    if (!had_free_buffer) [[unlikely]]
         return false;
+    // Joined with the test above, this became a select in deallocate_buffer_with_array_deallocator(), whose
+    // extra register cost a push and a pop on every free.
+    if (is_slab_emptied) [[unlikely]]
+    {
+        if (IsEmptySlabGivenBack ? s.kept_empty_slab != k : !is_emptied_bit_set)
+            return false;
+    }
     poison_memory_region(p, buffer_bytes);
     f.words[w] = old | mask;
     if constexpr (NumWords > 1)
@@ -266,6 +268,62 @@ template<u32 NumWords, bool IsEmptySlabGivenBack>
     }
     s.num_allocated_buffers--;
     return true;
+}
+
+// Frees p and returns true, or returns false having changed nothing when deallocate_buffer_in_pool() must run.
+// The caller passes P's members of the same names, so constants can replace their loads.
+template<u32 NumWords, bool IsEmptySlabGivenBack>
+[[fm_always_inline]] inline bool deallocate_buffer_in_slab_of_last_deallocation(
+    const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
+    u32 buffer_index_multiplier, u32 num_buffers_per_slab) noexcept
+{
+    const u64 offset_in_slab = (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
+    if (offset_in_slab >= s.slab_bytes_of_last_deallocation) [[unlikely]]
+        return false;
+    const u32 k = s.slab_of_last_deallocation;
+    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    return try_deallocate_buffer_in_slab<NumWords, IsEmptySlabGivenBack>(
+        P, s, p, offset_in_slab, k, f, buffer_bytes, buffer_index_multiplier, num_buffers_per_slab);
+}
+
+// Frees p as deallocate_buffer_in_pool<NumWords, true, IsEmptySlabGivenBack>(pool, p) would, then stores p's slab
+// in each of the pool's array deallocators.
+template<u32 NumWords, bool IsEmptySlabGivenBack>
+[[fm_noinline]] void deallocate_buffer_and_update_array_deallocators(pool<thread_model::single_threaded>& pool,
+                                                                      void* p) noexcept
+{
+    const pool_constants& P = pool.P;
+    pool_state<thread_model::single_threaded>& s = pool.s;
+    deallocate_buffer<NumWords>(P, s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes,
+                                P.num_buffers_per_slab, true, IsEmptySlabGivenBack);
+    const u32 k = s.slab_of_last_deallocation;
+    for (u32 i = 0; i < s.num_array_deallocators; i++)
+    {
+        array_deallocator& d = s.array_deallocators[i];
+        d.slab_of_last_deallocation = k;
+        d.slab_bytes_of_last_deallocation = s.slab_bytes_of_last_deallocation;
+        d.first_buffer_address_of_last_deallocation = s.first_buffer_address_of_last_deallocation;
+        d.free_bitmap_of_last_deallocation = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k;
+    }
+}
+
+// Frees p as deallocate_buffer_and_update_array_deallocators<NumWords, IsEmptySlabGivenBack>(*d.pool, p) would.
+// Clang's musttail would need the slow path to take d, which would then stay in a register until the call.
+template<u32 NumWords, bool IsEmptySlabGivenBack, u32 BufferBytes>
+void deallocate_buffer_with_array_deallocator(array_deallocator& d, void* p) noexcept
+{
+    pool<thread_model::single_threaded>& pool = *d.pool;
+    const pool_constants& P = pool.P;
+    fm_debug3_assert(!BufferBytes || BufferBytes == P.buffer_bytes);
+    const u64 offset_in_slab = (usize)((uptr)p - (uptr)d.first_buffer_address_of_last_deallocation);
+    if (offset_in_slab >= d.slab_bytes_of_last_deallocation ||
+        !try_deallocate_buffer_in_slab<NumWords, IsEmptySlabGivenBack>(
+            P, pool.s, p, offset_in_slab, d.slab_of_last_deallocation,
+            *static_cast<slab_free_bitmap<NumWords>*>(d.free_bitmap_of_last_deallocation),
+            BufferBytes ? BufferBytes : P.buffer_bytes,
+            BufferBytes ? (u32)buffer_index_multiplier(BufferBytes) : P.buffer_index_multiplier,
+            P.num_buffers_per_slab)) [[unlikely]]
+        return deallocate_buffer_and_update_array_deallocators<NumWords, IsEmptySlabGivenBack>(pool, p);
 }
 
 // Frees p as deallocate_buffer_in_pool<NumWords, true, IsEmptySlabGivenBack> would.
@@ -635,10 +693,24 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
             pool = detail::create_pool<Tunables.thread_model>(P, &_arena);
             pool->s.pool_pointer_index = index;
             detail::call_with_num_bitmap_words_and_buffer_bytes<Tunables.max_slab_bytes>(
-                P, [pool](auto num_words, auto buffer_bytes) {
+                P, [&](auto num_words, auto buffer_bytes) {
                     constexpr u32 N = decltype(num_words)::value, B = decltype(buffer_bytes)::value;
                     pool->allocate_array_buffer = allocate_array_buffer_function<N, B>();
                     pool->deallocate_array_buffer = deallocate_array_buffer_function<N, B>();
+                    if constexpr (has_array_deallocators)
+                    {
+                        for (u32 i = 0; i < std::size(_array_deallocators); i++)
+                        {
+                            if (detail::array_size_class_indexes[i] != index)
+                                continue;
+                            detail::array_deallocator& d = _array_deallocators[i];
+                            d.deallocate_array_buffer = &detail::deallocate_buffer_with_array_deallocator<
+                                N, Tunables.is_empty_slab_given_back, B>;
+                            d.pool = pool;
+                            if (!pool->s.num_array_deallocators++)
+                                pool->s.array_deallocators = &d;
+                        }
+                    }
                 });
         }
         if constexpr (is_multi_threaded)
@@ -1001,9 +1073,18 @@ void memory_resource<Tag, Tunables>::deallocate_array_fastpath(void* p, usize by
         const auto _ = check_thread_collision();
         if (Align <= 16 && bytes <= num_pool_pointer_copies * 16) [[likely]]
         {
-            pool_type* const pool = find_array_size_class_pool(bytes);
-            fm_debug3_assert(pool);
-            return pool->deallocate_array_buffer(*pool, p);
+            if constexpr (has_array_deallocators)
+            {
+                detail::array_deallocator& d = _array_deallocators[(bytes + 15) / 16];
+                fm_debug3_assert(d.pool);
+                return d.deallocate_array_buffer(d, p);
+            }
+            else
+            {
+                pool_type* const pool = find_array_size_class_pool(bytes);
+                fm_debug3_assert(pool);
+                return pool->deallocate_array_buffer(*pool, p);
+            }
         }
         else if (bytes <= detail::max_array_size_class_bytes) [[likely]]
         {

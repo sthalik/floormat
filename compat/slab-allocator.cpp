@@ -199,8 +199,14 @@ void give_back_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 sla
         s.kept_empty_slab = (u32)-1;
     if constexpr (ThreadModel == thread_model::multi_threaded)
         s.needs_decommit_check = 1;
-    else if (s.slab_of_last_deallocation == slab)
-        s.slab_bytes_of_last_deallocation = 0;
+    else
+    {
+        if (s.slab_of_last_deallocation == slab)
+            s.slab_bytes_of_last_deallocation = 0;
+        for (u32 i = 0; i < s.num_array_deallocators; i++)
+            if (s.array_deallocators[i].slab_of_last_deallocation == slab)
+                s.array_deallocators[i].slab_bytes_of_last_deallocation = 0;
+    }
     if (s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64))
         subtract_from_emptied_slab_bytes(P, s, slab);
     clear_bit_with_summaries(s.emptied_slab_bitmap, P.num_given_back_slab_bitmap_levels, slab);
