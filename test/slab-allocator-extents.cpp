@@ -125,6 +125,34 @@ void test_slab_index_reused_with_other_extent()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+void test_given_back_slab_cleared_from_array_deallocators()
+{
+    constexpr slab::tunables tunables = [] {
+        slab::tunables t = with_8_kib_slabs;
+        t.is_empty_slab_given_back = false;
+        return t;
+    }();
+    using R = slab::memory_resource<void, tunables>;
+    constexpr auto& P = R::pool_constants<512, 16>;
+    constexpr u32 num_arrays = P.num_buffers_in_first_slab + P.num_buffers_per_slab;
+    R r;
+    volatile usize hidden_bytes = 512;
+    const usize bytes = hidden_bytes;
+    void* p[num_arrays];
+    for (void*& x : p)
+        x = r.allocate_array<16>(bytes);
+    for (u32 i = P.num_buffers_in_first_slab; i < num_arrays; i++)
+        r.deallocate_array<16>(p[i], bytes);
+    const auto& s = *r.pool_state<512, 16>();
+    const slab::detail::array_deallocator& d = s.array_deallocators[s.num_array_deallocators - 1];
+    fm_assert(d.slab_of_last_deallocation == 1 && d.slab_bytes_of_last_deallocation != 0);
+    r.release_unused_memory();
+    fm_assert(s.num_given_back_slabs == 1 && d.slab_bytes_of_last_deallocation == 0);
+    for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
+        r.deallocate_array<16>(p[i], bytes);
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
 void test_rest_below_4_kib_staying_inside_slab()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
@@ -904,6 +932,7 @@ void run_slab_allocator_extent_tests()
     test_freed_extent_merging_with_both_neighbours();
     test_slab_index_reused_with_other_extent<true>();
     test_slab_index_reused_with_other_extent<false>();
+    test_given_back_slab_cleared_from_array_deallocators();
     test_rest_below_4_kib_staying_inside_slab();
     test_pools_taking_back_their_given_back_slabs();
     test_64_byte_pool_slab_after_48_byte_pool_slab();

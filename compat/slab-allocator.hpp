@@ -254,6 +254,19 @@ static_assert(sizeof(slab_ownership_record<1>) == slab_ownership_record_bytes(1)
               sizeof(slab_ownership_record<64>) == slab_ownership_record_bytes(64));
 
 template<thread_model ThreadModel> struct pool_state;
+template<thread_model ThreadModel> struct pool;
+
+struct array_deallocator
+{
+    void (*deallocate_array_buffer)(array_deallocator&, void* p) noexcept = nullptr;
+    detail::pool<thread_model::single_threaded>* pool = nullptr;
+    // The slab the last free through one of the pool's deallocators went to. Its bytes are 0 before the first free
+    // and after that slab went back to the arena.
+    char* first_buffer_address_of_last_deallocation = nullptr;
+    void* free_bitmap_of_last_deallocation = nullptr;
+    u32 slab_of_last_deallocation = (u32)-1;
+    u32 slab_bytes_of_last_deallocation = 0;
+};
 
 template<>
 struct pool_state<thread_model::single_threaded>
@@ -282,6 +295,9 @@ struct pool_state<thread_model::single_threaded>
     u32 slab_of_last_deallocation = (u32)-1;
     u32 slab_bytes_of_last_deallocation = 0;
     char* first_buffer_address_of_last_deallocation = nullptr;
+    // The resource's deallocators freeing into this pool, which give_back_slab() clears of a given-back slab.
+    array_deallocator* array_deallocators = nullptr;
+    u32 num_array_deallocators = 0;
     // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs.
     // The slab may have lost a buffer since.
     u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
@@ -477,6 +493,7 @@ public:
 #endif
 struct no_thread_collision_check {};
 struct no_guard_page_memory_resource {};
+struct no_array_deallocators {};
 
 constexpr inline u32 max_pool_per_type_indexes = 1 << 16;
 template<typename T> inline u32 pool_per_type_index = (u32)-1;
@@ -498,6 +515,8 @@ class memory_resource final
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
     static constexpr bool has_thread_cache = is_multi_threaded && has_slabs;
+    static constexpr bool has_array_deallocators =
+        !is_multi_threaded && has_slabs && Tunables.is_slab_of_last_deallocation_cached;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
     using pool_type = detail::pool<Tunables.thread_model>;
 
@@ -556,6 +575,11 @@ class memory_resource final
     // Entry (bytes + 15) / 16 holds find_array_size_class_pool(bytes). It skips the array_size_class_indexes
     // load, which a size computed from the freed pointer would wait for.
     void* _array_size_class_pools[num_pool_pointer_copies + 1] = {};
+    // Entry (bytes + 15) / 16 frees arrays of those bytes. Its slab of last deallocation lets the free find the
+    // free bitmap without loading the pool pointer first.
+    [[fm_no_unique_address]] std::conditional_t<has_array_deallocators,
+                                            detail::array_deallocator[num_pool_pointer_copies + 1],
+                                            detail::no_array_deallocators> _array_deallocators;
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;
     // Bit i is set when page i of _pool_pointer_memory is committed.
