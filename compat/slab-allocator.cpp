@@ -785,19 +785,20 @@ template<u32 NumWords>
 }
 
 // Frees bin's first n buffers into their slabs. Testing the slab of the last deallocation first mispredicts on
-// buffers freed in random order, so it runs only when 3/4 of the first 8 are within slab_bytes of the one before.
+// randomly freed buffers, so it runs only when 3/4 of the first 8 lie within slab_bytes/4 of the one before.
 template<u32 NumWords>
 void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin, u32 n)
 {
     const u32 id = current_thread_cache.slab_owner_id;
     owned_slab_state& o = bin.owned_slabs;
     auto* const R = ownership_records<NumWords>(pool.s);
-    const uptr slab_bytes = pool.P.slab_bytes;
+    const uptr max_pair_distance = pool.P.slab_bytes / 4;
     const u32 num_pairs = n > 8 ? 7 : n ? n - 1 : 0;
-    u32 num_pairs_within_slab_bytes = 0;
+    u32 num_pairs_within_max_distance = 0;
     for (u32 j = 1; j <= num_pairs; j++)
-        num_pairs_within_slab_bytes += (uptr)bin.buffers[j] - (uptr)bin.buffers[j - 1] + slab_bytes < 2 * slab_bytes;
-    if (pool.P.is_slab_of_last_deallocation_cached && num_pairs_within_slab_bytes * 4 >= num_pairs * 3)
+        num_pairs_within_max_distance +=
+            (uptr)bin.buffers[j] - (uptr)bin.buffers[j - 1] + max_pair_distance < 2 * max_pair_distance;
+    if (pool.P.is_slab_of_last_deallocation_cached && num_pairs_within_max_distance * 4 >= num_pairs * 3)
         for (u32 j = 0; j < n; j++)
         {
             void* const p = bin.buffers[j];
