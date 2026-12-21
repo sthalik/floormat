@@ -125,7 +125,6 @@ BitArray anim_atlas::make_bitmask(const ImageView2D& tex)
 
     // pixels() is 3-dimensional: {height, width, pixel bytes}.
     const auto size = tex.pixels().size();
-    // make_bitmask_() memsets size()/8 bytes, so the count has to be a whole number of them.
     const auto nbits = (size[0]*size[1] + 7) & ~7uz;
     auto array = BitArray{NoInit, nbits};
     make_bitmask_(tex, array);

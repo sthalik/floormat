@@ -70,13 +70,15 @@ void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 
             return v;
     };
 
-    for (u32 j = 0; j < H; j++)
+    auto* p = dest;
+    u64 acc = 0;
+    u32 have = 0;
+
+    // Rows go bottom-up, so dest fills in address order. Each byte is written once and needs no zeroing.
+    for (u32 j = H; j-- > 0; )
     {
         const auto* row = src + (usize)j * S;
-        const auto bitʹ = (H - j - 1)*W;
-        auto* p = dest + (bitʹ >> 3);
-        u64 acc = 0;
-        u32 have = bitʹ & 7, i = 0;
+        u32 i = 0;
 
         if constexpr(IsDivisibleBy8)
             for (; i + N <= W; i += N)
@@ -100,13 +102,8 @@ void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 
 #endif
                 acc |= mask_bits << have;
                 // have is in [0,7] before every block, so each block fills exactly N/8 bytes.
-                u64 w = 0;
-                std::memcpy(&w, p, N/8);
                 // Byte k in memory takes bits 8k..8k+7 of acc.
-                if constexpr (std::endian::native == std::endian::big)
-                    w |= std::byteswap(acc);
-                else
-                    w |= acc;
+                const auto w = std::endian::native == std::endian::big ? std::byteswap(acc) : acc;
                 std::memcpy(p, &w, N/8);
                 p += N/8;
                 acc >>= N;
@@ -116,14 +113,14 @@ void bm_rowsʹ(const u8* __restrict src, u8* __restrict dest, u32 W, u32 H, u32 
             acc |= (u64)(row[(usize)i*4 + 3] >= amin) << have;
             if (++have >= 8)
             {
-                *p++ |= (u8)acc;
+                *p++ = (u8)acc;
                 acc >>= 8;
                 have -= 8;
             }
         }
-        if (have)
-            *p |= (u8)acc;
     }
+    if (have)
+        *p = (u8)acc;
 }
 
 void bm_rows(const u8* src, u8* dest, u32 W, u32 H, u32 S)
@@ -160,9 +157,6 @@ void anim_atlas::make_bitmask_(const ImageView2D& tex, BitArray& bitmask)
     const auto size   = pixels.size();
     const auto width  = (u32)size[1];
     const auto height = (u32)size[0];
-
-    fm_debug_assert(bitmask.size() % 8 == 0);
-    std::memset(bitmask.data(), 0, bitmask.size()/8);
 
     HWY_DYNAMIC_DISPATCH(bm_rows)(src, dest, width, height, stride);
 }
