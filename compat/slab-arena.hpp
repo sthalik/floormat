@@ -153,6 +153,7 @@ struct arena
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
     // Extents of 64 MiB or more go on the last list, since no request exceeds 32 MiB plus alignment padding.
     static constexpr u32 num_first_level_indexes = 14, num_free_lists_per_first_level_index = 32;
+    static constexpr u32 num_free_lists = num_first_level_indexes * num_free_lists_per_first_level_index;
     // A free extent's header counts passes in 5 bits.
     static constexpr u32 max_decommit_delay_in_passes = 31;
 
@@ -208,20 +209,20 @@ struct arena
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
-        // Bit j of element i is set when list j of first-level index i holds an extent.
+        // Bit j of element i is set when list i * num_free_lists_per_first_level_index + j holds an extent.
         u32 second_level_bitmaps[num_first_level_indexes] = {};
         // In 16-byte units from base. Valid while the list's bit is set.
-        u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
+        u32 first_extents[num_free_lists] = {};
     } free_extent_lists;
     // Lists of freed array extents, indexed by the parity of num_automatic_decommit_passes when each was freed.
     // allocate_extent() coalesces the extents before growing the arena.
     struct {
         // Bit i is set when a list of first-level index i holds an extent.
         u32 first_level_bitmap = 0;
-        // Bit j of element i is set when list j of first-level index i holds an extent.
+        // Bit j of element i is set when list i * num_free_lists_per_first_level_index + j holds an extent.
         u32 second_level_bitmaps[num_first_level_indexes] = {};
         // In 16-byte units from base. Valid while the list's bit is set.
-        u32 first_extents[num_first_level_indexes][num_free_lists_per_first_level_index] = {};
+        u32 first_extents[num_free_lists] = {};
     } uncoalesced_array_extent_lists[2];
     u32 num_uncoalesced_array_extents = 0;
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
