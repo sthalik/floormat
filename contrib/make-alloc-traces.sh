@@ -61,11 +61,11 @@ if [ -n "$build" ]; then
         echo "recording floormat's traces needs LD_PRELOAD on Linux" >&2
         exit 1
     fi
-    cmake --build "$build" --target install
-    cmake --build "$build" --target floormat-benchmark-alloc-trace-shim
+    cmake --build "$build" --target install || exit 1
+    cmake --build "$build" --target floormat-benchmark-alloc-trace-shim || exit 1
     shim=$(find "$build" -name libfloormat-benchmark-alloc-trace-shim.so | head -n 1)
     FLOORMAT_ALLOC_TRACE_DIR=$out LD_PRELOAD=$shim "$build/install/bin/floormat-benchmark" \
-        --benchmark_filter='^Slab_RecordTrace/'
+        --benchmark_filter='^Slab_RecordTrace/' || status=1
     for name in world_load_proto_31 world_load_proto_32 world_load_proto_32_copy_4 world_load_generated \
                 world_save_proto_32 world_save_proto_32_copy_4 world_save_generated world_create_generated \
                 json_atlas_defs critter_cover_chase; do
