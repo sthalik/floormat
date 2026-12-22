@@ -704,9 +704,10 @@ extent_bounds take_free_extent_at(arena& a, u32 start)
     }
 }
 
-// Puts the extent [start, end) on a free list, merged with the free extents on either side.
+// Returns the extent [start, end) merged with the free extents on either side, which leave their lists.
 template<decommit_policy DecommitPolicy>
-void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state state)
+[[fm_always_inline]] extent_bounds merge_with_adjacent_free_extents(arena& a, usize start, usize end,
+                                                                    free_extent_state state)
 {
 #if fm_ASAN
     __asan_poison_memory_region(a.base + start, end - start);
@@ -748,7 +749,15 @@ void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state
     const u32 num_units = num_pagemap_units(merged_end - merged_start);
     state.num_committed_pagemap_units = num_committed_units < num_units ? num_committed_units : num_units;
     store_extent_boundary_entries(a, merged_start, merged_end, free_extent_entry);
-    insert_into_free_list<DecommitPolicy>(a, (u32)(merged_start / 16), (u32)(merged_end / 16), state);
+    return {merged_start, merged_end, state};
+}
+
+// Puts the extent [start, end) on a free list, merged with the free extents on either side.
+template<decommit_policy DecommitPolicy>
+void put_extent_on_free_list(arena& a, usize start, usize end, free_extent_state state)
+{
+    const extent_bounds e = merge_with_adjacent_free_extents<DecommitPolicy>(a, start, end, state);
+    insert_into_free_list<DecommitPolicy>(a, (u32)(e.start / 16), (u32)(e.end / 16), e.state);
 }
 
 // Puts the extent [start, end), whose pages are all committed, on a free list.
@@ -785,7 +794,7 @@ void relist_free_extent(arena& a, usize start, usize end, u32 marker, free_exten
     put_extent_on_free_list<DecommitPolicy>(a, start, end, state);
 }
 
-// No listed free extent is adjacent to the designated victim, since put_extent_on_free_list() merges the two.
+// No listed free extent is adjacent to the designated victim, since extents merge with it before they are listed.
 template<decommit_policy DecommitPolicy>
 void relist_designated_victim(arena& a)
 {
@@ -1047,10 +1056,11 @@ bool is_preceded_by_uncoalesced_array_extent(const arena& a, usize start,
            is_marker_of_array_to_merge(slab_index(load_pagemap_entry(a, unit)), markers_of_arrays_to_merge);
 }
 
-// Puts each run of adjacent uncoalesced array extents on a free list as one extent. Without
+// Merges each run of adjacent uncoalesced array extents into one free extent. Without
 // is_every_freed_array_merged, arrays freed since the last automatic pass stay on their lists.
 template<decommit_policy DecommitPolicy>
-void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
+void coalesce_array_extents(arena& a, bool is_every_freed_array_merged,
+                            u32 requested_bytes = 0, u32 alignment = 16)
 {
     // Lists start with their newest extent. Passes that stop early decommit extents listed longest ago first.
     const bool is_oldest_extent_listed_first =
@@ -1071,7 +1081,7 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
         state.num_decommit_passes_since_freed = parity != pass_parity;
         u32 num_extents_taken_off_lists = 0;
         usize bytes_taken_off_lists = 0;
-        // put_extent_on_free_list() overwrites no header this loop reads later.
+        // Listing a merged extent overwrites no header this loop reads later.
         for (u32 first_level_bits = std::exchange(lists.first_level_bitmap, 0u); first_level_bits;
              first_level_bits &= first_level_bits - 1)
         {
@@ -1103,7 +1113,22 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged)
                             end = (usize)successor.end * 16;
                         }
                         state.num_committed_pagemap_units = num_pagemap_units(end - start);
-                        put_extent_on_free_list<DecommitPolicy>(a, start, end, state);
+                        const extent_bounds e =
+                            merge_with_adjacent_free_extents<DecommitPolicy>(a, start, end, state);
+                        const u32 size = (u32)((e.end - e.start) / 16);
+                        // The extent that a search for requested_bytes takes next stays off the free lists.
+                        if (requested_bytes && round_up(e.start, alignment) + requested_bytes <= e.end &&
+                            !e.state.has_decommitted_pages &&
+                            (!has_designated_victim(a) ||
+                             free_list_of_size(size) <=
+                             free_list_of_size(a.designated_victim_end - a.designated_victim_start)))
+                        {
+                            relist_designated_victim<DecommitPolicy>(a);
+                            make_designated_victim<DecommitPolicy>(a, e.start, e.end, e.state);
+                        }
+                        else
+                            insert_into_free_list<DecommitPolicy>(a, (u32)(e.start / 16), (u32)(e.end / 16),
+                                                                  e.state);
                     }
                     first = h.next;
                 }
@@ -1766,7 +1791,7 @@ search_free_lists:
             if (f.end)
                 break;
             else if (a.num_uncoalesced_array_extents)
-                coalesce_array_extents<DecommitPolicy>(a, true);
+                coalesce_array_extents<DecommitPolicy>(a, true, bytes, alignment);
             else if (!has_given_back_empty_slabs &&
                      atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1 &&
                      (is_reservation_used_up || atomic_load(&a.emptied_slab_bytes, memory_order::relaxed) >
