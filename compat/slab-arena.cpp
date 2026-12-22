@@ -813,7 +813,7 @@ void make_designated_victim(arena& a, usize start, usize end, free_extent_state 
 // Returns a free extent holding bytes at a multiple of alignment, taken off its list or the designated victim, or
 // {0, 0} if none is found. Like find_suitable_free_list(), it may miss an extent that fits.
 template<decommit_policy DecommitPolicy>
-extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
+[[fm_always_inline]] extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
 {
     const u32 padding = alignment > 16 ? alignment - 16 : 0;
     const bool has_fitting_designated_victim =
@@ -823,7 +823,7 @@ extent_bounds take_fitting_free_extent(arena& a, u32 bytes, u32 alignment)
     const free_list_index designated_victim_list =
         has_fitting_designated_victim ? free_list_of_size(a.designated_victim_end - a.designated_victim_start)
                                       : no_free_list;
-    const auto take_suitable_extent = [&]() -> extent_bounds {
+    const auto take_suitable_extent = [&] [[fm_always_inline]] () -> extent_bounds {
         const free_list_index suitable_list = find_suitable_free_list(a, ((usize)bytes + padding) / 16);
         if (has_fitting_designated_victim && designated_victim_list <= suitable_list)
             return take_designated_victim<DecommitPolicy>(a);
@@ -1757,32 +1757,36 @@ u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_byte
             coalesce_array_extents<DecommitPolicy>(a, true);
         bool is_every_pool_checked = false, has_waited_for_held_locks = false, is_reservation_used_up = false;
 search_free_lists:
-        extent_bounds f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
-        if (!f.end && a.num_uncoalesced_array_extents)
+        extent_bounds f;
+        // take_fitting_free_extent() is inlined here, its only call site. Its result returned through memory
+        // fails store-to-load forwarding.
+        for (bool has_given_back_empty_slabs = false;;)
         {
-            coalesce_array_extents<DecommitPolicy>(a, true);
             f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
-        }
-        if (!f.end && atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1 &&
-            (is_reservation_used_up ||
-             atomic_load(&a.emptied_slab_bytes, memory_order::relaxed) > a.emptied_slab_byte_reclaim_threshold))
-        {
-            const auto give_back_empty_slabs = a.give_back_empty_slabs;
-            void* const resource = a.resource;
-            unlock_arena<ThreadModel, DecommitPolicy>(a);
-            give_back_empty_slabs(resource);
-            lock_arena<ThreadModel>(a);
-            f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
-            if (!f.end && a.num_uncoalesced_array_extents)
-            {
+            if (f.end)
+                break;
+            else if (a.num_uncoalesced_array_extents)
                 coalesce_array_extents<DecommitPolicy>(a, true);
-                f = take_fitting_free_extent<DecommitPolicy>(a, bytes, alignment);
+            else if (!has_given_back_empty_slabs &&
+                     atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) != (u32)-1 &&
+                     (is_reservation_used_up || atomic_load(&a.emptied_slab_bytes, memory_order::relaxed) >
+                                                    a.emptied_slab_byte_reclaim_threshold))
+            {
+                const auto give_back_empty_slabs = a.give_back_empty_slabs;
+                void* const resource = a.resource;
+                unlock_arena<ThreadModel, DecommitPolicy>(a);
+                give_back_empty_slabs(resource);
+                lock_arena<ThreadModel>(a);
+                has_given_back_empty_slabs = true;
+            }
+            else
+            {
+                // The bump path below starts at a free extent ending at bump_offset. That extent may hold the
+                // bytes, since take_fitting_free_extent() can skip one that does.
+                f = take_last_extent_if_free<DecommitPolicy>(a);
+                break;
             }
         }
-        // The bump path below starts at a free extent ending at bump_offset. That extent may hold the bytes, since
-        // take_fitting_free_extent() can skip one that does.
-        if (!f.end)
-            f = take_last_extent_if_free<DecommitPolicy>(a);
 allocate_from_free_extent:
         if (f.end && round_up(f.start, alignment) + bytes <= f.end)
         {
