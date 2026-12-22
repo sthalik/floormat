@@ -282,10 +282,11 @@ struct pool_state<thread_model::single_threaded>
     // Valid while the pool is on the list that starts at arena::first_pool_needing_empty_slab_check.
     u32 next_pool_needing_empty_slab_check = (u32)-1;
     void* free_bitmaps = nullptr;
-    // (u32)-1 when no slab has a free buffer.
-    u32 lowest_nonfull_slab = (u32)-1;
-    // lowest_nonfull_slab's bit in nonfull_slab_bitmap.
-    u32 lowest_nonfull_slab_unit = 0;
+    // Free bitmap and first buffer's address of the lowest slab with a free buffer, or nullptr when none has one.
+    void* free_bitmap_of_lowest_nonfull_slab = nullptr;
+    char* first_buffer_address_of_lowest_nonfull_slab = nullptr;
+    // That slab's bit in nonfull_slab_bitmap, or (u32)-1.
+    u32 lowest_nonfull_slab_unit = (u32)-1;
     u32 num_allocated_buffers = 0;
     u32 num_given_back_slabs = 0;
     // The slab the pool kept when all its buffers were last free, or (u32)-1. It may have lost a buffer since.
@@ -446,9 +447,12 @@ void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool)
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
 
-// The caller holds the pool's lock under multi_threaded. Slow memory operations temporarily release it.
-template<u32 NumWords, thread_model ThreadModel>
-u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<ThreadModel>& s);
+// No slab of the pool may have a free buffer.
+template<u32 NumWords>
+void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s);
+// The caller holds the pool's lock. Slow memory operations temporarily release it.
+template<u32 NumWords>
+u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<thread_model::multi_threaded>& s);
 // Spins while another thread holds the pool's lock.
 void lock_pool(pool_state<thread_model::multi_threaded>& s) noexcept;
 [[nodiscard]] bool try_lock_pool(pool_state<thread_model::multi_threaded>& s) noexcept;
@@ -460,6 +464,7 @@ void maybe_give_back_empty_slab(const pool_constants& P, pool_state<ThreadModel>
 // Gives back the slabs of s.emptied_slab_bitmap that are still empty. The caller holds the pool's lock.
 template<thread_model ThreadModel> void give_back_empty_slabs(const pool_constants& P, pool_state<ThreadModel>& s);
 template<thread_model ThreadModel>
+[[fm_noinline]]
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab, u32 unit);
 template<thread_model ThreadModel>
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 unit);
