@@ -494,12 +494,13 @@ void test_freed_array_extent_merging_and_serving_slab()
     fm_assert(b.num_allocated_buffers() == 0);
 }
 
+template<slab::thread_model Model>
 void test_freed_arrays_merging_with_free_extent_between_them(u32 first_bytes, u32 last_bytes,
                                                              bool is_free_extent_designated_victim)
 {
     // The 32-bit default maps arrays over 2 MiB outside the arena.
     constexpr slab::tunables tunables{.max_array_extent_bytes = 32 << 20,
-                                      .thread_model = single_threaded,
+                                      .thread_model = Model,
                                       .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = true};
     using R = slab::memory_resource<void, tunables>;
@@ -998,10 +999,14 @@ void run_slab_allocator_extent_tests()
     test_arrays_of_two_sizes_sharing_pool<slab::tunables{.buffer_source = slab::buffer_source::guard_pages}>();
     test_arrays_of_two_sizes_sharing_pool<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_freed_array_extent_merging_and_serving_slab();
-    test_freed_arrays_merging_with_free_extent_between_them(1536 << 10, 1024 << 10, false);
-    test_freed_arrays_merging_with_free_extent_between_them(1024 << 10, 1536 << 10, false);
-    test_freed_arrays_merging_with_free_extent_between_them(1536 << 10, 1024 << 10, true);
-    test_freed_arrays_merging_with_free_extent_between_them(1024 << 10, 1536 << 10, true);
+    test_freed_arrays_merging_with_free_extent_between_them<single_threaded>(1536 << 10, 1024 << 10, false);
+    test_freed_arrays_merging_with_free_extent_between_them<single_threaded>(1024 << 10, 1536 << 10, false);
+    test_freed_arrays_merging_with_free_extent_between_them<single_threaded>(1536 << 10, 1024 << 10, true);
+    test_freed_arrays_merging_with_free_extent_between_them<single_threaded>(1024 << 10, 1536 << 10, true);
+    test_freed_arrays_merging_with_free_extent_between_them<multi_threaded>(1536 << 10, 1024 << 10, false);
+    test_freed_arrays_merging_with_free_extent_between_them<multi_threaded>(1024 << 10, 1536 << 10, false);
+    test_freed_arrays_merging_with_free_extent_between_them<multi_threaded>(1536 << 10, 1024 << 10, true);
+    test_freed_arrays_merging_with_free_extent_between_them<multi_threaded>(1024 << 10, 1536 << 10, true);
     test_arena_counting_allocated_array_extents<single_threaded>();
     test_arena_counting_allocated_array_extents<multi_threaded>();
     test_array_extent_reused_after_deallocation<multi_threaded>();
