@@ -93,50 +93,15 @@ template<u32 NumWords, thread_model ThreadModel>
     return p;
 }
 
-template<u32 NumWords>
+// Frees p, which lies offset_in_slab bytes into slab k.
+template<u32 NumWords, bool IsInSlabOfLastDeallocation>
 [[fm_always_inline]] inline void
-deallocate_buffer(const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
-                  u32 buffer_index_multiplier, u32 slab_bytes, u32 num_buffers_per_slab,
-                  bool is_slab_of_last_deallocation_cached, bool is_empty_slab_given_back) noexcept
+deallocate_buffer_in_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p,
+                          u64 offset_in_slab, u32 k, u32 buffer_bytes, u32 buffer_index_multiplier,
+                          u32 num_buffers_per_slab, bool is_empty_slab_given_back) noexcept
 {
-    constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
-    constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
-
-    const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
-    auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
-    u32 k = (u32)-1;
-    u64 offset_in_slab = 0;
-    bool is_in_slab_of_last_deallocation = false;
-    if (is_slab_of_last_deallocation_cached)
-    {
-        k = s.slab_of_last_deallocation;
-        offset_in_slab = (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
-        is_in_slab_of_last_deallocation = offset_in_slab < s.slab_bytes_of_last_deallocation;
-    }
-    if (!is_in_slab_of_last_deallocation)
-    {
-        fm_debug3_assert(offset < (usize)s.arena->bump_offset * 16);
-        // A free at or past a given-back slab's first_buffer_offset of (u32)-1 could pass the checks below.
-        fm_assert(offset / 16 < (u32)-1);
-        const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
-        u32 entry = s.pagemap[unit];
-        if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
-            entry = s.pagemap[unit + 1];
-        k = entry >> arena::num_extent_start_bits;
-        fm_assert(k < s.num_slabs_created);
-        const u32 first_buffer_offset = F[k].first_buffer_offset;
-        const u32 bytes = k ? slab_bytes : P.first_slab_bytes;
-        // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
-        offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-        fm_assert(offset_in_slab < bytes);
-        if (is_slab_of_last_deallocation_cached)
-        {
-            s.slab_of_last_deallocation = k;
-            s.slab_bytes_of_last_deallocation = bytes;
-            s.first_buffer_address_of_last_deallocation = s.arena_base + (usize)first_buffer_offset * 16;
-        }
-    }
-    fm_debug3_assert((char*)p - offset_in_slab == s.arena_base + (usize)F[k].first_buffer_offset * 16);
+    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    fm_debug3_assert((char*)p - offset_in_slab == s.arena_base + (usize)f.first_buffer_offset * 16);
 
     const u32 i = (u32)((offset_in_slab * buffer_index_multiplier) >> 32);
     fm_assert(i * buffer_bytes == offset_in_slab);
@@ -144,16 +109,18 @@ deallocate_buffer(const pool_constants& P, pool_state<thread_model::single_threa
     const u64 mask = u64{1} << (i % 64);
 
     poison_memory_region(p, buffer_bytes);
-    auto& f = F[k];
     const u64 old = f.words[w];
     fm_assert(!(old & mask));
     f.words[w] = old | mask;
     bool had_free_buffer = old != 0;
     if constexpr (NumWords > 1)
-    {
-        had_free_buffer = f.summary != 0;
-        f.summary |= u64{1} << w;
-    }
+        // The next allocation waits for this store, so a free that doesn't change summary skips it.
+        // Testing old in other slabs too costs more, because random frees make that branch unpredictable.
+        if (!IsInSlabOfLastDeallocation || !old)
+        {
+            had_free_buffer = f.summary != 0;
+            f.summary |= u64{1} << w;
+        }
     if (!had_free_buffer)
         add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
     s.num_allocated_buffers--;
@@ -176,6 +143,52 @@ deallocate_buffer(const pool_constants& P, pool_state<thread_model::single_threa
         }
         else if (!is_emptied_bit_set)
             add_to_emptied_slab_bitmap(P, s, k);
+    }
+}
+
+template<u32 NumWords>
+[[fm_always_inline]] inline void
+deallocate_buffer(const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
+                  u32 buffer_index_multiplier, u32 slab_bytes, u32 num_buffers_per_slab,
+                  bool is_slab_of_last_deallocation_cached, bool is_empty_slab_given_back) noexcept
+{
+    const u64 offset_in_slab_of_last_deallocation =
+        (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
+    if (is_slab_of_last_deallocation_cached &&
+        offset_in_slab_of_last_deallocation < s.slab_bytes_of_last_deallocation)
+        deallocate_buffer_in_slab<NumWords, true>(P, s, p, offset_in_slab_of_last_deallocation,
+                                                  s.slab_of_last_deallocation, buffer_bytes,
+                                                  buffer_index_multiplier, num_buffers_per_slab,
+                                                  is_empty_slab_given_back);
+    else
+    {
+        constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
+        constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
+
+        const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
+        fm_debug3_assert(offset < (usize)s.arena->bump_offset * 16);
+        // A free at or past a given-back slab's first_buffer_offset of (u32)-1 could pass the checks below.
+        fm_assert(offset / 16 < (u32)-1);
+        const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
+        u32 entry = s.pagemap[unit];
+        if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
+            entry = s.pagemap[unit + 1];
+        const u32 k = entry >> arena::num_extent_start_bits;
+        fm_assert(k < s.num_slabs_created);
+        const u32 first_buffer_offset =
+            static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset;
+        const u32 bytes = k ? slab_bytes : P.first_slab_bytes;
+        // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
+        const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
+        fm_assert(offset_in_slab < bytes);
+        if (is_slab_of_last_deallocation_cached)
+        {
+            s.slab_of_last_deallocation = k;
+            s.slab_bytes_of_last_deallocation = bytes;
+            s.first_buffer_address_of_last_deallocation = s.arena_base + (usize)first_buffer_offset * 16;
+        }
+        deallocate_buffer_in_slab<NumWords, false>(P, s, p, offset_in_slab, k, buffer_bytes, buffer_index_multiplier,
+                                                   num_buffers_per_slab, is_empty_slab_given_back);
     }
 }
 
