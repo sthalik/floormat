@@ -263,12 +263,18 @@ struct extent_bounds
     free_extent_state state;
 };
 
-struct free_list_index
+constexpr u32 no_free_list = arena::num_free_lists;
+
+constexpr u32 first_level_index(u32 list)
 {
-    u32 first_level_index, second_level_index;
-    auto operator<=>(const free_list_index&) const = default;
-};
-constexpr free_list_index no_free_list = {arena::num_first_level_indexes, 0};
+    return list / arena::num_free_lists_per_first_level_index;
+}
+
+// Returns the bit of list in second_level_bitmaps[first_level_index(list)].
+constexpr u32 second_level_bit(u32 list)
+{
+    return 1u << list % arena::num_free_lists_per_first_level_index;
+}
 
 // Free extents are poisoned under ASan, except while the free extent lists access them.
 template<typename T>
@@ -455,17 +461,15 @@ extent_bounds find_extent(const arena& a, usize first, usize bytes)
     return {start, end, {}};
 }
 
-free_list_index free_list_of_size(usize size)
+// Returns the index of the list for free extents of size, which is in 16-byte units.
+u32 free_list_of_size(u32 size)
 {
-    constexpr u32 num_first_level_indexes = arena::num_first_level_indexes;
-    constexpr u32 second_level_mask = arena::num_free_lists_per_first_level_index - 1;
+    fm_debug_assert(size >= 1u << min_free_extent_size_log2);
     const u32 log2 = (u32)std::bit_width(size) - 1;
-    fm_debug_assert(log2 >= min_free_extent_size_log2);
-    if (log2 - min_free_extent_size_log2 >= num_first_level_indexes)
-        return {num_first_level_indexes - 1, second_level_mask};
-    else
-        return {log2 - min_free_extent_size_log2,
-                (u32)(size >> (log2 - num_free_lists_per_first_level_index_log2)) & second_level_mask};
+    // The shifted size keeps its leading 1 bit, which counts as one first-level index.
+    const u32 list = (log2 - min_free_extent_size_log2 - 1) * arena::num_free_lists_per_first_level_index +
+                     (size >> (log2 - num_free_lists_per_first_level_index_log2));
+    return list < arena::num_free_lists ? list : arena::num_free_lists - 1;
 }
 
 free_extent_header load_free_extent_header(const arena& a, u32 start)
@@ -568,9 +572,9 @@ void remove_from_decommit_worklist(arena& a, u32 end)
 template<decommit_policy DecommitPolicy>
 void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state)
 {
-    const auto [fl, sl] = free_list_of_size(end - start);
-    const bool is_list_empty = !(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl);
-    const u32 next = is_list_empty ? no_free_extent : a.free_extent_lists.first_extents[fl][sl];
+    const u32 list = free_list_of_size(end - start), fl = first_level_index(list), bit = second_level_bit(list);
+    const bool is_list_empty = !(a.free_extent_lists.second_level_bitmaps[fl] & bit);
+    const u32 next = is_list_empty ? no_free_extent : a.free_extent_lists.first_extents[list];
     store_free_extent_header(a, start, {end - start, no_free_extent, next, state});
     if constexpr (DecommitPolicy == decommit_policy::none)
         store_into_free_extent(a.base + (usize)end * 16 - 16, start);
@@ -590,8 +594,8 @@ void insert_into_free_list(arena& a, u32 start, u32 end, free_extent_state state
         h.prev = start;
         store_free_extent_header(a, next, h);
     }
-    a.free_extent_lists.first_extents[fl][sl] = start;
-    a.free_extent_lists.second_level_bitmaps[fl] |= 1u << sl;
+    a.free_extent_lists.first_extents[list] = start;
+    a.free_extent_lists.second_level_bitmaps[fl] |= bit;
     a.free_extent_lists.first_level_bitmap |= 1u << fl;
     a.free_extent_bytes += (u64)(end - start) * 16;
 }
@@ -613,7 +617,7 @@ void remove_from_free_list(arena& a, u32 start)
             remove_from_decommit_worklist(a, start + h.size);
     }
     a.free_extent_bytes -= (u64)h.size * 16;
-    const auto [fl, sl] = free_list_of_size(h.size);
+    const u32 list = free_list_of_size(h.size), fl = first_level_index(list);
     if (h.prev != no_free_extent)
     {
         free_extent_header prev = load_free_extent_header(a, h.prev);
@@ -621,7 +625,7 @@ void remove_from_free_list(arena& a, u32 start)
         store_free_extent_header(a, h.prev, prev);
     }
     else
-        a.free_extent_lists.first_extents[fl][sl] = h.next;
+        a.free_extent_lists.first_extents[list] = h.next;
     if (h.next != no_free_extent)
     {
         free_extent_header next = load_free_extent_header(a, h.next);
@@ -630,7 +634,7 @@ void remove_from_free_list(arena& a, u32 start)
     }
     else if (h.prev == no_free_extent)
     {
-        a.free_extent_lists.second_level_bitmaps[fl] &= ~(1u << sl);
+        a.free_extent_lists.second_level_bitmaps[fl] &= ~second_level_bit(list);
         if (!a.free_extent_lists.second_level_bitmaps[fl])
             a.free_extent_lists.first_level_bitmap &= ~(1u << fl);
     }
@@ -638,14 +642,15 @@ void remove_from_free_list(arena& a, u32 start)
 
 // Returns the first nonempty free list whose extents all hold at least size 16-byte units, or no_free_list.
 // As with TLSF's mapping_search(), it may skip the size's own list.
-free_list_index find_suitable_free_list(const arena& a, usize size)
+u32 find_suitable_free_list(const arena& a, usize size)
 {
     const u32 log2 = (u32)std::bit_width(size) - 1;
     const usize rounded = size + (usize{1} << (log2 - num_free_lists_per_first_level_index_log2)) - 1;
     fm_assert((u32)std::bit_width(rounded) - 1 - min_free_extent_size_log2
               < arena::num_first_level_indexes);
-    auto [fl, sl] = free_list_of_size(rounded);
-    u32 sl_bitmap = a.free_extent_lists.second_level_bitmaps[fl] & ~0u << sl;
+    const u32 list = free_list_of_size((u32)rounded);
+    u32 fl = first_level_index(list);
+    u32 sl_bitmap = a.free_extent_lists.second_level_bitmaps[fl] & ~(second_level_bit(list) - 1);
     if (!sl_bitmap)
     {
         const u32 fl_bitmap = fl + 1 < arena::num_first_level_indexes
@@ -655,13 +660,13 @@ free_list_index find_suitable_free_list(const arena& a, usize size)
         fl = (u32)std::countr_zero(fl_bitmap);
         sl_bitmap = a.free_extent_lists.second_level_bitmaps[fl];
     }
-    return {fl, (u32)std::countr_zero(sl_bitmap)};
+    return fl * arena::num_free_lists_per_first_level_index + (u32)std::countr_zero(sl_bitmap);
 }
 
 template<decommit_policy DecommitPolicy>
-extent_bounds take_first_free_extent(arena& a, free_list_index list)
+extent_bounds take_first_free_extent(arena& a, u32 list)
 {
-    const u32 start = a.free_extent_lists.first_extents[list.first_level_index][list.second_level_index];
+    const u32 start = a.free_extent_lists.first_extents[list];
     const auto h = load_free_extent_header(a, start);
     remove_from_free_list<DecommitPolicy>(a, start);
     return {(usize)start * 16, ((usize)start + h.size) * 16, h.state};
@@ -829,11 +834,11 @@ template<decommit_policy DecommitPolicy>
         has_designated_victim(a) &&
         round_up((usize)a.designated_victim_start * 16, alignment) + bytes <= (usize)a.designated_victim_end * 16;
     // The designated victim is taken as if it were the first extent on its list.
-    const free_list_index designated_victim_list =
+    const u32 designated_victim_list =
         has_fitting_designated_victim ? free_list_of_size(a.designated_victim_end - a.designated_victim_start)
                                       : no_free_list;
     const auto take_suitable_extent = [&] [[fm_always_inline]] () -> extent_bounds {
-        const free_list_index suitable_list = find_suitable_free_list(a, ((usize)bytes + padding) / 16);
+        const u32 suitable_list = find_suitable_free_list(a, ((usize)bytes + padding) / 16);
         if (has_fitting_designated_victim && designated_victim_list <= suitable_list)
             return take_designated_victim<DecommitPolicy>(a);
         else if (suitable_list != no_free_list)
@@ -842,15 +847,14 @@ template<decommit_policy DecommitPolicy>
             return {};
     };
     // find_suitable_free_list() may skip the list for bytes' own size, which holds pools' given-back slabs.
-    const free_list_index own_list = free_list_of_size(bytes / 16);
-    const auto [fl, sl] = own_list;
+    const u32 own_list = free_list_of_size(bytes / 16);
     if (designated_victim_list == own_list)
         return take_designated_victim<DecommitPolicy>(a);
-    else if (!(a.free_extent_lists.second_level_bitmaps[fl] & 1u << sl))
+    else if (!(a.free_extent_lists.second_level_bitmaps[first_level_index(own_list)] & second_level_bit(own_list)))
         return take_suitable_extent();
     else
     {
-        const u32 start = a.free_extent_lists.first_extents[fl][sl];
+        const u32 start = a.free_extent_lists.first_extents[own_list];
         const auto h = load_free_extent_header(a, start);
         const usize end = ((usize)start + h.size) * 16;
         if (round_up((usize)start * 16, alignment) + bytes <= end)
@@ -869,8 +873,8 @@ template<decommit_policy DecommitPolicy>
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
         {
-            const u32 sl = (u32)std::countr_zero(lists);
-            for (u32 start = a.free_extent_lists.first_extents[fl][sl]; start != no_free_extent; )
+            const u32 list = fl * arena::num_free_lists_per_first_level_index + (u32)std::countr_zero(lists);
+            for (u32 start = a.free_extent_lists.first_extents[list]; start != no_free_extent; )
             {
                 const auto h = load_free_extent_header(a, start);
                 const usize first = round_up((usize)start * 16, alignment);
@@ -932,12 +936,12 @@ usize push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
 #if fm_ASAN
     __asan_poison_memory_region(a.base + e.start, e.end - e.start);
 #endif
-    const auto [fl, sl] = free_list_of_size(bytes / 16);
+    const u32 list = free_list_of_size(bytes / 16), fl = first_level_index(list), bit = second_level_bit(list);
     auto& lists = a.uncoalesced_array_extent_lists[parity];
-    const u32 next = lists.second_level_bitmaps[fl] & 1u << sl ? lists.first_extents[fl][sl] : (u32)-1;
+    const u32 next = lists.second_level_bitmaps[fl] & bit ? lists.first_extents[list] : (u32)-1;
     store_into_free_extent(a.base + e.start, uncoalesced_array_extent_header{next, (u32)(e.end / 16), false});
-    lists.first_extents[fl][sl] = (u32)(e.start / 16);
-    lists.second_level_bitmaps[fl] |= 1u << sl;
+    lists.first_extents[list] = (u32)(e.start / 16);
+    lists.second_level_bitmaps[fl] |= bit;
     lists.first_level_bitmap |= 1u << fl;
     a.num_uncoalesced_array_extents++;
     a.uncoalesced_array_extent_bytes += e.end - e.start;
@@ -952,15 +956,15 @@ constexpr u32 max_uncoalesced_array_extents_tested = 8;
 template<thread_model ThreadModel>
 u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_unused]] u32 array_bytes)
 {
-    const auto [fl, sl] = free_list_of_size(bytes / 16);
+    const u32 list = free_list_of_size(bytes / 16), fl = first_level_index(list), bit = second_level_bit(list);
     const u32 pass_parity = (u32)(a.num_automatic_decommit_passes & 1);
     for (u32 j = 0; j < 2; j++)
     {
         const u32 parity = pass_parity ^ j;
         auto& lists = a.uncoalesced_array_extent_lists[parity];
-        if (!(lists.second_level_bitmaps[fl] & 1u << sl))
+        if (!(lists.second_level_bitmaps[fl] & bit))
             continue;
-        u32 previous = (u32)-1, current = lists.first_extents[fl][sl];
+        u32 previous = (u32)-1, current = lists.first_extents[list];
         for (u32 i = 0; i < max_uncoalesced_array_extents_tested && current != (u32)-1; i++)
         {
             const usize start = (usize)current * 16;
@@ -977,10 +981,10 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
             {
                 if (previous == (u32)-1)
                 {
-                    lists.first_extents[fl][sl] = h.next;
+                    lists.first_extents[list] = h.next;
                     if (h.next == (u32)-1)
                     {
-                        lists.second_level_bitmaps[fl] &= ~(1u << sl);
+                        lists.second_level_bitmaps[fl] &= ~bit;
                         if (!lists.second_level_bitmaps[fl])
                             lists.first_level_bitmap &= ~(1u << fl);
                     }
@@ -1088,7 +1092,8 @@ void coalesce_array_extents(arena& a, bool is_every_freed_array_merged,
             const u32 fl = (u32)std::countr_zero(first_level_bits);
             for (u32 bits = std::exchange(lists.second_level_bitmaps[fl], 0u); bits; bits &= bits - 1)
             {
-                u32 first = lists.first_extents[fl][(u32)std::countr_zero(bits)];
+                u32 first = lists.first_extents[fl * arena::num_free_lists_per_first_level_index +
+                                                (u32)std::countr_zero(bits)];
                 if (is_oldest_extent_listed_first)
                     first = reverse_uncoalesced_array_extent_list(a, first);
                 while (first != (u32)-1)
@@ -1354,7 +1359,8 @@ void assert_decommit_worklist_matches_free_lists(const arena& a)
     u64 decommittable_bytes = 0;
     for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
         for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
-            for (u32 start = a.free_extent_lists.first_extents[fl][(u32)std::countr_zero(lists)];
+            for (u32 start = a.free_extent_lists.first_extents[fl * arena::num_free_lists_per_first_level_index +
+                                                               (u32)std::countr_zero(lists)];
                  start != no_free_extent; )
             {
                 const auto h = load_free_extent_header(a, start);
@@ -1480,7 +1486,8 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
     if (is_forced)
         for (u32 fl = 0; fl < arena::num_first_level_indexes; fl++)
             for (u32 lists = a.free_extent_lists.second_level_bitmaps[fl]; lists; lists &= lists - 1)
-                for (u32 first = a.free_extent_lists.first_extents[fl][(u32)std::countr_zero(lists)];
+                for (u32 first = a.free_extent_lists.first_extents[fl * arena::num_free_lists_per_first_level_index +
+                                                                   (u32)std::countr_zero(lists)];
                      first != no_free_extent; )
                 {
                     const auto h = load_free_extent_header(a, first);
