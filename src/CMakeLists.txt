@@ -1,7 +1,6 @@
 add_library(floormat-common INTERFACE)
 target_link_libraries(floormat-common INTERFACE swl-variant fmt::fmt)
 target_include_directories(floormat-common SYSTEM INTERFACE ../external/gtl/include)
-target_compile_definitions(floormat-common INTERFACE -DSWL_VARIANT_NO_CONSTEXPR_EMPLACE -DSWL_VARIANT_NO_STD_HASH)
 get_target_property(variant-includes swl-variant INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(floormat-common SYSTEM INTERFACE ${variant-includes})
 # -fprofile-use matches per function, so a use build that drops the driver has no entry for it.

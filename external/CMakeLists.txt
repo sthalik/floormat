@@ -428,7 +428,6 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES)
 endif()
 
 add_subdirectory(swl-variant)
-target_compile_definitions(swl-variant INTERFACE -DSWL_VARIANT_NO_CONSTEXPR_EMPLACE -DSWL_VARIANT_NO_STD_HASH)
 
 if(FLOORMAT_SUBMODULE-DEPENDENCIES AND FLOORMAT_SUBMODULE-HWY)
     # No f16: x86 has HWY_HAVE_FLOAT16 only on AVX3_SPR, which is disabled, so those entry points abort.
