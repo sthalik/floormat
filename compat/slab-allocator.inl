@@ -43,16 +43,38 @@ template<u32 NumWords, thread_model ThreadModel>
 [[fm_always_inline]] inline char* allocate_buffer(const pool_constants& P, pool_state<ThreadModel>& s,
                                                   u32 buffer_bytes) noexcept
 {
-    u32 k = s.lowest_nonfull_slab;
-    if (k == (u32)-1) [[unlikely]]
-        k = find_or_create_nonfull_slab<NumWords>(P, s);
-    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    slab_free_bitmap<NumWords>* free_bitmap;
+    if constexpr (ThreadModel == thread_model::single_threaded)
+    {
+        if (!s.free_bitmap_of_lowest_nonfull_slab) [[unlikely]]
+            create_nonfull_slab<NumWords>(P, s);
+        free_bitmap = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmap_of_lowest_nonfull_slab);
+    }
+    else
+    {
+        u32 k = s.lowest_nonfull_slab;
+        if (k == (u32)-1) [[unlikely]]
+            k = find_or_create_nonfull_slab<NumWords>(P, s);
+        free_bitmap = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps) + k;
+    }
+    auto& f = *free_bitmap;
     u32 w = 0;
     if constexpr (NumWords > 1)
+    {
+        if constexpr (ThreadModel == thread_model::single_threaded)
+            [[assume(f.summary != 0)]];
         w = (u32)std::countr_zero(f.summary);
+    }
     const u64 word = f.words[w];
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        [[assume(word != 0)]];
     const u32 i = w * 64 + (u32)std::countr_zero(word);
-    char* const p = s.arena_base + (usize)f.first_buffer_offset * 16 + (usize)i * buffer_bytes;
+    char* first_buffer_address;
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        first_buffer_address = s.first_buffer_address_of_lowest_nonfull_slab;
+    else
+        first_buffer_address = s.arena_base + (usize)f.first_buffer_offset * 16;
+    char* const p = first_buffer_address + (usize)i * buffer_bytes;
     f.words[w] = word & (word - 1);
     if constexpr (NumWords > 1)
         f.num_allocated_buffers++;
@@ -179,14 +201,19 @@ template<u32 NumWords>
 [[fm_always_inline]] inline char* take_buffer_from_lowest_nonfull_slab(pool_state<thread_model::single_threaded>& s,
                                                                        u32 buffer_bytes) noexcept
 {
-    const u32 k = s.lowest_nonfull_slab;
-    if (k == (u32)-1) [[unlikely]]
+    if (!s.free_bitmap_of_lowest_nonfull_slab) [[unlikely]]
         return nullptr;
-    auto& f = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+    auto& f = *static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmap_of_lowest_nonfull_slab);
+    fm_debug3_assert(s.first_buffer_address_of_lowest_nonfull_slab ==
+                     s.arena_base + (usize)f.first_buffer_offset * 16);
     u32 w = 0;
     if constexpr (NumWords > 1)
+    {
+        [[assume(f.summary != 0)]];
         w = (u32)std::countr_zero(f.summary);
+    }
     const u64 word = f.words[w];
+    [[assume(word != 0)]];
     if (!(word & (word - 1))) [[unlikely]]
     {
         if constexpr (NumWords == 1)
@@ -197,7 +224,7 @@ template<u32 NumWords>
             f.summary &= f.summary - 1;
     }
     const u32 i = w * 64 + (u32)std::countr_zero(word);
-    char* const p = s.arena_base + (usize)f.first_buffer_offset * 16 + (usize)i * buffer_bytes;
+    char* const p = s.first_buffer_address_of_lowest_nonfull_slab + (usize)i * buffer_bytes;
     f.words[w] = word & (word - 1);
     if constexpr (NumWords > 1)
         f.num_allocated_buffers++;

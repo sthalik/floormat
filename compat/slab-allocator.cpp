@@ -165,6 +165,76 @@ bool is_slab_empty(const pool_constants& P, const slab_free_bitmap<NumWords>& f,
 }
 
 template<thread_model ThreadModel>
+void clear_lowest_nonfull_slab(pool_state<ThreadModel>& s)
+{
+    if constexpr (ThreadModel == thread_model::multi_threaded)
+        s.lowest_nonfull_slab = (u32)-1;
+    else
+    {
+        s.free_bitmap_of_lowest_nonfull_slab = nullptr;
+        s.first_buffer_address_of_lowest_nonfull_slab = nullptr;
+        s.lowest_nonfull_slab_unit = (u32)-1;
+    }
+}
+
+// unit is slab's bit in nonfull_slab_bitmap.
+template<thread_model ThreadModel>
+void set_lowest_nonfull_slab([[maybe_unused]] const pool_constants& P, pool_state<ThreadModel>& s, u32 slab, u32 unit)
+{
+    if constexpr (ThreadModel == thread_model::multi_threaded)
+        s.lowest_nonfull_slab = slab;
+    else
+    {
+        void* const f = static_cast<char*>(s.free_bitmaps) + (usize)slab * P.free_bitmap_bytes;
+        // first_buffer_offset is the first member of slab_free_bitmap<N> for every N.
+        const u32 first_buffer_offset = *static_cast<const u32*>(f);
+        s.free_bitmap_of_lowest_nonfull_slab = f;
+        s.first_buffer_address_of_lowest_nonfull_slab = s.arena_base + (usize)first_buffer_offset * 16;
+    }
+    s.lowest_nonfull_slab_unit = unit;
+}
+
+template<thread_model ThreadModel>
+u32 slab_at_unit(const pool_state<ThreadModel>& s, u32 unit)
+{
+    if constexpr (ThreadModel == thread_model::multi_threaded)
+        return atomic_load(&s.pagemap[unit], memory_order::relaxed) >> arena::num_extent_start_bits;
+    else
+        return s.pagemap[unit] >> arena::num_extent_start_bits;
+}
+
+// Does the work of remove_from_nonfull_slab_bitmap() when unit's word of level 0 has no other bit set.
+// Inlining its loops there would make every call save a register.
+[[fm_noinline]]
+void remove_only_nonfull_slab_in_word(const pool_constants& P, pool_state<thread_model::single_threaded>& s, u32 unit)
+{
+    u32 i = unit, level = 0;
+    u64 word;
+    do
+    {
+        u64& w = s.nonfull_slab_bitmap[level][i / 64];
+        w &= ~(u64{1} << (i % 64));
+        word = w;
+        i /= 64;
+    }
+    while (!word && ++level < P.num_nonfull_slab_bitmap_levels);
+    if (unit == s.lowest_nonfull_slab_unit)
+    {
+        if (!word)
+            clear_lowest_nonfull_slab(s);
+        else
+        {
+            // No slab below unit has a free buffer, so the next one is the lowest under word.
+            i = i * 64 + (u32)std::countr_zero(word);
+            while (level-- > 0)
+                i = i * 64 + (u32)std::countr_zero(s.nonfull_slab_bitmap[level][i]);
+            fm_debug3_assert(i == find_lowest_set_bit(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels));
+            set_lowest_nonfull_slab(P, s, slab_at_unit(s, i), i);
+        }
+    }
+}
+
+template<thread_model ThreadModel>
 void add_to_emptied_slab_bytes(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab)
 {
     const usize bytes = slab ? P.slab_bytes : P.first_slab_bytes;
@@ -295,14 +365,16 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
     if (!all_slab_indexes_in_use)
         s.num_given_back_slabs--;
     if constexpr (is_multi_threaded)
-        atomic_store(&s.is_slab_creation_in_progress, 0u, memory_order::release);
-    // Flushes while the pool was unlocked may have freed buffers in a lower slab.
-    if (s.lowest_nonfull_slab != k && is_slab_empty(P, *f, k))
     {
-        if (P.is_empty_slab_given_back)
-            maybe_give_back_empty_slab<NumWords>(P, s, k);
-        else
-            add_to_emptied_slab_bitmap(P, s, k);
+        atomic_store(&s.is_slab_creation_in_progress, 0u, memory_order::release);
+        // Flushes while the pool was unlocked may have freed buffers in a lower slab.
+        if (s.lowest_nonfull_slab != k && is_slab_empty(P, *f, k))
+        {
+            if (P.is_empty_slab_given_back)
+                maybe_give_back_empty_slab<NumWords>(P, s, k);
+            else
+                add_to_emptied_slab_bitmap(P, s, k);
+        }
     }
 }
 
@@ -1196,22 +1268,23 @@ void set_needs_empty_slab_check(pool_state<ThreadModel>& s) noexcept
     }
 }
 
-template<u32 NumWords, thread_model ThreadModel>
-u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<ThreadModel>& s)
+template<u32 NumWords>
+void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s)
+{
+    create_slab<NumWords>(P, s);
+}
+
+template<u32 NumWords>
+u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<thread_model::multi_threaded>& s)
 {
     while (s.lowest_nonfull_slab == (u32)-1)
     {
-        if constexpr (ThreadModel == thread_model::multi_threaded)
+        if (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
         {
-            if (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
-            {
-                unlock_pool(s);
-                while (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
-                    std::this_thread::yield();
-                lock_pool(s);
-            }
-            else
-                create_slab<NumWords>(P, s);
+            unlock_pool(s);
+            while (atomic_load(&s.is_slab_creation_in_progress, memory_order::relaxed))
+                std::this_thread::yield();
+            lock_pool(s);
         }
         else
             create_slab<NumWords>(P, s);
@@ -1221,14 +1294,24 @@ u32 find_or_create_nonfull_slab(const pool_constants& P, pool_state<ThreadModel>
 
 
 template<thread_model ThreadModel>
-[[fm_noinline]]
 void add_to_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab, u32 unit)
 {
-    set_bit_with_summaries(s, s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
-    if (s.lowest_nonfull_slab == (u32)-1 || unit < s.lowest_nonfull_slab_unit)
+    if constexpr (ThreadModel == thread_model::single_threaded)
     {
-        s.lowest_nonfull_slab = slab;
-        s.lowest_nonfull_slab_unit = unit;
+        u64* const word = &s.nonfull_slab_bitmap[0][unit / 64];
+        fm_debug3_assert(is_slab_bitmap_page_committed(s, word));
+        const u64 old = *word;
+        *word = old | u64{1} << (unit % 64);
+        if (unit < s.lowest_nonfull_slab_unit)
+            set_lowest_nonfull_slab(P, s, slab, unit);
+        if (!old) [[unlikely]]
+            set_bit_with_summaries(s, s.nonfull_slab_bitmap + 1, P.num_nonfull_slab_bitmap_levels - 1, unit / 64);
+    }
+    else
+    {
+        set_bit_with_summaries(s, s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
+        if (s.lowest_nonfull_slab == (u32)-1 || unit < s.lowest_nonfull_slab_unit)
+            set_lowest_nonfull_slab(P, s, slab, unit);
     }
 }
 
@@ -1236,23 +1319,33 @@ template<thread_model ThreadModel>
 [[fm_noinline]]
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 unit)
 {
-    clear_bit_with_summaries(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
-    if (unit == s.lowest_nonfull_slab_unit)
+    if constexpr (ThreadModel == thread_model::single_threaded)
     {
-        const u64 word = s.nonfull_slab_bitmap[0][unit / 64];
-        const u32 lowest = word ? unit / 64 * 64 + (u32)std::countr_zero(word)
-                                : find_lowest_set_bit(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels);
-        if (lowest == (u32)-1)
-            s.lowest_nonfull_slab = (u32)-1;
+        const u64 word = s.nonfull_slab_bitmap[0][unit / 64] & ~(u64{1} << (unit % 64));
+        if (!word) [[unlikely]]
+            remove_only_nonfull_slab_in_word(P, s, unit);
         else
         {
-            u32 entry;
-            if constexpr (ThreadModel == thread_model::multi_threaded)
-                entry = atomic_load(&s.pagemap[lowest], memory_order::relaxed);
+            s.nonfull_slab_bitmap[0][unit / 64] = word;
+            if (unit == s.lowest_nonfull_slab_unit)
+            {
+                const u32 lowest = unit / 64 * 64 + (u32)std::countr_zero(word);
+                set_lowest_nonfull_slab(P, s, slab_at_unit(s, lowest), lowest);
+            }
+        }
+    }
+    else
+    {
+        clear_bit_with_summaries(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels, unit);
+        if (unit == s.lowest_nonfull_slab_unit)
+        {
+            const u64 word = s.nonfull_slab_bitmap[0][unit / 64];
+            const u32 lowest = word ? unit / 64 * 64 + (u32)std::countr_zero(word)
+                                    : find_lowest_set_bit(s.nonfull_slab_bitmap, P.num_nonfull_slab_bitmap_levels);
+            if (lowest == (u32)-1)
+                clear_lowest_nonfull_slab(s);
             else
-                entry = s.pagemap[lowest];
-            s.lowest_nonfull_slab = entry >> arena::num_extent_start_bits;
-            s.lowest_nonfull_slab_unit = lowest;
+                set_lowest_nonfull_slab(P, s, slab_at_unit(s, lowest), lowest);
         }
     }
 }
@@ -1439,13 +1532,13 @@ u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcep
     }
 }
 
-template u32 find_or_create_nonfull_slab<1>(const pool_constants&, pool_state<thread_model::single_threaded>&);
-template u32 find_or_create_nonfull_slab<2>(const pool_constants&, pool_state<thread_model::single_threaded>&);
-template u32 find_or_create_nonfull_slab<4>(const pool_constants&, pool_state<thread_model::single_threaded>&);
-template u32 find_or_create_nonfull_slab<8>(const pool_constants&, pool_state<thread_model::single_threaded>&);
-template u32 find_or_create_nonfull_slab<16>(const pool_constants&, pool_state<thread_model::single_threaded>&);
-template u32 find_or_create_nonfull_slab<32>(const pool_constants&, pool_state<thread_model::single_threaded>&);
-template u32 find_or_create_nonfull_slab<64>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<1>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<2>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<4>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<8>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<16>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<32>(const pool_constants&, pool_state<thread_model::single_threaded>&);
+template void create_nonfull_slab<64>(const pool_constants&, pool_state<thread_model::single_threaded>&);
 template u32 find_or_create_nonfull_slab<1>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
 template u32 find_or_create_nonfull_slab<2>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
 template u32 find_or_create_nonfull_slab<4>(const pool_constants&, pool_state<thread_model::multi_threaded>&);
