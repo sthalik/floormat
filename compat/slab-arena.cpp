@@ -948,31 +948,74 @@ usize push_uncoalesced_array_extent(arena& a, u32 first, u32 bytes)
     return e.end - e.start;
 }
 
+// Returns whether find_extent() would return [start, end) for the bytes at first.
+bool is_fitting_extent(usize start, usize end, usize first, usize bytes)
+{
+    const usize last = first + bytes;
+    return first - start < bytes_per_pagemap_entry && last <= end && end - last < bytes_per_pagemap_entry;
+}
+
+// next is the next field of the header of list's first extent.
+void remove_first_uncoalesced_array_extent(arena& a, u32 parity, u32 list, u32 next)
+{
+    auto& lists = a.uncoalesced_array_extent_lists[parity];
+    lists.first_extents[list] = next;
+    if (next == (u32)-1)
+    {
+        const u32 fl = first_level_index(list);
+        lists.second_level_bitmaps[fl] &= ~second_level_bit(list);
+        if (!lists.second_level_bitmaps[fl])
+            lists.first_level_bitmap &= ~(1u << fl);
+    }
+}
+
+// Allocates the uncoalesced array extent [start, end), taken off its list, for the array at first.
+template<thread_model ThreadModel>
+[[fm_always_inline]] void allocate_uncoalesced_array_extent(arena& a, usize start, usize end, u32 parity,
+                                                            [[maybe_unused]] usize first,
+                                                            [[maybe_unused]] u32 array_bytes)
+{
+    a.num_uncoalesced_array_extents--;
+    a.uncoalesced_array_extent_bytes -= end - start;
+    // Arrays of the other parity were freed before the last automatic pass, which zeroed
+    // net_bytes_freed_since_decommitting.
+    if (parity == (u32)(a.num_automatic_decommit_passes & 1))
+        subtract_from_net_bytes_freed(a, end - start);
+    const u32 marker = arena::freed_array_extent_markers[parity];
+    const u32 unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
+    const u32 old_slab = exchange_slab_index<ThreadModel>(a, unit, arena::array_extent_marker);
+    fm_assert(old_slab == marker);
+    [[maybe_unused]] const u32 old_last_slab = exchange_slab_index<ThreadModel>(
+        a, (u32)((end - 1) / bytes_per_pagemap_entry), arena::array_extent_marker);
+    fm_debug3_assert(old_last_slab == marker);
+#ifndef FM_NO_DEBUG3
+    (void)exchange_slab_index<ThreadModel>(a, unit + 1, arena::array_extent_marker);
+    store_array_extent_size<ThreadModel>(a, (u32)(first / 16), array_bytes);
+#endif
+}
+
 // Each test reads the header of another freed array, likely a cache miss.
 constexpr u32 max_uncoalesced_array_extents_tested = 8;
 
-// Returns the offset in 16-byte units of bytes at a multiple of alignment, in an uncoalesced array extent on a
-// list for bytes, taken off it, or (u32)-1 when none of the first max_uncoalesced_array_extents_tested fits.
+// As take_uncoalesced_array_extent(), testing up to max_uncoalesced_array_extents_tested on list of each parity.
 template<thread_model ThreadModel>
-u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_unused]] u32 array_bytes)
+[[fm_noinline]] u32 take_uncoalesced_array_extent_of_either_parity(arena& a, u32 bytes, u32 alignment, u32 list,
+                                                                   u32 array_bytes)
 {
-    const u32 list = free_list_of_size(bytes / 16), fl = first_level_index(list), bit = second_level_bit(list);
     const u32 pass_parity = (u32)(a.num_automatic_decommit_passes & 1);
     for (u32 j = 0; j < 2; j++)
     {
         const u32 parity = pass_parity ^ j;
-        auto& lists = a.uncoalesced_array_extent_lists[parity];
-        if (!(lists.second_level_bitmaps[fl] & bit))
+        const auto& lists = a.uncoalesced_array_extent_lists[parity];
+        if (!(lists.second_level_bitmaps[first_level_index(list)] & second_level_bit(list)))
             continue;
         u32 previous = (u32)-1, current = lists.first_extents[list];
         for (u32 i = 0; i < max_uncoalesced_array_extents_tested && current != (u32)-1; i++)
         {
             const usize start = (usize)current * 16;
             const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
-            const usize end = (usize)h.end * 16;
-            const usize first = round_up(start, alignment), last = first + bytes;
-            // find_extent() must find the same bounds from the new first and bytes.
-            if (first - start >= bytes_per_pagemap_entry || last > end || end - last >= bytes_per_pagemap_entry)
+            const usize end = (usize)h.end * 16, first = round_up(start, alignment);
+            if (!is_fitting_extent(start, end, first, bytes))
             {
                 previous = current;
                 current = h.next;
@@ -980,15 +1023,7 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
             else
             {
                 if (previous == (u32)-1)
-                {
-                    lists.first_extents[list] = h.next;
-                    if (h.next == (u32)-1)
-                    {
-                        lists.second_level_bitmaps[fl] &= ~bit;
-                        if (!lists.second_level_bitmaps[fl])
-                            lists.first_level_bitmap &= ~(1u << fl);
-                    }
-                }
+                    remove_first_uncoalesced_array_extent(a, parity, list, h.next);
                 else
                 {
                     char* const p = a.base + (usize)previous * 16;
@@ -996,28 +1031,37 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, [[maybe_un
                     previous_header.next = h.next;
                     store_into_free_extent(p, previous_header);
                 }
-                a.num_uncoalesced_array_extents--;
-                a.uncoalesced_array_extent_bytes -= end - start;
-                // Arrays of the other parity were freed before the last automatic pass, which zeroed
-                // net_bytes_freed_since_decommitting.
-                if (parity == pass_parity)
-                    subtract_from_net_bytes_freed(a, end - start);
-                const u32 marker = arena::freed_array_extent_markers[parity];
-                const u32 unit = (u32)((start + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
-                const u32 old_slab = exchange_slab_index<ThreadModel>(a, unit, arena::array_extent_marker);
-                fm_assert(old_slab == marker);
-                [[maybe_unused]] const u32 old_last_slab = exchange_slab_index<ThreadModel>(
-                    a, (u32)((end - 1) / bytes_per_pagemap_entry), arena::array_extent_marker);
-                fm_debug3_assert(old_last_slab == marker);
-#ifndef FM_NO_DEBUG3
-                (void)exchange_slab_index<ThreadModel>(a, unit + 1, arena::array_extent_marker);
-                store_array_extent_size<ThreadModel>(a, (u32)(first / 16), array_bytes);
-#endif
+                allocate_uncoalesced_array_extent<ThreadModel>(a, start, end, parity, first, array_bytes);
                 return (u32)(first / 16);
             }
         }
     }
     return (u32)-1;
+}
+
+// Returns the offset in 16-byte units of bytes at a multiple of alignment, in an uncoalesced array extent on a
+// list for bytes, taken off it, or (u32)-1 when none of the first max_uncoalesced_array_extents_tested fits.
+template<thread_model ThreadModel>
+u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, u32 array_bytes)
+{
+    const u32 list = free_list_of_size(bytes / 16), fl = first_level_index(list), bit = second_level_bit(list);
+    const u32 pass_parity = (u32)(a.num_automatic_decommit_passes & 1);
+    const auto& lists = a.uncoalesced_array_extent_lists[pass_parity];
+    if (lists.second_level_bitmaps[fl] & bit)
+    {
+        const usize start = (usize)lists.first_extents[list] * 16;
+        const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
+        const usize end = (usize)h.end * 16, first = round_up(start, alignment);
+        if (is_fitting_extent(start, end, first, bytes))
+        {
+            remove_first_uncoalesced_array_extent(a, pass_parity, list, h.next);
+            allocate_uncoalesced_array_extent<ThreadModel>(a, start, end, pass_parity, first, array_bytes);
+            return (u32)(first / 16);
+        }
+    }
+    else if (!(a.uncoalesced_array_extent_lists[pass_parity ^ 1].second_level_bitmaps[fl] & bit))
+        return (u32)-1;
+    return take_uncoalesced_array_extent_of_either_parity<ThreadModel>(a, bytes, alignment, list, array_bytes);
 }
 
 // Returns the first extent of the uncoalesced array extent list that starts at first, after reversing the list.
