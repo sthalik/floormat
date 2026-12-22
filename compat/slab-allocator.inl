@@ -93,6 +93,28 @@ template<u32 NumWords, thread_model ThreadModel>
     return p;
 }
 
+// Runs after a deallocation that left slab k without an allocated buffer.
+// Not inlined, and called last, so other deallocations save no registers.
+template<u32 NumWords>
+[[fm_noinline]] void
+update_slab_bitmaps_for_emptied_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s, u32 k,
+                                     bool was_slab_full, bool is_empty_slab_given_back) noexcept
+{
+    if (was_slab_full)
+    {
+        const auto& f = static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k];
+        add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
+    }
+    const bool is_emptied_bit_set = s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64);
+    if (is_empty_slab_given_back)
+    {
+        if (s.kept_empty_slab != k || !is_emptied_bit_set)
+            maybe_give_back_empty_slab<NumWords>(P, s, k);
+    }
+    else if (!is_emptied_bit_set)
+        add_to_emptied_slab_bitmap(P, s, k);
+}
+
 // Frees p, which lies offset_in_slab bytes into slab k.
 template<u32 NumWords, bool IsInSlabOfLastDeallocation>
 [[fm_always_inline]] inline void
@@ -112,17 +134,15 @@ deallocate_buffer_in_slab(const pool_constants& P, pool_state<thread_model::sing
     const u64 old = f.words[w];
     fm_assert(!(old & mask));
     f.words[w] = old | mask;
-    bool had_free_buffer = old != 0;
+    bool was_slab_full = !old;
     if constexpr (NumWords > 1)
         // The next allocation waits for this store, so a free that doesn't change summary skips it.
         // Testing old in other slabs too costs more, because random frees make that branch unpredictable.
-        if (!IsInSlabOfLastDeallocation || !old)
+        if (!IsInSlabOfLastDeallocation || !old) [[unlikely]]
         {
-            had_free_buffer = f.summary != 0;
+            was_slab_full = !f.summary;
             f.summary |= u64{1} << w;
         }
-    if (!had_free_buffer)
-        add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
     s.num_allocated_buffers--;
     bool is_slab_empty;
     if constexpr (NumWords > 1)
@@ -134,16 +154,9 @@ deallocate_buffer_in_slab(const pool_constants& P, pool_state<thread_model::sing
         is_slab_empty = f.words[0] == ~u64{0} >> (64 - num_buffers_per_slab);
     }
     if (is_slab_empty) [[unlikely]]
-    {
-        const bool is_emptied_bit_set = s.emptied_slab_bitmap[0][k / 64] & u64{1} << (k % 64);
-        if (is_empty_slab_given_back)
-        {
-            if (s.kept_empty_slab != k || !is_emptied_bit_set)
-                maybe_give_back_empty_slab<NumWords>(P, s, k);
-        }
-        else if (!is_emptied_bit_set)
-            add_to_emptied_slab_bitmap(P, s, k);
-    }
+        update_slab_bitmaps_for_emptied_slab<NumWords>(P, s, k, was_slab_full, is_empty_slab_given_back);
+    else if (was_slab_full) [[unlikely]]
+        add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
 }
 
 template<u32 NumWords>
