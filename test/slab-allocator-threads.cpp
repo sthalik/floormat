@@ -4,6 +4,7 @@
 #include "compat/slab-allocator.inl"
 #include "compat/slab-allocator-std.hpp"
 #include "compat/chase-lev-deque.inl"
+#include "random/random.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -988,6 +989,45 @@ void test_array_extents_freed_by_other_thread()
     write_pattern(p[0], 2 * bytes, 197);
     fm_assert(has_pattern(p[0], 2 * bytes, 197));
     a.deallocate(p[0], 2 * bytes);
+}
+
+// Threads swap arrays through slots, so each frees arrays that others allocated while they allocate more.
+void test_arrays_of_many_sizes_swapped_between_threads()
+{
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    constexpr u32 num_threads = 4, num_rounds = 4000, num_slots = 32, stamp_spacing = 256;
+    R r;
+    slab::std_allocator<u32, R> a{&r};
+    void* volatile slots[num_slots] = {};
+    // An array's first word holds its length. Its stamps start at the second word, stamp_spacing words apart.
+    const auto check_stamps_and_deallocate = [&a](u32* p) {
+        const u32 length = p[0];
+        for (u32 i = 1; i < length; i += stamp_spacing)
+            fm_assert(p[i] == p[1] + i - 1);
+        a.deallocate(p, length);
+    };
+    run_threads<num_threads>([&](u32 t) {
+        Random::splitmix64 state{t};
+        for (u32 k = 0; k < num_rounds; k++)
+        {
+            const u64 random_bits = Random::next(state);
+            // From 1 KiB to under 2 MiB, with every power of two equally likely.
+            const u32 min_length = 256u << random_bits % 11;
+            const u32 length = min_length + (u32)(random_bits >> 8) % min_length;
+            u32* const p = a.allocate(length);
+            p[0] = length;
+            for (u32 i = 1; i < length; i += stamp_spacing)
+                p[i] = (u32)(random_bits >> 32) + i;
+            if (void* const q = atomic_exchange(&slots[(random_bits >> 40) % num_slots], p))
+                check_stamps_and_deallocate(static_cast<u32*>(q));
+            if (k % 256 == 255)
+                r.release_unused_memory();
+        }
+    });
+    for (void* const p : slots)
+        if (p)
+            check_stamps_and_deallocate(static_cast<u32*>(p));
+    fm_assert(r.num_allocated_buffers() == 0);
 }
 
 constexpr u32 array_freed_during_give_back_bytes = 2 << 20;
@@ -2109,6 +2149,7 @@ void Test::test_slab_allocator_threads()
     test_fitting_free_extents_at_capacity<single_threaded, 8192, true>();
     test_fitting_free_extents_at_capacity<multi_threaded, 8192, true>();
     test_array_extents_freed_by_other_thread<multi_threaded>();
+    test_arrays_of_many_sizes_swapped_between_threads();
     test_array_freed_during_give_back<multi_threaded>();
 #ifndef FM_NO_DEBUG3
     test_arrays_freed_and_allocated_during_decommit();
