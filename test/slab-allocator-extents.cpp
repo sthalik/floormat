@@ -494,6 +494,50 @@ void test_freed_array_extent_merging_and_serving_slab()
     fm_assert(b.num_allocated_buffers() == 0);
 }
 
+void test_freed_arrays_merging_with_free_extent_between_them(u32 first_bytes, u32 last_bytes,
+                                                             bool is_free_extent_designated_victim)
+{
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
+    constexpr u32 free_extent_bytes = 1 << 20, longer_bytes = 1200 << 10;
+    // x fits once either array merges with the free extent.
+    constexpr u32 x_bytes = 1800 << 10, y_bytes = 2300 << 10;
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    slab::std_allocator<char, R> a{&r};
+    char *first, *last, *next;
+    if (is_free_extent_designated_victim)
+    {
+        char* const p = a.allocate(first_bytes + free_extent_bytes);
+        last = a.allocate(last_bytes);
+        next = a.allocate(longer_bytes);
+        a.deallocate(p, first_bytes + free_extent_bytes);
+        // The rest of p's extent becomes the designated victim.
+        first = a.allocate(first_bytes);
+        fm_assert(first == p);
+    }
+    else
+    {
+        first = a.allocate(first_bytes);
+        char* const p = a.allocate(free_extent_bytes);
+        last = a.allocate(last_bytes);
+        a.deallocate(p, free_extent_bytes);
+        // p's extent is too small for next, so it goes on a free list.
+        next = a.allocate(longer_bytes);
+    }
+    const u32 bump_offset = arena.bump_offset;
+    a.deallocate(first, first_bytes);
+    a.deallocate(last, last_bytes);
+    char* const x = a.allocate(x_bytes);
+    fm_assert(arena.bump_offset == bump_offset);
+    char* const y = a.allocate(y_bytes);
+    write_pattern(x, x_bytes, 1);
+    write_pattern(y, y_bytes, 2);
+    fm_assert(has_pattern(x, x_bytes, 1) && has_pattern(y, y_bytes, 2));
+    a.deallocate(x, x_bytes);
+    a.deallocate(y, y_bytes);
+    a.deallocate(next, longer_bytes);
+}
+
 template<slab::thread_model Model>
 void test_arena_counting_allocated_array_extents()
 {
@@ -949,6 +993,10 @@ void run_slab_allocator_extent_tests()
     test_arrays_of_two_sizes_sharing_pool<slab::tunables{.buffer_source = slab::buffer_source::guard_pages}>();
     test_arrays_of_two_sizes_sharing_pool<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
     test_freed_array_extent_merging_and_serving_slab();
+    test_freed_arrays_merging_with_free_extent_between_them(1536 << 10, 1024 << 10, false);
+    test_freed_arrays_merging_with_free_extent_between_them(1024 << 10, 1536 << 10, false);
+    test_freed_arrays_merging_with_free_extent_between_them(1536 << 10, 1024 << 10, true);
+    test_freed_arrays_merging_with_free_extent_between_them(1024 << 10, 1536 << 10, true);
     test_arena_counting_allocated_array_extents<single_threaded>();
     test_arena_counting_allocated_array_extents<multi_threaded>();
     test_array_extent_reused_after_deallocation<multi_threaded>();
