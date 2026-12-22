@@ -256,7 +256,8 @@ static_assert(sizeof(slab_ownership_record<1>) == slab_ownership_record_bytes(1)
 template<thread_model ThreadModel> struct pool_state;
 template<thread_model ThreadModel> struct pool;
 
-struct array_deallocator
+// 64 bytes, so that finding an entry takes a shift where 40 bytes took a multiplication.
+struct alignas(64) array_deallocator
 {
     void (*deallocate_array_buffer)(array_deallocator&, void* p) noexcept = nullptr;
     detail::pool<thread_model::single_threaded>* pool = nullptr;
