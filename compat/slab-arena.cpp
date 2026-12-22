@@ -1758,7 +1758,8 @@ template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes)
 {
     fm_debug3_assert(a.thread_model == ThreadModel && a.decommit_policy == DecommitPolicy);
-    reserve_arena_addr_range(a);
+    if (atomic_load(&a.reservation_state, memory_order::acquire) != 2) [[unlikely]]
+        reserve_arena_addr_range(a);
     lock_arena<ThreadModel>(a);
     maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
     u32 uncoalesced_array_extent_offset = (u32)-1;
