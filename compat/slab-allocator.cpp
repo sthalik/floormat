@@ -1027,6 +1027,23 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
         }
 }
 
+// Prefetches what allocating from the first slab on o's list reads and writes, and the links of the one after it.
+template<u32 NumWords>
+[[fm_noinline]] void prefetch_first_owned_slab(pool_state<thread_model::multi_threaded>& s, const owned_slab_state& o)
+{
+    if (const u32 k = o.first_owned_slab; k != (u32)-1)
+    {
+        auto* const R = ownership_records<NumWords>(s);
+        const auto& f = R[k].free_bitmap;
+        if constexpr (NumWords > 1)
+            __builtin_prefetch(&f.words[(u32)std::countr_zero(f.summary)], 1);
+        __builtin_prefetch(&R[k].owner, 1);
+        __builtin_prefetch(&static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset);
+        if (const u32 next = R[k].next_owned_slab; next != (u32)-1)
+            __builtin_prefetch(&R[next], 1);
+    }
+}
+
 template<u32 NumWords>
 void choose_current_slab(pool<thread_model::multi_threaded>& pool, owned_slab_state& o, u32 slab_owner_id)
 {
@@ -1036,6 +1053,8 @@ void choose_current_slab(pool<thread_model::multi_threaded>& pool, owned_slab_st
     if (k != (u32)-1)
     {
         remove_from_owned_slab_list(R, o, k);
+        if (has_records_exceeding_l2_cache<NumWords>(s)) [[unlikely]]
+            prefetch_first_owned_slab<NumWords>(s, o);
         // Checked before collecting, since a slab emptied by remote deallocations isn't counted.
         if (o.num_kept_empty_slabs && is_slab_empty<NumWords>(pool.P, R[k].free_bitmap, k))
             o.num_kept_empty_slabs--;
