@@ -147,7 +147,7 @@ struct arena
     static constexpr u32 extent_decommit_marker = free_extent_marker - 3;
     // The slab index of the first and last unit starting inside an array on uncoalesced_array_extent_lists[i].
     static constexpr u32 freed_array_extent_markers[2] = {free_extent_marker - 4, free_extent_marker - 6};
-    // The slab index of the first unit starting inside an array on the list of lock_and_first_pending_extent.
+    // The slab index of the first unit starting inside an array on the list of first_pending_extent.
     static constexpr u32 pending_array_extent_marker = free_extent_marker - 5;
     static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 7;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
@@ -234,9 +234,11 @@ struct arena
     // Called with resource between releasing the lock and decommitting free extents' pages.
     void (*decommit_test_hook)(void* resource) noexcept = nullptr;
 #endif
-    // Under multi_threaded, bit 32 is set while a thread holds the arena's lock. Before unlocking, it frees the
-    // extents on the list at the low 32 bits, in 16-byte units from base. The list is empty at (u32)-1.
-    alignas(hardware_destructive_interference_size) u64 lock_and_first_pending_extent = (u32)-1;
+    // Under multi_threaded, 1 while a thread holds the arena's lock.
+    alignas(hardware_destructive_interference_size) u32 is_locked = 0;
+    // The list of extents freed while another thread held the lock starts here, in 16-byte units from base, and is
+    // empty at (u32)-1.
+    u32 first_pending_extent = (u32)-1;
     // The list of pools whose needs_empty_slab_check is set starts here, as pool_pointer_index of resource.
     // It is empty at (u32)-1, and pools join it atomically.
     u32 first_pool_needing_empty_slab_check = (u32)-1;

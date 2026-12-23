@@ -1180,7 +1180,6 @@ struct pending_extent_header
     u32 next, bytes;
 };
 
-constexpr u64 arena_lock_bit = u64{1} << 32;
 constexpr u32 no_pending_extent = (u32)-1;
 
 // Frees an extent as deallocate_extent() does. The caller holds the arena's lock.
@@ -1206,8 +1205,7 @@ template<decommit_policy DecommitPolicy>
 template<decommit_policy DecommitPolicy>
 void free_pending_extents(arena& a)
 {
-    u32 first = (u32)atomic_exchange(&a.lock_and_first_pending_extent, arena_lock_bit | no_pending_extent,
-                                     memory_order::acquire);
+    u32 first = atomic_exchange(&a.first_pending_extent, no_pending_extent, memory_order::acquire);
     while (first != no_pending_extent)
     {
         const auto h = load_from_free_extent<pending_extent_header>(a.base + (usize)first * 16);
@@ -1223,27 +1221,22 @@ void free_pending_extents(arena& a)
 // Returns false when another thread holds the arena's lock.
 bool try_lock_arena(arena& a)
 {
-    u64 word = no_pending_extent;
-    return atomic_compare_exchange(&a.lock_and_first_pending_extent, word, arena_lock_bit | no_pending_extent,
-                                   memory_order::acquire);
+    u32 is_locked = 0;
+    return atomic_compare_exchange(&a.is_locked, is_locked, 1u, memory_order::acquire);
 }
 
 template<thread_model ThreadModel>
 void lock_arena(arena& a)
 {
     if constexpr (ThreadModel == thread_model::multi_threaded)
-    {
-        u64 word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
-        for (;;)
-            if (word & arena_lock_bit)
-            {
+        while (!try_lock_arena(a))
+            while (atomic_load(&a.is_locked, memory_order::relaxed))
                 std::this_thread::yield();
-                word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
-            }
-            else if (atomic_compare_exchange_weak(&a.lock_and_first_pending_extent, word, word | arena_lock_bit,
-                                                  memory_order::acquire))
-                return;
-    }
+}
+
+bool has_pending_extent(const arena& a)
+{
+    return atomic_load(&a.first_pending_extent, memory_order::relaxed) != no_pending_extent;
 }
 
 // Unlike unlock_arena(), never decommits free extents.
@@ -1251,11 +1244,14 @@ template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void unlock_arena_without_decommitting(arena& a)
 {
     if constexpr (ThreadModel == thread_model::multi_threaded)
-        for (u64 word = arena_lock_bit | no_pending_extent;
-             !atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
-                                      memory_order::release);
-             word = arena_lock_bit | no_pending_extent)
-            free_pending_extents<DecommitPolicy>(a);
+        do
+        {
+            while (has_pending_extent(a))
+                free_pending_extents<DecommitPolicy>(a);
+            atomic_store(&a.is_locked, 0u, memory_order::release);
+        }
+        // A thread that found the lock held may have pushed an extent since the loop above ended.
+        while (has_pending_extent(a) && try_lock_arena(a));
 }
 
 // Page ranges for one virtual_memory::decommit_lazily() call. Their extents stay unlisted until flush().
@@ -1631,21 +1627,23 @@ void maybe_decommit_free_extents(arena& a)
     }
 }
 
-// Retries are bounded by the extents allocated when the caller last took the lock,
-// since allocate_extent() waits for it.
+// allocate_extent() waits for the lock, so other threads run out of extents to free and the inner loop ends.
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void unlock_arena(arena& a)
 {
     if constexpr (ThreadModel == thread_model::multi_threaded)
-        for (u64 word = arena_lock_bit | no_pending_extent;; word = arena_lock_bit | no_pending_extent)
+        do
         {
             // unlock_arena_without_decommitting() may have freed pending extents since the caller took the lock.
             maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
-            if (atomic_compare_exchange(&a.lock_and_first_pending_extent, word, (u64)no_pending_extent,
-                                        memory_order::release))
-                break;
-            free_pending_extents<DecommitPolicy>(a);
+            while (has_pending_extent(a))
+            {
+                free_pending_extents<DecommitPolicy>(a);
+                maybe_decommit_free_extents<ThreadModel, DecommitPolicy>(a);
+            }
+            atomic_store(&a.is_locked, 0u, memory_order::release);
         }
+        while (has_pending_extent(a) && try_lock_arena(a));
 }
 
 // entry is the pagemap entry of first_unit_starting_in_extent(first).
@@ -1662,8 +1660,7 @@ void assert_extent_allocated([[maybe_unused]] const arena& a, [[maybe_unused]] u
 #endif
 }
 
-// For when another thread holds the arena's lock. If it has unlocked since, the compare-exchange that pushes the
-// extent takes the lock too, and the caller frees the list.
+// Leaves the extent for the thread that holds the arena's lock to free, or frees it when no thread does anymore.
 template<decommit_policy DecommitPolicy>
 [[fm_noinline]] void push_pending_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes)
 {
@@ -1677,12 +1674,13 @@ template<decommit_policy DecommitPolicy>
 #if fm_ASAN
     __asan_poison_memory_region(p, bytes);
 #endif
-    u64 word = atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed);
+    u32 next = atomic_load(&a.first_pending_extent, memory_order::relaxed);
     do
-        store_into_free_extent(p, pending_extent_header{(u32)word, bytes});
-    while (!atomic_compare_exchange_weak(&a.lock_and_first_pending_extent, word, arena_lock_bit | first,
-                                         memory_order::acq_rel));
-    if (!(word & arena_lock_bit))
+        store_into_free_extent(p, pending_extent_header{next, bytes});
+    while (!atomic_compare_exchange_weak(&a.first_pending_extent, next, first, memory_order::release));
+    // A thread unlocking the arena can miss this push while is_locked still reads 1 here. The extent then stays
+    // listed until the next unlock. Pools lock the arena only to create or give back a slab.
+    if (!atomic_load(&a.is_locked, memory_order::relaxed) && try_lock_arena(a))
     {
         if (slab == arena::array_extent_marker)
             unlock_arena<thread_model::multi_threaded, DecommitPolicy>(a);
@@ -1967,8 +1965,7 @@ allocate_from_free_extent:
                     if (has_waited_for_held_locks || !a.give_back_empty_slabs_of_all_pools)
                     {
                         // Extents freed while this thread holds the lock stay on the pending list.
-                        if ((u32)atomic_load(&a.lock_and_first_pending_extent, memory_order::relaxed)
-                            == no_pending_extent)
+                        if (!has_pending_extent(a))
                             fm_abort("slab::memory_resource: %zu-byte reservation used up",
                                      a.arena_reservation_bytes);
                         free_pending_extents<DecommitPolicy>(a);
@@ -2112,6 +2109,8 @@ void release_unused_memory(arena& a)
         std::this_thread::yield();
         lock_arena<ThreadModel>(a);
     }
+    if constexpr (ThreadModel == thread_model::multi_threaded)
+        free_pending_extents<DecommitPolicy>(a);
     decommit_extents_on_free_lists<ThreadModel, DecommitPolicy>(a, true);
 #ifndef FM_NO_DEBUG3
     assert_decommit_worklist_matches_free_lists<DecommitPolicy>(a);

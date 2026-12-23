@@ -1344,8 +1344,8 @@ void test_array_extents_freed_by_other_thread()
         for (char* x : q)
             a.deallocate(x, bytes);
     });
-    // Each deallocate() freed its extent before returning.
-    fm_assert(r.arena().lock_and_first_pending_extent == (u32)-1);
+    // Each deallocate() freed its extent before returning, since no other thread held the lock.
+    fm_assert(r.arena().first_pending_extent == (u32)-1);
     // Every extent is free now, so each of these arrays must reuse one.
     Array<char*> reused{NoInit, num_extents};
     for (char*& x : reused)
@@ -1527,7 +1527,6 @@ void test_full_reservation_reclaiming_slab_of_locked_pool()
         fm_abort("the call waiting for held locks used %.2f ms of CPU time", cpu_seconds_in_waiting_call * 1000);
 }
 
-constexpr u64 arena_lock_bit = u64{1} << 32;
 void* array_freed_while_arena_locked = nullptr;
 constexpr u32 array_freed_while_arena_locked_bytes = 512 << 10;
 
@@ -1541,9 +1540,9 @@ void give_back_empty_slabs_then_free_array_while_arena_locked(void* resource, bo
     {
         auto& r = *static_cast<R*>(resource);
         auto& arena = const_cast<slab::detail::arena&>(r.arena());
-        atomic_fetch_or(&arena.lock_and_first_pending_extent, arena_lock_bit, memory_order::acquire);
+        atomic_store(&arena.is_locked, 1u, memory_order::relaxed);
         r.template deallocate_array<16>(array_freed_while_arena_locked, array_freed_while_arena_locked_bytes);
-        atomic_fetch_and(&arena.lock_and_first_pending_extent, ~arena_lock_bit, memory_order::release);
+        atomic_store(&arena.is_locked, 0u, memory_order::relaxed);
     }
 }
 
@@ -1582,11 +1581,10 @@ void test_decommit_pass_started_by_extents_freed_while_recommitting()
     void* const pending = r.allocate_array<16>(bytes);
     r.deallocate_array<16>(decommitted, bytes);
     r.release_unused_memory();
-    // The array stays on the pending list with the lock bit clear, so the next lock_arena() takes the list as if
-    // the array was freed during that hold.
-    atomic_fetch_or(&arena.lock_and_first_pending_extent, arena_lock_bit, memory_order::acquire);
+    // The array stays on the pending list, as if it was freed while the next allocation holds the lock.
+    atomic_store(&arena.is_locked, 1u, memory_order::relaxed);
     r.deallocate_array<16>(pending, bytes);
-    atomic_fetch_and(&arena.lock_and_first_pending_extent, ~arena_lock_bit, memory_order::release);
+    atomic_store(&arena.is_locked, 0u, memory_order::relaxed);
     void* const p = r.allocate_array<16>(bytes / 2);
     fm_assert(p == decommitted);
     fm_assert(arena.net_bytes_freed_since_decommitting == 0);
