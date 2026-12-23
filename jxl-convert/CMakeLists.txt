@@ -8,5 +8,6 @@ if(OpenCV_FOUND AND TARGET floormat-jxl-encoder)
     target_link_libraries(${self} PRIVATE
         floormat-jxl-encoder floormat-serialize floormat floormat-hash floormat-random
         opencv_imgproc opencv_core Jxl::Jxl Magnum::Magnum Corrade::Utility)
+    fm_win32_app_manifest(${self})
     fm_install_executable(${self})
 endif()
