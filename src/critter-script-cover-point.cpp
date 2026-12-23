@@ -130,7 +130,8 @@ struct visibility_tests
     int reach(Vector2i dir) const;
     void collect_rects(Vector2i threat, Vector2i qlo, Vector2i qhi, Array<Range2Di>& out) const;
     square_box body_at(Vector2i pos, Vector2i axis, Vector2i across, Vector2i threat) const;
-    void build_runs(const square_box& body, Vector2i axis, Vector2i across, ArrayView<const Range2Di> from);
+    void build_runs(const square_box& body, int max_shift, Vector2i axis, Vector2i across,
+                    ArrayView<const Range2Di> from);
     bool is_hidden(const square_box& body) const;
     bool is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects);
     bool is_hidden_from(Vector2i threat, Vector2i pos, Vector2i axis, Array<Range2Di>& rects);
@@ -214,12 +215,13 @@ square_box visibility_tests::body_at(Vector2i pos, Vector2i axis, Vector2i acros
 
 // A ray aimed anywhere hits a rect when it touches a closed pixel square (bresenham_line::orthogonal_at).
 // Only squares nearer than the body's near face surely come first. Open ranges let a grazing ray pass.
-void visibility_tests::build_runs(const square_box& body, Vector2i axis, Vector2i across,
+void visibility_tests::build_runs(const square_box& body, int max_shift, Vector2i axis, Vector2i across,
                                   ArrayView<const Range2Di> from)
 {
     arrayClear(runs);
     reserve_scratch(runs, from.size());
     arrayResize(runs, NoInit, from.size());
+    const auto body_slopes = slopes_of({ body.d0, body.d1, body.a0 - 2*max_shift, body.a1 + 2*max_shift });
     usize n = 0;
     for (const auto& r : from)
     {
@@ -228,8 +230,19 @@ void visibility_tests::build_runs(const square_box& body, Vector2i axis, Vector2
         const auto d0 = Math::max(Math::min(da, db), i64{1}), d1 = Math::min(Math::max(da, db), body.d0);
         if (d0 >= d1)
             continue;
+        const auto s = slopes_of({ d0, d1, Math::dot(r.min(), across), Math::dot(r.max(), across) });
+        // Slopes the body doesn't touch at any shift up to max_shift px can't hide it.
+        if (s.hi < body_slopes.lo || body_slopes.hi < s.lo)
+            continue;
+        // This rect alone hides the body at every shift, so the others don't matter.
+        if (s.lo < body_slopes.lo && body_slopes.hi < s.hi)
+        {
+            runs[0] = s;
+            n = 1;
+            break;
+        }
         // Faster than arrayAppend(), which copies each slope_range through the stack.
-        runs[n++] = slopes_of({ d0, d1, Math::dot(r.min(), across), Math::dot(r.max(), across) });
+        runs[n++] = s;
     }
     arrayResize(runs, NoInit, n);
     std::sort(runs.begin(), runs.end(), [](const slope_range& a, const slope_range& b) { return a.lo < b.lo; });
@@ -264,7 +277,7 @@ bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis
     const auto seen_along = [&](Vector2i ax) {
         const auto ac = across_of(ax);
         const auto body = body_at(pos, ax, ac, threat);
-        build_runs(body, ax, ac, rects);
+        build_runs(body, 0, ax, ac, rects);
         return !is_hidden(body);
     };
     const auto own = axis_toward(threat - pos);
@@ -299,7 +312,7 @@ bool visibility_tests::is_hidden_from_threat_in_neighbor_octants(Vector2i pos, V
 end_step visibility_tests::end_test(Vector2i pos, Vector2i axis, Vector2i across)
 {
     const auto body = body_at(pos, axis, across, T);
-    build_runs(body, axis, across, end_rects);
+    build_runs(body, 0, axis, across, end_rects);
     if (!is_hidden(body) || !is_hidden_from_threat_in_neighbor_octants(pos, axis))
         return end_step::seen;
     return is_passable(pos) && !is_passable(pos + axis) ? end_step::hidden : end_step::stopped;
@@ -707,7 +720,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
         if (!p)
             continue;
         auto body = X.body_at(*p, axis, across, T);
-        X.build_runs(body, axis, across, rects);
+        X.build_runs(body, range, axis, across, rects);
         auto seen = !X.is_hidden(body);
         if (seen)
         {
@@ -716,7 +729,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
                 {
                     p = x;
                     body = X.body_at(*p, axis, across, T);
-                    X.build_runs(body, axis, across, rects);
+                    X.build_runs(body, 0, axis, across, rects);
                 }
             seen = !X.is_hidden(body);
         }
