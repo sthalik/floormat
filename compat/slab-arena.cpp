@@ -1032,23 +1032,24 @@ constexpr u32 max_uncoalesced_array_extents_tested = 8;
 u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, u32 array_bytes)
 {
     const u32 list = free_list_of_size(bytes / 16), fl = first_level_index(list), bit = second_level_bit(list);
-    const u32 pass_parity = (u32)(a.num_automatic_decommit_passes & 1);
-    const auto& lists = a.uncoalesced_array_extent_lists[pass_parity];
-    if (lists.second_level_bitmaps[fl] & bit)
+    u32 parity = (u32)(a.num_automatic_decommit_passes & 1);
+    if (!(a.uncoalesced_array_extent_lists[parity].second_level_bitmaps[fl] & bit))
     {
-        const usize start = (usize)lists.first_extents[list] * 16;
-        const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
-        const usize end = (usize)h.end * 16, first = round_up(start, alignment);
-        if (is_fitting_extent(start, end, first, bytes))
-        {
-            remove_first_uncoalesced_array_extent(a, pass_parity, list, h.next);
-            allocate_uncoalesced_array_extent(a, start, end, pass_parity, first, array_bytes);
-            return (u32)(first / 16);
-        }
+        parity ^= 1;
+        if (!(a.uncoalesced_array_extent_lists[parity].second_level_bitmaps[fl] & bit))
+            return (u32)-1;
     }
-    else if (!(a.uncoalesced_array_extent_lists[pass_parity ^ 1].second_level_bitmaps[fl] & bit))
-        return (u32)-1;
-    return take_uncoalesced_array_extent_of_either_parity(a, bytes, alignment, list, array_bytes);
+    const usize start = (usize)a.uncoalesced_array_extent_lists[parity].first_extents[list] * 16;
+    const auto h = load_from_free_extent<uncoalesced_array_extent_header>(a.base + start);
+    const usize end = (usize)h.end * 16, first = round_up(start, alignment);
+    if (is_fitting_extent(start, end, first, bytes))
+    {
+        remove_first_uncoalesced_array_extent(a, parity, list, h.next);
+        allocate_uncoalesced_array_extent(a, start, end, parity, first, array_bytes);
+        return (u32)(first / 16);
+    }
+    else
+        return take_uncoalesced_array_extent_of_either_parity(a, bytes, alignment, list, array_bytes);
 }
 
 // Returns the first extent of the uncoalesced array extent list that starts at first, after reversing the list.
