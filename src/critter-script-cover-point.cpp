@@ -218,6 +218,9 @@ void visibility_tests::build_runs(const square_box& body, Vector2i axis, Vector2
                                   ArrayView<const Range2Di> from)
 {
     arrayClear(runs);
+    reserve_scratch(runs, from.size());
+    arrayResize(runs, NoInit, from.size());
+    usize n = 0;
     for (const auto& r : from)
     {
         const auto da = (i64)Math::dot(-r.min(), axis), db = (i64)Math::dot(-r.max(), axis);
@@ -225,10 +228,12 @@ void visibility_tests::build_runs(const square_box& body, Vector2i axis, Vector2
         const auto d0 = Math::max(Math::min(da, db), i64{1}), d1 = Math::min(Math::max(da, db), body.d0);
         if (d0 >= d1)
             continue;
-        arrayAppend(runs, slopes_of({ d0, d1, Math::dot(r.min(), across), Math::dot(r.max(), across) }));
+        // Faster than arrayAppend(), which copies each slope_range through the stack.
+        runs[n++] = slopes_of({ d0, d1, Math::dot(r.min(), across), Math::dot(r.max(), across) });
     }
+    arrayResize(runs, NoInit, n);
     std::sort(runs.begin(), runs.end(), [](const slope_range& a, const slope_range& b) { return a.lo < b.lo; });
-    usize n = 0;
+    n = 0;
     for (const auto& s : runs)
     {
         // Runs that only touch merge too when a corner at the touch is nearer than the body: a
