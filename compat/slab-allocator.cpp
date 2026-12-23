@@ -640,6 +640,24 @@ void set_slab_of_last_deallocation(pool<thread_model::multi_threaded>& pool, own
     }
 }
 
+// Returns true when slab, which the calling thread emptied, stays on the thread's list. Once the thread keeps
+// enough empty slabs, slab goes to the pool instead.
+template<u32 NumWords>
+bool keep_or_return_emptied_slab(pool<thread_model::multi_threaded>& pool, owned_slab_state& o, u32 slab)
+{
+    if (o.num_kept_empty_slabs < pool.P.max_kept_empty_owned_slabs)
+    {
+        o.num_kept_empty_slabs++;
+        return true;
+    }
+    else
+    {
+        remove_from_owned_slab_list(ownership_records<NumWords>(pool.s), o, slab);
+        return_owned_slab_to_pool<NumWords>(pool, o, slab);
+        return false;
+    }
+}
+
 // The calling thread owns slab, and buffer i of it is allocated. Returns false when slab, emptied and not the
 // current slab, went back to the pool.
 template<u32 NumWords>
@@ -661,19 +679,7 @@ template<u32 NumWords>
     add_to_net_allocated_buffers(o, -1);
     // The current slab stays when empty, so allocating and freeing one buffer at a time takes no lock.
     if (&R[slab] != o.current_slab_record && is_slab_empty<NumWords>(P, f, slab))
-    {
-        if (o.num_kept_empty_slabs < P.max_kept_empty_owned_slabs)
-        {
-            o.num_kept_empty_slabs++;
-            return true;
-        }
-        else
-        {
-            remove_from_owned_slab_list(R, o, slab);
-            return_owned_slab_to_pool<NumWords>(pool, o, slab);
-            return false;
-        }
-    }
+        return keep_or_return_emptied_slab<NumWords>(pool, o, slab);
     else
         return true;
 }
@@ -863,6 +869,59 @@ template<u32 NumWords>
     }
 }
 
+// Frees the first of the n poisoned buffers that lie in the slab of o's last deallocation, up to the first one
+// outside it, and returns how many it freed.
+template<u32 NumWords>
+[[fm_always_inline]]
+u32 deallocate_buffers_in_owned_slab_of_last_deallocation(pool<thread_model::multi_threaded>& pool,
+                                                          owned_slab_state& o, void* const* buffers, u32 n)
+{
+    const pool_constants& P = pool.P;
+    const uptr first_buffer_address = (uptr)o.first_buffer_address_of_last_deallocation;
+    const u32 slab_bytes = o.slab_bytes_of_last_deallocation, buffer_bytes = P.buffer_bytes;
+    const u64 multiplier = P.buffer_index_multiplier;
+    u64 offset_in_slab = (usize)((uptr)buffers[0] - first_buffer_address);
+    if (offset_in_slab >= slab_bytes)
+        return 0;
+    else
+    {
+        auto& f = static_cast<slab_ownership_record<NumWords>*>(o.record_of_last_deallocation)->free_bitmap;
+        u32 num_freed = 0, w = (u32)((offset_in_slab * multiplier) >> 32) / 64;
+        u64 word = f.words[w];
+        do
+        {
+            const u32 i = (u32)((offset_in_slab * multiplier) >> 32);
+            fm_assert(i * buffer_bytes == offset_in_slab);
+            if constexpr (NumWords > 1)
+                if (i / 64 != w)
+                {
+                    f.words[w] = word;
+                    f.summary |= u64{1} << w;
+                    w = i / 64;
+                    word = f.words[w];
+                }
+            const u64 mask = u64{1} << (i % 64);
+            fm_assert(!(word & mask));
+            word |= mask;
+            if (++num_freed == n)
+                break;
+            offset_in_slab = (usize)((uptr)buffers[num_freed] - first_buffer_address);
+        }
+        while (offset_in_slab < slab_bytes);
+        f.words[w] = word;
+        if constexpr (NumWords > 1)
+        {
+            f.summary |= u64{1} << w;
+            f.num_allocated_buffers -= num_freed;
+        }
+        add_to_net_allocated_buffers(o, -(i32)num_freed);
+        const u32 slab = o.slab_of_last_deallocation;
+        if (o.record_of_last_deallocation != o.current_slab_record && is_slab_empty<NumWords>(P, f, slab))
+            keep_or_return_emptied_slab<NumWords>(pool, o, slab);
+        return num_freed;
+    }
+}
+
 // Frees bin's first n buffers into their slabs. Testing the slab of the last deallocation first mispredicts on
 // randomly freed buffers, so it runs only when 3/4 of the first 8 lie within slab_bytes/4 of the one before.
 template<u32 NumWords>
@@ -878,20 +937,20 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
         num_pairs_within_max_distance +=
             (uptr)bin.buffers[j] - (uptr)bin.buffers[j - 1] + max_pair_distance < 2 * max_pair_distance;
     if (pool.P.is_slab_of_last_deallocation_cached && num_pairs_within_max_distance * 4 >= num_pairs * 3)
-        for (u32 j = 0; j < n; j++)
+        for (u32 j = 0; j < n; )
         {
-            void* const p = bin.buffers[j];
-            if (!deallocate_buffer_in_owned_slab_of_last_deallocation<NumWords>(pool.P, o, p))
+            j += deallocate_buffers_in_owned_slab_of_last_deallocation<NumWords>(pool, o, bin.buffers + j, n - j);
+            if (j < n)
             {
-                const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, p);
+                const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, bin.buffers[j]);
                 const u32 owner = atomic_load(&R[k].owner, memory_order::acquire);
                 if ((owner & ~has_remote_deallocations_bit) == id) [[likely]]
-                {
-                    if (deallocate_buffer_in_owned_slab<NumWords>(pool, o, k, i))
-                        set_slab_of_last_deallocation<NumWords>(pool, o, k);
-                }
+                    set_slab_of_last_deallocation<NumWords>(pool, o, k);
                 else
+                {
                     deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
+                    j++;
+                }
             }
         }
     else

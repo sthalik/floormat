@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <mutex>
+#include <random>
 #include <tuple>
 #include <utility>
 #include <cr/Array.h>
@@ -737,6 +739,290 @@ void test_empty_owned_slabs_kept_up_to_limit()
         r.deallocate<16384, 16>(buffers[i]);
     r.deallocate<16384, 16>(buffers[n0 + 2*n]);
     fm_assert((r.num_allocated_buffers<16384, 16>() == 0));
+}
+
+template<u32 Size>
+void test_slabs_emptied_in_address_order()
+{
+    constexpr auto tunables = without_guard_pages(multi_threaded);
+    constexpr u32 slab_bytes = slab::detail::pool_constants{Size, 16, tunables}.slab_bytes;
+    using R = slab::memory_resource<void, with_max_kept_empty_owned_slab_bytes(tunables, slab_bytes)>;
+    constexpr auto P = R::template pool_constants<Size, 16>;
+    static_assert(P.max_kept_empty_owned_slabs == 1);
+    constexpr u32 bin_capacity = slab::detail::thread_cache_bin_capacity(P.buffer_bytes);
+    constexpr u32 n0 = P.num_buffers_in_first_slab, n = P.num_buffers_per_slab, num_buffers = n0 + 2*n + 1;
+    static_assert(bin_capacity > 1 && bin_capacity < n0);
+    R r;
+    Array<char*> buffers{NoInit, num_buffers};
+    for (char*& p : buffers)
+        p = static_cast<char*>(r.template allocate<Size, 16>());
+    check_buffers(buffers, Size);
+    for (u32 i = n0; i < n0 + 2*n; i++)
+        r.template deallocate<Size, 16>(buffers[i]);
+    // Push the last buffers of slab 2 out of the bin. num_allocated_buffers() would also give back slab 1.
+    for (u32 i = 0; i < bin_capacity; i++)
+        r.template deallocate<Size, 16>(buffers[i]);
+    fm_assert((load_slab_owner<Size, 16>(r, 1) == load_calling_thread_owner_id()));
+    fm_assert((load_slab_owner<Size, 16>(r, 2) == slab::detail::owned_by_pool));
+    fm_assert((r.template num_allocated_buffers<Size, 16>() == n0 + 1 - bin_capacity));
+    for (u32 i = 0; i < num_buffers - 1; i++)
+        if (i < bin_capacity || i >= n0)
+            buffers[i] = static_cast<char*>(r.template allocate<Size, 16>());
+    check_buffers(buffers, Size);
+    // Leaves single free buffers between allocated ones, then takes them back.
+    for (u32 i = 0; i < num_buffers; i += 3)
+        r.template deallocate<Size, 16>(buffers[i]);
+    fm_assert((r.template num_allocated_buffers<Size, 16>() == num_buffers - (num_buffers + 2) / 3));
+    for (u32 i = 0; i < num_buffers; i += 3)
+        buffers[i] = static_cast<char*>(r.template allocate<Size, 16>());
+    check_buffers(buffers, Size);
+    for (char* p : buffers)
+        r.template deallocate<Size, 16>(p);
+    fm_assert((r.template num_allocated_buffers<Size, 16>() == 0));
+}
+
+// Checks the calling thread's slabs and bin of r's pool against each other, and returns how many of the pool's
+// buffers the bin holds.
+template<u32 Size, typename R>
+u32 check_owned_slabs_of_calling_thread(const R& r)
+{
+    constexpr auto P = R::template pool_constants<Size, 16>;
+    constexpr u32 num_words = P.num_bitmap_words_per_slab, no_slab = (u32)-1;
+    using record = slab::detail::slab_ownership_record<num_words>;
+    const auto& cache = slab::detail::current_thread_cache;
+    const auto* const s = r.template pool_state<Size, 16>();
+    const u32 key = s ? atomic_load(&s->thread_cache_key, memory_order::relaxed) : (u32)-1;
+    if (key >= cache.num_bins || !cache.bins[key])
+        return 0;
+    const auto& bin = *cache.bins[key];
+    const auto& o = bin.owned_slabs;
+    const void* const records_memory = s->ownership_records;
+    const auto* const records = static_cast<const record*>(records_memory);
+    auto is_owned = [&](u32 k) {
+        return (atomic_load(&records[k].owner, memory_order::relaxed) & ~has_remote_deallocations_bit) ==
+               cache.slab_owner_id;
+    };
+    auto count_free_buffers = [&](u32 k) {
+        const auto& f = records[k].free_bitmap;
+        u32 ret = 0;
+        for (u32 w = 0; w < num_words; w++)
+        {
+            ret += (u32)std::popcount(f.words[w]);
+            if constexpr (num_words > 1)
+                fm_assert(!f.words[w] == !(f.summary & u64{1} << w));
+        }
+        const u32 num_buffers = k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab;
+        fm_assert(ret > 0 && ret <= num_buffers);
+        if constexpr (num_words > 1)
+            fm_assert(f.num_allocated_buffers == num_buffers - ret);
+        return ret;
+    };
+    u32 num_owned = 0, num_empty = 0;
+    for (u32 k = o.first_owned_slab, prev = no_slab; k != no_slab; prev = k, k = records[k].next_owned_slab)
+    {
+        fm_assert(is_owned(k) && k != o.current_slab && records[k].prev_owned_slab == prev);
+        num_empty += count_free_buffers(k) == (k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab);
+        num_owned++;
+    }
+    fm_assert(num_empty == o.num_kept_empty_slabs && num_empty <= P.max_kept_empty_owned_slabs);
+    fm_assert((o.current_slab == no_slab) == !o.current_slab_record);
+    if (o.current_slab != no_slab)
+    {
+        fm_assert(is_owned(o.current_slab) && o.current_slab_record == &records[o.current_slab]);
+        (void)count_free_buffers(o.current_slab);
+        num_owned++;
+    }
+    auto& locked_pool_state = const_cast<slab::detail::pool_state<multi_threaded>&>(*s);
+    // Another thread may be constructing the newest slab's record.
+    slab::detail::lock_pool(locked_pool_state);
+    for (u32 k = 0; k < s->num_slabs_created; k++)
+        num_owned -= is_owned(k);
+    slab::detail::unlock_pool(locked_pool_state);
+    fm_assert(num_owned == 0);
+    if (o.slab_bytes_of_last_deallocation)
+    {
+        const u32 k = o.slab_of_last_deallocation;
+        const auto& f = static_cast<const slab::detail::slab_free_bitmap<num_words>*>(s->free_bitmaps)[k];
+        fm_assert(R::tunables.is_slab_of_last_deallocation_cached && is_owned(k));
+        fm_assert(o.record_of_last_deallocation == &records[k]);
+        fm_assert(o.slab_bytes_of_last_deallocation == (k ? P.slab_bytes : P.first_slab_bytes));
+        fm_assert(o.first_buffer_address_of_last_deallocation ==
+                  s->arena_base + (usize)f.first_buffer_offset * 16);
+    }
+    fm_assert(bin.num_buffers <= bin.capacity);
+    return bin.num_buffers;
+}
+
+// Frees runs of buffers in and out of address order, some of them allocated by other threads.
+template<u32 Size, slab::tunables Tunables, u32 NumThreads>
+[[fm_noinline]] void test_random_runs_freed()
+{
+    using R = slab::memory_resource<void, Tunables>;
+    constexpr auto P = R::template pool_constants<Size, 16>;
+    constexpr u32 num_rounds = 120, max_run = P.num_buffers_per_slab * 3 / 2 + 200, max_live = 3 * max_run;
+    struct live_buffer { char* p; u32 serial; };
+    constexpr auto is_address_less = [](live_buffer a, live_buffer b) { return (uptr)a.p < (uptr)b.p; };
+    R r;
+    Array<live_buffer> shared{NoInit, 2 * max_live * NumThreads};
+    u32 num_shared = 0;
+    std::mutex shared_lock;
+    auto free_buffer = [&](live_buffer b) {
+        fm_assert(has_pattern(b.p, Size, b.serial));
+        r.template deallocate<Size, 16>(b.p);
+    };
+    auto check = [&](u32 num_live) {
+        const u32 num_cached = check_owned_slabs_of_calling_thread<Size>(r);
+        if constexpr (NumThreads == 1)
+        {
+            const auto* const s = r.template pool_state<Size, 16>();
+            const auto& cache = slab::detail::current_thread_cache;
+            const i32 n = s ? cache.bins[s->thread_cache_key]->owned_slabs.net_allocated_buffers : 0;
+            fm_assert(!s || s->num_allocated_buffers + (u32)n == num_live + num_shared + num_cached);
+        }
+        else
+            (void)num_cached;
+    };
+    for (u32 pass = 0; pass < 2; pass++)
+    {
+        auto run = [&](u32 t) {
+            std::mt19937 rng{Size * 1009 + pass * 31 + t};
+            auto random = [&](u32 bound) { return (u32)(rng() % bound); };
+            Array<live_buffer> live{NoInit, max_live};
+            u32 n = 0, serial = ((pass * NumThreads + t) << 24) + 1;
+            for (u32 round = 0; round < num_rounds; round++)
+            {
+                const u32 bound = random(2) ? max_run : 80;
+                const u32 op = random(8), num = std::min(1 + random(bound), op < 3 ? max_live - n : n);
+                if (op < 3)
+                    for (u32 i = 0; i < num; i++)
+                    {
+                        live[n] = {static_cast<char*>(r.template allocate<Size, 16>()), serial++};
+                        write_pattern(live[n].p, Size, live[n].serial);
+                        n++;
+                    }
+                else if (op == 3)
+                {
+                    const std::lock_guard lock{shared_lock};
+                    std::shuffle(live.begin(), live.begin() + n, rng);
+                    const u32 num_given = std::min(num, (u32)shared.size() - num_shared);
+                    for (u32 i = 0; i < num_given; i++)
+                        shared[num_shared++] = live[--n];
+                    std::sort(shared.begin(), shared.begin() + num_shared, is_address_less);
+                    const u32 num_taken = std::min(random(max_run), std::min(num_shared, max_live - n));
+                    for (u32 i = 0; i < num_taken; i++)
+                        live[n++] = shared[--num_shared];
+                }
+                else if (op == 4)
+                {
+                    if (random(4) == 0)
+                    {
+                        r.release_unused_memory();
+                        fm_assert(check_owned_slabs_of_calling_thread<Size>(r) == 0);
+                    }
+                }
+                else
+                {
+                    // Frees a run that ends anywhere in a slab, now and then with some of its buffers swapped.
+                    std::sort(live.begin(), live.begin() + n, is_address_less);
+                    auto* const run_begin = live.begin() + random(n - num + 1);
+                    std::rotate(run_begin, run_begin + num, live.begin() + n);
+                    auto* const freed = live.begin() + (n - num);
+                    if (op == 6)
+                        std::reverse(freed, freed + num);
+                    else if (op == 7)
+                        for (u32 i = 0; i < num / 6; i++)
+                            std::swap(freed[random(num)], freed[random(num)]);
+                    for (u32 i = 0; i < num; i++)
+                        free_buffer(freed[i]);
+                    n -= num;
+                }
+                check(n);
+            }
+            const std::lock_guard lock{shared_lock};
+            for (u32 i = 0; i < n; i++)
+                if (num_shared < shared.size())
+                    shared[num_shared++] = live[i];
+                else
+                    free_buffer(live[i]);
+        };
+        if constexpr (NumThreads == 1)
+            run(0);
+        else
+            run_threads<NumThreads>(run);
+    }
+    std::sort(shared.begin(), shared.begin() + num_shared, is_address_less);
+    while (num_shared)
+    {
+        free_buffer(shared[--num_shared]);
+        if (num_shared % 64 == 0)
+            check(0);
+    }
+    fm_assert((r.template num_allocated_buffers<Size, 16>() == 0));
+    r.release_unused_memory();
+    fm_assert((r.template num_committed_slabs<Size, 16>() == 0));
+}
+
+constexpr slab::tunables without_slab_of_last_deallocation(slab::tunables tunables)
+{
+    tunables.is_slab_of_last_deallocation_cached = false;
+    return tunables;
+}
+
+constexpr slab::tunables with_small_first_slab(slab::tunables tunables)
+{
+    tunables.max_first_slab_bytes = 8 << 10;
+    tunables.is_empty_slab_given_back = false;
+    return tunables;
+}
+
+template<u32... Sizes>
+void test_random_runs_freed_from_sizes(std::integer_sequence<u32, Sizes...>)
+{
+    constexpr auto tunables = without_guard_pages(multi_threaded);
+    constexpr auto kept_2 = with_max_kept_empty_owned_slab_bytes(tunables, 128 << 10);
+    (test_random_runs_freed<Sizes, tunables, 1>(), ...);
+    (test_random_runs_freed<Sizes, kept_2, 1>(), ...);
+    (test_random_runs_freed<Sizes, kept_2, 3>(), ...);
+    (test_random_runs_freed<Sizes, with_small_first_slab(kept_2), 1>(), ...);
+    (test_random_runs_freed<Sizes, with_small_first_slab(kept_2), 3>(), ...);
+    (test_random_runs_freed<Sizes, with_max_kept_empty_owned_slab_bytes(tunables, 0), 3>(), ...);
+    (test_random_runs_freed<Sizes, without_slab_of_last_deallocation(kept_2), 3>(), ...);
+}
+
+// Each pool fills most of the reservation, so allocating takes back what the thread's bins of other pools hold.
+template<u32... Sizes>
+void test_full_reservation_emptying_bins_of_other_pools(std::integer_sequence<u32, Sizes...>)
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 4 << 20,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<void, settings>;
+    constexpr u32 num_sizes = sizeof...(Sizes), num_rounds = 4;
+    R r;
+    u32 num_emptied_bins = 0;
+    auto fill_and_free = [&]<u32 Size>(std::integral_constant<u32, Size>) {
+        Array<char*> buffers{NoInit, (13 << 18) / Size};
+        for (u32 i = 0; i < buffers.size(); i++)
+        {
+            buffers[i] = static_cast<char*>(r.template allocate<Size, 16>());
+            write_pattern(buffers[i], Size, i);
+        }
+        (void)check_owned_slabs_of_calling_thread<Size>(r);
+        ((num_emptied_bins += Sizes != Size && r.template pool_state<Sizes, 16>() &&
+                              !check_owned_slabs_of_calling_thread<Sizes>(r)), ...);
+        for (u32 i = 0; i < buffers.size(); i++)
+        {
+            fm_assert(has_pattern(buffers[i], Size, i));
+            r.template deallocate<Size, 16>(buffers[i]);
+        }
+        fm_assert(check_owned_slabs_of_calling_thread<Size>(r) > 0);
+    };
+    for (u32 round = 0; round < num_rounds; round++)
+        (fill_and_free(std::integral_constant<u32, Sizes>{}), ...);
+    // In the first round, the pools of later sizes don't exist yet.
+    fm_assert(num_emptied_bins == num_rounds * num_sizes * (num_sizes - 1) - num_sizes * (num_sizes - 1) / 2);
+    fm_assert(r.num_allocated_buffers() == 0);
 }
 
 void test_arrays_freed_by_other_thread_with_thread_owned_slabs()
@@ -2116,6 +2402,12 @@ void Test::test_slab_allocator_threads()
     test_slab_emptied_by_remote_deallocations_given_back();
     test_owned_slabs_abandoned_at_resource_destruction();
     test_empty_owned_slabs_kept_up_to_limit();
+    test_slabs_emptied_in_address_order<16>();
+    test_slabs_emptied_in_address_order<1024>();
+    test_slabs_emptied_in_address_order<5120>();
+    test_random_runs_freed_from_sizes(
+        std::integer_sequence<u32, 16, 48, 336, 640, 1024, 2336, 3264, 5120, 8192>{});
+    test_full_reservation_emptying_bins_of_other_pools(std::integer_sequence<u32, 16, 640, 5120, 8192>{});
     test_arrays_freed_by_other_thread_with_thread_owned_slabs();
     test_thread_cache_buffers_freed_at_thread_exit<without_guard_pages(multi_threaded)>();
     test_thread_cache_buffers_freed_at_resource_destruction<without_guard_pages(multi_threaded)>();
