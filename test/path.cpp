@@ -13,11 +13,13 @@
 #include <cr/StringIterable.h>
 #include <mg/Functions.h>
 #ifdef _WIN32
+#include "compat/scratch-buffer.inl"
+#include "compat/utf8-to-utf16.hpp"
+#include <cwchar>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <cr/Unicode.h>
 #else
 #include <unistd.h>
 #endif
@@ -123,10 +125,11 @@ class FileLock final
     HANDLE handle;
 
 public:
-    explicit FileLock(StringView path) :
-        handle{CreateFileW(Corrade::Utility::Unicode::widen(path).data(), GENERIC_READ|GENERIC_WRITE,
-                           FILE_SHARE_READ|FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr)}
+    explicit FileLock(StringView path)
     {
+        ScratchBuffer<wchar_t> buffer;
+        handle = CreateFileW(utf8_to_utf16(buffer, path), GENERIC_READ|GENERIC_WRITE,
+                             FILE_SHARE_READ|FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         fm_assert(handle != INVALID_HANDLE_VALUE);
         OVERLAPPED overlapped{};
         fm_assert(LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY,
@@ -142,7 +145,8 @@ public:
 void set_current_directory(StringView path)
 {
 #ifdef _WIN32
-    fm_assert(SetCurrentDirectoryW(Corrade::Utility::Unicode::widen(path).data()));
+    ScratchBuffer<wchar_t> buffer;
+    fm_assert(SetCurrentDirectoryW(utf8_to_utf16(buffer, path)));
 #else
     fm_assert(::chdir(String::nullTerminatedView(path).data()) == 0);
 #endif
@@ -174,6 +178,25 @@ public:
     EnvironmentVariable& operator=(const EnvironmentVariable&) = delete;
     ~EnvironmentVariable() noexcept { set(name, previous ? previous->data() : nullptr); }
 };
+
+#ifdef _WIN32
+void test_utf8_to_utf16()
+{
+    ScratchBuffer<wchar_t> buffer;
+
+    const auto check = [&](StringView text, const wchar_t* expected) {
+        fm_assert(utf8_to_utf16(buffer, text) == buffer.data());
+        fm_assert_equal(std::wcslen(expected), (size_t)buffer.size());
+        fm_assert(std::wcscmp(buffer.data(), expected) == 0);
+    };
+
+    check(""_s, L"");
+    check("\xc5\xbc\xf0\x9f\x8d\x8c.txt"_s, L"\u017c\U0001f34c.txt");
+    check("abcdef"_s.prefix(3), L"abc");
+    check("\xff\xff"_s, L"\ufffd\ufffd");
+    check(""_s, L"");
+}
+#endif
 
 void test_native_separators()
 {
@@ -937,6 +960,9 @@ void test_path()
 {
     make_fixtures();
 
+#ifdef _WIN32
+    test_utf8_to_utf16();
+#endif
     test_native_separators();
     test_split_path();
     test_split_windows();

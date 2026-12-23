@@ -106,6 +106,8 @@
 /* Unicode helpers for Windows */
 #ifdef CORRADE_TARGET_WINDOWS
 #include <cr/Unicode.h>
+#include "scratch-buffer.inl"
+#include "utf8-to-utf16.hpp"
 #endif
 
 #ifdef CORRADE_TARGET_EMSCRIPTEN
@@ -327,7 +329,8 @@ bool exists(const Containers::StringView filename) {
 
     /* Windows (not Store/Phone) */
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
-    return GetFileAttributesW(Utility::Unicode::widen(filename).data()) != INVALID_FILE_ATTRIBUTES;
+    ScratchBuffer<wchar_t> buffer;
+    return GetFileAttributesW(utf8_to_utf16(buffer, filename)) != INVALID_FILE_ATTRIBUTES;
 
     /* Windows Store/Phone not implemented */
     #else
@@ -378,7 +381,8 @@ bool isDirectory(const Containers::StringView path) {
     #if defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
     /** @todo symlink support, https://stackoverflow.com/a/26354331 sounds
         crazy tho */
-    const DWORD fileAttributes = GetFileAttributesW(Utility::Unicode::widen(path).data());
+    ScratchBuffer<wchar_t> buffer;
+    const DWORD fileAttributes = GetFileAttributesW(utf8_to_utf16(buffer, path));
     return fileAttributes != INVALID_FILE_ATTRIBUTES && (fileAttributes & FILE_ATTRIBUTE_DIRECTORY);
     #elif defined(CORRADE_TARGET_IOS)
     /* iOS (in a Simulator, at least) used to return false for S_ISDIR() since
@@ -441,7 +445,8 @@ bool make(const Containers::StringView path) {
     #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
     const Containers::String pathNullTerminated = Containers::String::nullTerminatedView(path);
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
-    const Containers::Array<wchar_t> pathWide = Utility::Unicode::widen(path);
+    ScratchBuffer<wchar_t> buffer;
+    const wchar_t* const pathWide = utf8_to_utf16(buffer, path);
     #else
     #error
     #endif
@@ -451,7 +456,7 @@ bool make(const Containers::StringView path) {
         mkdir(pathNullTerminated.data(), 0777) == 0
         /* Windows (not Store/Phone) */
         #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
-        CreateDirectoryW(pathWide.data(), nullptr) != 0
+        CreateDirectoryW(pathWide, nullptr) != 0
         #else
         #error
         #endif
@@ -482,7 +487,7 @@ bool make(const Containers::StringView path) {
            directory) is not that of a big deal compared to failing always. */
         #if (defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)) || ((defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)) && !defined(CORRADE_TARGET_IOS))
         #if defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
-        const DWORD fileAttributes = GetFileAttributesW(pathWide.data());
+        const DWORD fileAttributes = GetFileAttributesW(pathWide);
         #endif
         if(
             /* On iOS (Simulator at least) stat() is a no-op, returning random
@@ -536,7 +541,8 @@ bool remove(const Containers::StringView path) {
     /* Windows need special handling for Unicode, otherwise we can work with
        the standard std::remove() */
     #ifdef CORRADE_TARGET_WINDOWS
-    Containers::Array<wchar_t> wpath = Utility::Unicode::widen(path);
+    ScratchBuffer<wchar_t> buffer;
+    const wchar_t* const wpath = utf8_to_utf16(buffer, path);
 
     /* std::remove() can't remove directories on Windows */
     /** @todo how to implement this for RT? */
@@ -544,9 +550,9 @@ bool remove(const Containers::StringView path) {
     /* INVALID_FILE_ATTRIBUTES contain the FILE_ATTRIBUTE_DIRECTORY bit for
        some reason -- so if wouldn't check for INVALID_FILE_ATTRIBUTES,
        nonexistent files would be reported as "can't remove directory". */
-    const DWORD attributes = GetFileAttributesW(wpath.data());
+    const DWORD attributes = GetFileAttributesW(wpath);
     if(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        if(!RemoveDirectoryW(wpath.data())) {
+        if(!RemoveDirectoryW(wpath)) {
             Error err;
             err << "Path::remove(): can't remove directory" << path << Debug::nospace << ":";
             Utility::Implementation::printWindowsErrorString(err, GetLastError());
@@ -558,7 +564,7 @@ bool remove(const Containers::StringView path) {
     #endif
 
     /* Need to use nonstandard _wremove in order to handle Unicode properly */
-    if(_wremove(wpath.data()) != 0) {
+    if(_wremove(wpath) != 0) {
         Error err;
         err << "Path::remove(): can't remove" << path << Debug::nospace << ":";
         Utility::Implementation::printErrnoErrorString(err, errno);
@@ -610,7 +616,8 @@ bool move(Containers::StringView from, Containers::StringView to) {
     /* Windows, except RT */
     /** @todo how to implement this for RT? */
     #elif !defined(CORRADE_TARGET_WINDOWS_RT)
-    if(MoveFileExW(Utility::Unicode::widen(from).data(), Utility::Unicode::widen(to).data(), MOVEFILE_REPLACE_EXISTING|MOVEFILE_COPY_ALLOWED) == 0) {
+    ScratchBuffer<wchar_t> fromBuffer, toBuffer;
+    if(MoveFileExW(utf8_to_utf16(fromBuffer, from), utf8_to_utf16(toBuffer, to), MOVEFILE_REPLACE_EXISTING|MOVEFILE_COPY_ALLOWED) == 0) {
         Error err;
         err << "Path::move(): can't move" << from << "to" << to << Debug::nospace << ":";
         Utility::Implementation::printWindowsErrorString(err, GetLastError());
@@ -635,7 +642,8 @@ Containers::Optional<Containers::String> moduleFileName(const HMODULE module, co
     /* Longest path Windows supports plus the null terminator. 64 kB, so not
        on the stack. */
     constexpr DWORD capacity = 32768;
-    Containers::Array<wchar_t> path{NoInit, capacity};
+    ScratchBuffer<wchar_t> path;
+    path.resize(NoInit, capacity);
     /* Returns size *without* the null terminator, or the capacity if the path
        got truncated */
     const DWORD size = GetModuleFileNameW(module, path.data(), capacity);
@@ -646,7 +654,7 @@ Containers::Optional<Containers::String> moduleFileName(const HMODULE module, co
         Utility::Implementation::printWindowsErrorString(err, error);
         return {};
     }
-    return fromNativeSeparators(Utility::Unicode::narrow(path.prefix(size)));
+    return fromNativeSeparators(Utility::Unicode::narrow(Containers::ArrayView<const wchar_t>{path.data(), size}));
 }
 
 }
@@ -800,7 +808,8 @@ Containers::Optional<Containers::String> currentDirectory() {
     /* A size query first would race with another thread changing the
        directory, so there's room for the longest path Windows has */
     constexpr DWORD capacity = 32768;
-    Containers::Array<wchar_t> path{NoInit, capacity};
+    ScratchBuffer<wchar_t> path;
+    path.resize(NoInit, capacity);
     /* Returns size *without* the null terminator, or the size needed *with*
        it if the path doesn't fit */
     const DWORD size = GetCurrentDirectoryW(capacity, path.data());
@@ -811,7 +820,7 @@ Containers::Optional<Containers::String> currentDirectory() {
         Utility::Implementation::printWindowsErrorString(err, error);
         return {};
     }
-    return fromNativeSeparators(Utility::Unicode::narrow(path.prefix(size)));
+    return fromNativeSeparators(Utility::Unicode::narrow(Containers::ArrayView<const wchar_t>{path.data(), size}));
 
     /* Use the root path on Emscripten */
     #elif defined(CORRADE_TARGET_EMSCRIPTEN)
@@ -1051,7 +1060,8 @@ Containers::Optional<Containers::Array<Containers::String>> list(const Container
     /* Windows (not Store/Phone) */
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
     WIN32_FIND_DATAW data;
-    HANDLE hFile = FindFirstFileW(Utility::Unicode::widen(join(path, "*"_s)).data(), &data);
+    ScratchBuffer<wchar_t> buffer;
+    HANDLE hFile = FindFirstFileW(utf8_to_utf16(buffer, join(path, "*"_s)), &data);
     if(hFile == INVALID_HANDLE_VALUE) {
         Error err;
         err << "Path::list(): can't list" << path << Debug::nospace << ":";
@@ -1169,7 +1179,8 @@ Containers::Optional<std::size_t> size(const Containers::StringView filename) {
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const f = std::fopen(Containers::String::nullTerminatedView(filename).data(), "rb");
     #else
-    std::FILE* const f = _wfopen(Utility::Unicode::widen(filename).data(), L"rb");
+    ScratchBuffer<wchar_t> buffer;
+    std::FILE* const f = _wfopen(utf8_to_utf16(buffer, filename), L"rb");
     #endif
     if(!f) {
         Error err;
@@ -1206,7 +1217,8 @@ Containers::Optional<std::int64_t> lastModification(const Containers::StringView
     #elif (defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT))
     /* _wstat() fails with EOVERFLOW on a file of 2 GB or more */
     struct _stat64 result;
-    if(_wstat64(Utility::Unicode::widen(filename).data(), &result) != 0)
+    ScratchBuffer<wchar_t> buffer;
+    if(_wstat64(utf8_to_utf16(buffer, filename), &result) != 0)
     #else
     #error
     #endif
@@ -1250,7 +1262,8 @@ Containers::Optional<Containers::Array<char>> readInternal(const Containers::Str
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const f = std::fopen(Containers::String::nullTerminatedView(filename).data(), "rb");
     #else
-    std::FILE* const f = _wfopen(Utility::Unicode::widen(filename).data(), L"rb");
+    ScratchBuffer<wchar_t> buffer;
+    std::FILE* const f = _wfopen(utf8_to_utf16(buffer, filename), L"rb");
     #endif
     if(!f) {
         Error err;
@@ -1358,7 +1371,8 @@ bool write(const Containers::StringView filename, const Containers::ArrayView<co
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const f = std::fopen(Containers::String::nullTerminatedView(filename).data(), "wb");
     #else
-    std::FILE* const f = _wfopen(Utility::Unicode::widen(filename).data(), L"wb");
+    ScratchBuffer<wchar_t> buffer;
+    std::FILE* const f = _wfopen(utf8_to_utf16(buffer, filename), L"wb");
     #endif
     if(!f) {
         Error err;
@@ -1395,7 +1409,8 @@ bool append(const Containers::StringView filename, const Containers::ArrayView<c
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const f = std::fopen(Containers::String::nullTerminatedView(filename).data(), "ab");
     #else
-    std::FILE* const f = _wfopen(Utility::Unicode::widen(filename).data(), L"ab");
+    ScratchBuffer<wchar_t> buffer;
+    std::FILE* const f = _wfopen(utf8_to_utf16(buffer, filename), L"ab");
     #endif
     if(!f) {
         Error err;
@@ -1432,7 +1447,8 @@ bool copy(const Containers::StringView from, const Containers::StringView to) {
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const in = std::fopen(Containers::String::nullTerminatedView(from).data(), "rb");
     #else
-    std::FILE* const in = _wfopen(Utility::Unicode::widen(from).data(), L"rb");
+    ScratchBuffer<wchar_t> pathBuffer;
+    std::FILE* const in = _wfopen(utf8_to_utf16(pathBuffer, from), L"rb");
     #endif
     if(!in) {
         Error err;
@@ -1456,7 +1472,7 @@ bool copy(const Containers::StringView from, const Containers::StringView to) {
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const out = std::fopen(Containers::String::nullTerminatedView(to).data(), "wb");
     #else
-    std::FILE* const out = _wfopen(Utility::Unicode::widen(to).data(), L"wb");
+    std::FILE* const out = _wfopen(utf8_to_utf16(pathBuffer, to), L"wb");
     #endif
     if(!out) {
         Error err;
@@ -1578,7 +1594,8 @@ Containers::Optional<Containers::Array<char, MapDeleter>> map(const Containers::
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
     /* Open the file for writing. Create if it doesn't exist, truncate it if it
        does. */
-    HANDLE hFile = CreateFileW(Utility::Unicode::widen(filename).data(),
+    ScratchBuffer<wchar_t> buffer;
+    HANDLE hFile = CreateFileW(utf8_to_utf16(buffer, filename),
         GENERIC_READ|GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if(hFile == INVALID_HANDLE_VALUE) {
         Error err;
@@ -1675,7 +1692,8 @@ Containers::Optional<Containers::Array<const char, MapDeleter>> mapRead(const Co
     return Containers::Array<const char, MapDeleter>{data, size, MapDeleter{fd}};
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
     /* Open the file for reading */
-    HANDLE hFile = CreateFileW(Utility::Unicode::widen(filename).data(),
+    ScratchBuffer<wchar_t> buffer;
+    HANDLE hFile = CreateFileW(utf8_to_utf16(buffer, filename),
         GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if(hFile == INVALID_HANDLE_VALUE) {
         Error err;
@@ -1780,7 +1798,8 @@ Containers::Optional<Containers::Array<char, MapDeleter>> mapWrite(const Contain
     return Containers::Array<char, MapDeleter>{data, size, MapDeleter{fd}};
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)    /* Open the file for writing. Create if it doesn't exist, truncate it if it
        does. */
-    HANDLE hFile = CreateFileW(Utility::Unicode::widen(filename).data(),
+    ScratchBuffer<wchar_t> buffer;
+    HANDLE hFile = CreateFileW(utf8_to_utf16(buffer, filename),
         GENERIC_READ|GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, 0, nullptr);
     if(hFile == INVALID_HANDLE_VALUE) {
         Error err;
