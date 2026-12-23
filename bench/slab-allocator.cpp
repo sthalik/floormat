@@ -996,6 +996,45 @@ void Slab_RandomArrayReplacement(benchmark::State& state)
     state.SetItemsProcessed(state.iterations() * num_replacements_per_iteration);
 }
 
+// Each array's first 4 bytes hold its size, since any thread can free it.
+template<typename Resource, u32 N>
+void Slab_ContendedRandomArrayReplacement(benchmark::State& state)
+{
+    static_assert(std::has_single_bit(N));
+    constexpr u32 num_sizes = 1024;
+    static Resource r;
+    static void* slots[N];
+    std::mt19937_64 rng{0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1)};
+    Array<u32> sizes = mapped_array<u32>(num_sizes);
+    for (u32& size : sizes)
+        size = random_array_extent_bytes(rng);
+    const auto allocate = [&] [[fm_always_inline]] (u32 bytes) -> void* {
+        void* const p = allocate_array(r, bytes);
+        *static_cast<u32*>(p) = bytes;
+        return p;
+    };
+    const auto deallocate = [&] [[fm_always_inline]] (void* p) {
+        deallocate_array(r, p, *static_cast<u32*>(p));
+    };
+    if (state.thread_index() == 0)
+        for (u32 i = 0; i < N; i++)
+            slots[i] = allocate(sizes[i % num_sizes]);
+    u32 i = 0;
+    u64 xorshift_state = 0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1);
+    for (auto _ : state)
+    {
+        xorshift_state ^= xorshift_state << 13;
+        xorshift_state ^= xorshift_state >> 7;
+        xorshift_state ^= xorshift_state << 17;
+        void* const p = allocate(sizes[i++ % num_sizes]);
+        deallocate(atomic_exchange(&slots[xorshift_state & (N - 1)], p, memory_order::acq_rel));
+    }
+    if (state.thread_index() == 0)
+        for (void* p : slots)
+            deallocate(p);
+    state.SetItemsProcessed(state.iterations());
+}
+
 // Each allocation fits neither a listed freed array nor a free extent, so allocate_extent() first coalesces
 // the array of the other size, freed just before.
 template<typename Resource>
@@ -1264,6 +1303,8 @@ void register_contended_cases(const std::string& name)
                  &Slab_ContendedAllocateThenDeallocate<Resource, 64, 16384>),
              benchmark::RegisterBenchmark("Slab_ContendedRandomReplacement/" + name + "/n:1024/buffer_bytes:16384",
                                           &Slab_ContendedRandomReplacement<Resource, 1024, 16384>),
+             benchmark::RegisterBenchmark("Slab_ContendedRandomArrayReplacement/" + name + "/n:256",
+                                          &Slab_ContendedRandomArrayReplacement<Resource, 256>),
          })
     {
         b->UseRealTime();
