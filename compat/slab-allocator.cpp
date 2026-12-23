@@ -991,8 +991,8 @@ void choose_current_slab(pool<thread_model::multi_threaded>& pool, owned_slab_st
         s.arena_base + (usize)static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset * 16;
 }
 
-// Returns a buffer from the calling thread's slabs of pool, and puts up to bin.capacity / 2 other free buffers of
-// the same slab in bin, which is empty.
+// Returns a buffer from the calling thread's slabs of pool, and puts up to (bin.capacity + 1) / 2 other buffers
+// of the same slab in bin, which is empty.
 template<u32 NumWords>
 char* allocate_buffers_from_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin)
 {
@@ -1003,7 +1003,7 @@ char* allocate_buffers_from_owned_slabs(pool<thread_model::multi_threaded>& pool
     auto& r = *static_cast<slab_ownership_record<NumWords>*>(o.current_slab_record);
     auto& f = r.free_bitmap;
     fm_debug3_assert(has_free_buffer(f) && bin.num_buffers == 0);
-    const u32 buffer_bytes = pool.P.buffer_bytes, n = bin.capacity / 2;
+    const u32 buffer_bytes = pool.P.buffer_bytes, n = (bin.capacity + 1) / 2;
     // The bin is popped from its end, so buffers go in from index n down to go out in address order.
     u32 j = n + 1;
     do
@@ -1187,7 +1187,7 @@ void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool,
         {
             if (bin->num_buffers == bin->capacity)
             {
-                const u32 num_freed = bin->capacity / 2;
+                const u32 num_freed = (bin->capacity + 1) / 2;
                 free_first_buffers_of_thread_cache_bin<N>(pool, *bin, num_freed);
                 for (u32 i = num_freed; i < bin->capacity; i++)
                     bin->buffers[i - num_freed] = bin->buffers[i];
