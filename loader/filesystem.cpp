@@ -5,8 +5,8 @@
 #include <cr/Optional.h>
 #include <cr/String.h>
 #ifdef _WIN32
-#include <cr/Array.h>
-#include <cr/Unicode.h>
+#include "compat/scratch-buffer.inl"
+#include "compat/utf8-to-utf16.hpp"
 #include <direct.h>
 #else
 #include <unistd.h>
@@ -14,15 +14,12 @@
 
 namespace floormat::detail::loader {
 
-#ifdef _WIN32
-namespace Unicode = Corrade::Utility::Unicode;
-#endif
-
 bool loader_impl::chdir(StringView pathname)
 {
     fm_assert(pathname.flags() & StringViewFlag::NullTerminated);
 #ifdef _WIN32
-    const int ret = ::_wchdir(Unicode::widen(pathname).data());
+    floormat::ScratchBuffer<wchar_t> buffer;
+    const int ret = ::_wchdir(utf8_to_utf16(buffer, pathname));
 #else
     const int ret = ::chdir(pathname.data());
 #endif
