@@ -5,12 +5,13 @@ namespace floormat {
 
 using detail::loader::loader_impl;
 
-loader_& loader = [] -> loader_&
+loader_& loader_::get_loader()
 {
     static loader_impl loader_singleton{};
     return loader_singleton;
-}();
+}
 
+loader_& loader = loader_::get_loader();
 loader_::loader_() = default;
 loader_::~loader_() noexcept = default;
 
@@ -33,7 +34,8 @@ StringView loader_::strip_prefix(StringView name)
 
 bool loader_::maybe_init_system()
 {
-    return detail::loader::system_init(static_cast<loader_impl&>(loader));
+    auto& loader = static_cast<loader_impl&>(loader_::get_loader());
+    return detail::loader::system_init(loader);
 }
 
 } // namespace floormat
