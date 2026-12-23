@@ -4,8 +4,8 @@
 #include "compat/array-size.hpp"
 #include "compat/exception.hpp"
 #include "compat/strerror.hpp"
+#include "compat/path.hpp"
 #include <cstring>
-#include <cr/Path.h>
 #include <mg/ImageData.h>
 
 namespace floormat::detail::loader {

@@ -19,6 +19,7 @@
 #include "compat/assert.hpp"
 #include "compat/cmp.hpp"
 #include "compat/debug.hpp"
+#include "compat/path.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -27,7 +28,6 @@
 #include <utility>
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <cr/Pointer.h>
 #include <cr/String.h>
 #include <mg/Functions.h>

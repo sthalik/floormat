@@ -5,13 +5,13 @@
 #include "loader/loader.hpp"
 #include "compat/debug.hpp"
 #include "compat/format.inl"
+#include "compat/path.hpp"
 #include "compat/sysexits.hpp"
 #include <cstdio>
 #include <ctime>
 #include <cr/String.h>
 #include <cr/Array.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 
 namespace floormat {
 

@@ -2,6 +2,7 @@
 #include "alloc-trace-replay.hpp"
 #include "compat/slab-allocator.inl"
 #include "compat/assert.hpp"
+#include "compat/path.hpp"
 #include "compat/borrowed-ptr.inl"
 #include "compat/format.inl"
 #include "src/world.hpp"
@@ -32,7 +33,6 @@
 #include <cr/Array.h>
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <cr/String.h>
 #include <cr/StringView.h>
 #include <benchmark/benchmark.h>

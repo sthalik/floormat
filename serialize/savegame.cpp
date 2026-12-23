@@ -9,6 +9,7 @@
 #include "compat/hash-table-load-factor.hpp"
 #include "compat/crc64.hpp"
 #include "compat/stl/algorithm/sort.hpp"
+#include "compat/path.hpp"
 #include "compat/nanosecond.inl"
 
 #include "src/ground-atlas.hpp"
@@ -35,7 +36,6 @@
 #include <cstdio>
 #include <vector>
 #include <cr/Algorithms.h>
-#include <cr/Path.h>
 #include <gtl/phmap.hpp>
 
 // ReSharper disable CppDFAUnreachableCode

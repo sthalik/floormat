@@ -2,6 +2,7 @@
 #include "compat/debug.hpp"
 #include "compat/sysexits.hpp"
 #include "compat/fix-argv0.hpp"
+#include "compat/path.hpp"
 #include "loader/loader.hpp"
 #include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
@@ -9,7 +10,6 @@
 #include <cr/GrowableArray.h>
 #include <cr/Pair.h>
 #include <cr/Arguments.h>
-#include <cr/Path.h>
 #include <cr/DebugStl.h>
 #include <mg/Functions.h>
 #include <opencv2/core/mat.hpp>

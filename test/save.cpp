@@ -19,6 +19,7 @@
 #include "compat/crc64.hpp"
 #include "compat/exception.inl"
 #include "compat/nanosecond.inl"
+#include "compat/path.hpp"
 #include "compat/zip.hpp"
 #include "serialize/binary-serializer.hpp"
 #include "src/point.inl"
@@ -28,13 +29,10 @@
 #include <cr/GrowableArray.h>
 #include <cstdio>
 #include <cstring>
-#include <cr/Path.h>
 #include <mg/Color.h>
 #include <mg/Functions.h>
 
 namespace floormat {
-
-namespace Path = Corrade::Utility::Path;
 
 chunk& Test::make_test_chunk(world& w, chunk_coords_ ch)
 {

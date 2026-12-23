@@ -10,7 +10,6 @@
 #include "loader/loader.hpp"
 #include "loader/ground-cell.hpp"
 #include <cr/GrowableArray.h>
-#include <cr/Path.h>
 
 namespace floormat {
 

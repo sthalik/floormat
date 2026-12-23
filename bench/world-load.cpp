@@ -1,9 +1,9 @@
 #include "src/world.hpp"
+#include "compat/path.hpp"
 #include "compat/format.inl"
 #include "loader/loader.hpp"
 #include "loader/policy.hpp"
 #include <cr/GrowableArray.h>
-#include <cr/Path.h>
 #include <cr/String.h>
 #include <benchmark/benchmark.h>
 

@@ -6,6 +6,7 @@
 #include "serialize/tile.hpp"
 #include "compat/assert.hpp"
 #include "compat/exception.inl"
+#include "compat/path.hpp"
 #include "src/global-coords.hpp"
 #include "src/ground-atlas.hpp"
 #include "src/world.hpp"
@@ -14,7 +15,6 @@
 #include "loader/wall-cell.hpp"
 #include "compat/slab-allocator.inl"
 #include <cr/StringView.h>
-#include <cr/Path.h>
 #include <nlohmann/json.hpp>
 
 namespace floormat {

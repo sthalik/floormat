@@ -1,8 +1,8 @@
 #include "impl.hpp"
 #include "compat/assert.hpp"
 #include "compat/debug.hpp"
+#include "compat/path.hpp"
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <cr/String.h>
 #ifdef _WIN32
 #include <cr/Array.h>

@@ -8,6 +8,7 @@
 #include "compat/game-mode.hpp"
 #include "compat/sysexits.hpp"
 #include "compat/split-string.hpp"
+#include "compat/path.hpp"
 #include "src/anim-atlas.hpp"
 #include "src/critter.hpp"
 #include "src/sprite-atlas.hpp"
@@ -17,7 +18,6 @@
 #include "loader/loader.hpp"
 #include <cr/StringIterable.h>
 #include <cr/Arguments.h>
-#include <cr/Path.h>
 #include <cr/GrowableArray.h>
 
 namespace floormat {

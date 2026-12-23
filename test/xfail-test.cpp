@@ -1,6 +1,7 @@
 #include "xfail-test.hpp"
 #include "compat/assert.hpp"
 #include "compat/defs.hpp"
+#include "compat/path.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,7 +17,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <cr/String.h>
 #ifdef __APPLE__
 #include <mach/mach.h>

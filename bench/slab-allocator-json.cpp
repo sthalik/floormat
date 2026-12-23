@@ -2,6 +2,7 @@
 #include "compat/slab-allocator-std.hpp"
 #include "compat/never-destroyed.hpp"
 #include "compat/assert.hpp"
+#include "compat/path.hpp"
 #include "serialize/json-fwd.hpp"
 #include <cstdlib>
 #include <map>
@@ -12,7 +13,6 @@
 #include <cr/Array.h>
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <cr/String.h>
 #include <cr/StringView.h>
 #include <nlohmann/json.hpp>
