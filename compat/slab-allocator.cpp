@@ -1239,9 +1239,11 @@ void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool)
     thread_cache_lock.unlock();
 }
 
-char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
+[[fm_noinline]]
+char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin) noexcept
 {
-    thread_cache_bin* const bin = find_or_create_thread_cache_bin(pool);
+    if (!bin) [[unlikely]]
+        bin = find_or_create_thread_cache_bin(pool);
     const pool_constants& P = pool.P;
     return call_with_num_bitmap_words(P.num_bitmap_words_per_slab, [&](auto num_words) {
         constexpr u32 N = decltype(num_words)::value;
@@ -1257,9 +1259,12 @@ char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept
     });
 }
 
-void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept
+[[fm_noinline]]
+void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p,
+                                       thread_cache_bin* bin) noexcept
 {
-    thread_cache_bin* const bin = find_or_create_thread_cache_bin(pool);
+    if (!bin) [[unlikely]]
+        bin = find_or_create_thread_cache_bin(pool);
     call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
         constexpr u32 N = decltype(num_words)::value;
         if (!bin || !bin->capacity)

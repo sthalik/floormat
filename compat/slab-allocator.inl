@@ -871,7 +871,9 @@ memory_resource<Tag, Tunables>::find_thread_cache_bin(pool_type& pool) noexcept
 {
     const detail::thread_cache& cache = detail::current_thread_cache;
     const u32 key = atomic_load(&pool.s.thread_cache_key, memory_order::relaxed);
-    detail::thread_cache_bin* const bin = key < cache.num_bins ? cache.bins[key] : nullptr;
+    detail::thread_cache_bin* bin = nullptr;
+    if (key < cache.num_bins) [[likely]]
+        bin = cache.bins[key];
     fm_debug3_assert(!bin || bin->pool == &pool);
     return bin;
 }
@@ -885,7 +887,7 @@ memory_resource<Tag, Tunables>::allocate_buffer_with_thread_cache(pool_type& poo
     if (bin && bin->num_buffers) [[likely]]
         p = static_cast<char*>(bin->buffers[--bin->num_buffers]);
     else
-        p = detail::refill_thread_cache_bin(pool);
+        p = detail::refill_thread_cache_bin(pool, bin);
     detail::unpoison_memory_region(p, bytes);
     return p;
 }
@@ -901,7 +903,7 @@ memory_resource<Tag, Tunables>::deallocate_buffer_with_thread_cache(pool_type& p
         bin->buffers[bin->num_buffers++] = p;
     }
     else
-        detail::push_to_thread_cache_bin_slowpath(pool, p);
+        detail::push_to_thread_cache_bin_slowpath(pool, p, bin);
 }
 
 template<typename Tag, tunables Tunables>

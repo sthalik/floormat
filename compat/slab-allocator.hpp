@@ -445,12 +445,13 @@ extern constinit thread_local thread_cache current_thread_cache;
 // Returns the calling thread's bin for pool, which it creates empty when missing, or nullptr when
 // thread_cache::is_shutting_down is set.
 thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept;
-// Returns a buffer from the calling thread's slabs, after filling up to half of its empty bin from the same slab.
-// No slab is taken from the pool only to fill the bin.
-char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool) noexcept;
-// Puts p in the calling thread's bin for pool, first freeing the older half of a full bin. Frees p when the
-// thread caches no buffers of pool. Each freed buffer goes to its slab, whichever thread owns it.
-void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p) noexcept;
+// Returns a buffer from the calling thread's slabs, after filling up to half of bin, rounded up, from its slab.
+// bin is the thread's empty bin for pool, or null when it has none. No slab is taken only to fill the bin.
+char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin) noexcept;
+// Puts p in bin, which may be null as above, or frees p when the thread caches no buffers of pool.
+// A full bin first frees its older half, rounded up. Each buffer goes to its slab, whichever thread owns it.
+void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p,
+                                       thread_cache_bin* bin) noexcept;
 // Frees the buffers in bin, the calling thread's bin for pool, into their slabs.
 void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 // Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
