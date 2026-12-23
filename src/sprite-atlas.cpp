@@ -8,11 +8,11 @@
 #include "compat/gl-error.hpp"
 #include "compat/limits.hpp"
 #include "compat/saturate-cast.hpp"
+#include "compat/path.hpp"
 #include <cstring>
 #include <cstdio>
 #include <bit>
 #include <cr/GrowableArray.h>
-#include <cr/Path.h>
 #include <cr/StringView.h>
 #include <cr/StructuredBindings.h>
 #include <mg/BatchFunctions.h>

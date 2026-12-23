@@ -5,6 +5,7 @@
 #include "compat/format.hpp"
 #include "compat/debug.hpp"
 #include "compat/enumerate.hpp"
+#include "compat/path.hpp"
 #include "src/tile-constants.hpp"
 #include "src/wall-atlas.hpp"
 #include "serialize/wall-atlas.hpp"
@@ -17,7 +18,6 @@
 #include <cr/StringView.h>
 #include <cr/String.h>
 #include <cr/StringIterable.h>
-#include <cr/Path.h>
 #include <cr/DebugStl.h>
 #include <cr/Arguments.h>
 #include <mg/Functions.h>

@@ -2,6 +2,7 @@
 #include "vobj-cell.hpp"
 #include "compat/exception.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/path.hpp"
 #include "src/anim-atlas.hpp"
 #include "src/anim.hpp"
 #include "serialize/json-helper.hpp"
@@ -10,7 +11,6 @@
 #include <cr/ArrayViewStl.h>
 #include <cr/GrowableArray.h>
 #include <cr/StridedArrayView.h>
-#include <cr/Path.h>
 #include <mg/ImageData.h>
 #include <mg/ImageView.h>
 

@@ -12,12 +12,12 @@
 #include "compat/array-size.hpp"
 #include "compat/zip.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/path.hpp"
 #include "compat/slab-allocator.inl"
 #include <cr/Algorithms.h>
 #include <cr/GrowableArray.h>
 #include <cr/StridedArrayView.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <mg/ImageData.h>
 #include <mg/ImageView.h>
 #include <mg/PixelFormat.h>

@@ -1,7 +1,7 @@
 #include "atlas.hpp"
 #include "src/anim.hpp"
 #include "jxl-encoder/encode-jxl.hpp"
-#include <cr/Path.h>
+#include "compat/path.hpp"
 #include "compat/assert.hpp" // must go below opencv headers
 
 namespace floormat::Serialize {
