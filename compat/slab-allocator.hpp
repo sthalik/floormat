@@ -246,6 +246,8 @@ struct slab_ownership_record
     // The slab's free buffers while a thread owns it or it has no_owner. The pool's free bitmap shows it full then.
     slab_free_bitmap<NumWords> free_bitmap;
     alignas(hardware_destructive_interference_size) u32 owner;
+    // Copied from the pool's slab_free_bitmap, since deallocations read owner's cache line anyway.
+    u32 first_buffer_offset;
     remote_deallocation_bitmap<NumWords> remote_deallocations;
 };
 

@@ -270,7 +270,10 @@ void give_back_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 sla
     if (s.kept_empty_slab == slab)
         s.kept_empty_slab = (u32)-1;
     if constexpr (ThreadModel == thread_model::multi_threaded)
+    {
+        ownership_records<NumWords>(s)[slab].first_buffer_offset = (u32)-1;
         s.needs_decommit_check = 1;
+    }
     else
     {
         if (s.slab_of_last_deallocation == slab)
@@ -360,6 +363,7 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
             atomic_store(&construct_at(ownership_records<NumWords>(s) + k)->owner, owned_by_pool,
                          memory_order::relaxed);
         }
+        ownership_records<NumWords>(s)[k].first_buffer_offset = first;
     }
     else if (all_slab_indexes_in_use)
         s.num_slabs_created = k + 1;
@@ -406,7 +410,7 @@ template<u32 NumWords>
     const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
     // first_buffer_offset changes only while the slab holds no allocated buffer, so the pool's lock isn't needed.
     const u32 first_buffer_offset =
-        static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset;
+        static_cast<const slab_ownership_record<NumWords>*>(s.ownership_records)[k].first_buffer_offset;
     const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
     fm_assert(offset_in_slab < (k ? P.slab_bytes : P.first_slab_bytes));
     const u32 i = (u32)((offset_in_slab * P.buffer_index_multiplier) >> 32);
@@ -471,7 +475,7 @@ template<u32 NumWords>
 }
 
 
-// Copies all but first_buffer_offset, which deallocations read without the pool's lock.
+// Copies all but first_buffer_offset, which is never set in an ownership record's bitmap.
 template<u32 NumWords>
 void copy_free_buffers(slab_free_bitmap<NumWords>& dest, const slab_free_bitmap<NumWords>& src)
 {
@@ -651,9 +655,9 @@ void set_slab_of_last_deallocation(pool<thread_model::multi_threaded>& pool, own
 {
     if (pool.P.is_slab_of_last_deallocation_cached)
     {
-        const auto* const F = static_cast<const slab_free_bitmap<NumWords>*>(pool.s.free_bitmaps);
-        o.record_of_last_deallocation = &ownership_records<NumWords>(pool.s)[slab];
-        o.first_buffer_address_of_last_deallocation = pool.s.arena_base + (usize)F[slab].first_buffer_offset * 16;
+        auto& r = ownership_records<NumWords>(pool.s)[slab];
+        o.record_of_last_deallocation = &r;
+        o.first_buffer_address_of_last_deallocation = pool.s.arena_base + (usize)r.first_buffer_offset * 16;
         o.slab_of_last_deallocation = slab;
         o.slab_bytes_of_last_deallocation = slab ? pool.P.slab_bytes : pool.P.first_slab_bytes;
     }
@@ -905,13 +909,11 @@ template<u32 NumWords>
 {
     const u32 id = current_thread_cache.slab_owner_id;
     auto* const R = ownership_records<NumWords>(pool.s);
-    const auto* const F = static_cast<const slab_free_bitmap<NumWords>*>(pool.s.free_bitmaps);
     buffer_slab_and_index found[max_thread_cache_buffers];
     for (u32 j = 0; j < n; j++)
     {
         const u32 k = found[j].slab = find_buffer_slab(pool.s, bin.buffers[j]);
         __builtin_prefetch(&R[k].owner, 1);
-        __builtin_prefetch(&F[k].first_buffer_offset);
     }
     for (u32 j = 0; j < n; j++)
     {
@@ -1038,7 +1040,6 @@ template<u32 NumWords>
         if constexpr (NumWords > 1)
             __builtin_prefetch(&f.words[(u32)std::countr_zero(f.summary)], 1);
         __builtin_prefetch(&R[k].owner, 1);
-        __builtin_prefetch(&static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset);
         if (const u32 next = R[k].next_owned_slab; next != (u32)-1)
             __builtin_prefetch(&R[next], 1);
     }
@@ -1068,8 +1069,7 @@ void choose_current_slab(pool<thread_model::multi_threaded>& pool, owned_slab_st
     }
     o.current_slab = k;
     o.current_slab_record = &R[k];
-    o.first_buffer_address_of_current_slab =
-        s.arena_base + (usize)static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset * 16;
+    o.first_buffer_address_of_current_slab = s.arena_base + (usize)R[k].first_buffer_offset * 16;
 }
 
 // Returns a buffer from the calling thread's slabs of pool, and puts up to (bin.capacity + 1) / 2 other buffers
