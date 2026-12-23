@@ -101,6 +101,7 @@ void test_saturate_cast();
 void test_save();
 void test_saves();
 void test_scenery();
+void test_scratch_buffer();
 void test_search_result_threads();
 void test_sequence_traits();
 void test_shader();
