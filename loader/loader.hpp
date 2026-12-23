@@ -82,6 +82,7 @@ struct loader_
     fm_DISABLE_MOVE(loader_);
 
     static bool maybe_init_system();
+    static loader_& get_loader();
 
     static constexpr auto INVALID = "<invalid>"_s;
     static constexpr auto ANIM_PATH = "art/anim/"_s;
