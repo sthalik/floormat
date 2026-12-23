@@ -613,6 +613,44 @@ void test_full_slab_claimed_by_deallocating_thread()
     fm_assert((r.num_allocated_buffers<64, 8>() == 0));
 }
 
+void test_slab_claimed_during_remote_deallocation()
+{
+    using R = thread_owned_slab_resource;
+    constexpr auto P = R::pool_constants<64, 8>;
+    constexpr u32 n = P.num_buffers_in_first_slab, freed_index = n / 3, remotely_freed_index = n / 2;
+    using record = slab::detail::slab_ownership_record<P.num_bitmap_words_per_slab>;
+    R r;
+    Array<char*> buffers{NoInit, n};
+    for (char*& p : buffers)
+        p = static_cast<char*>(r.allocate<64, 8>());
+    fm_assert(load_slab_owner(r, 0) == slab::detail::no_owner);
+    // Does what another thread's deallocate() does before it loads the owner word.
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.pool_state<64, 8>());
+    record& slab0 = static_cast<record*>(s.ownership_records)[0];
+    constexpr u32 w = remotely_freed_index / 64;
+    atomic_fetch_or(&slab0.remote_deallocations.words[w], u64{1} << (remotely_freed_index % 64));
+    atomic_fetch_or(&slab0.remote_deallocations.summary, u64{1} << w);
+    s.num_allocated_buffers--;
+#ifndef FM_NO_DEBUG3
+    auto* const pool = slab::detail::current_thread_cache.bins[s.thread_cache_key]->pool;
+    slab::detail::remove_allocated_buffer(buffers[remotely_freed_index],
+                                          {.owner = pool, .bytes = 0, .alignment_shift = 0});
+#endif
+
+    r.deallocate<64, 8>(buffers[freed_index]);
+    fm_assert((r.num_allocated_buffers<64, 8>() == n - 2));
+    const u32 id = load_calling_thread_owner_id();
+    fm_assert(load_slab_owner(r, 0) == id);
+    u32 owner = id;
+    fm_assert(atomic_compare_exchange(&slab0.owner, owner, id | has_remote_deallocations_bit));
+    fm_assert(r.allocate<64, 8>() == buffers[freed_index]);
+    fm_assert(r.allocate<64, 8>() == buffers[remotely_freed_index]);
+    fm_assert(load_slab_owner(r, 0) == slab::detail::no_owner);
+    for (char* p : buffers)
+        r.deallocate<64, 8>(p);
+    fm_assert((r.num_allocated_buffers<64, 8>() == 0));
+}
+
 void test_remote_deallocations_delayed_until_cached_buffers_freed()
 {
     using R = thread_owned_slab_resource;
@@ -2398,6 +2436,7 @@ void Test::test_slab_allocator_threads()
     test_multi_threaded<slab::memory_resource<void, with_8_kib_slabs(multi_threaded, true)>>();
     test_remote_deallocation_collected_when_slab_runs_out();
     test_full_slab_claimed_by_deallocating_thread();
+    test_slab_claimed_during_remote_deallocation();
     test_remote_deallocations_delayed_until_cached_buffers_freed();
     // The freeing thread frees into the owner's current slab, racing the owner giving it up once full.
     test_one_allocating_thread<with_8_kib_slabs(multi_threaded, true), 1, 13>();

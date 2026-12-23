@@ -780,7 +780,8 @@ void deallocate_buffer_in_slab(pool<thread_model::multi_threaded>& pool, thread_
         {
             if (atomic_compare_exchange(&R[slab].owner, owner, id, memory_order::acq_rel))
             {
-                collect_remote_deallocations<NumWords>(R[slab].remote_deallocations, R[slab].free_bitmap);
+                // Threads whose remote deallocations aren't collected yet still have to flag the slab, and this thread
+                // collects them then.
                 add_to_owned_slab_list(R, bin->owned_slabs, slab);
                 if (deallocate_buffer_in_owned_slab<NumWords>(pool, bin->owned_slabs, slab, i))
                     set_slab_of_last_deallocation<NumWords>(pool, bin->owned_slabs, slab);
