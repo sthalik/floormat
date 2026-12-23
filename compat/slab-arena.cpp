@@ -2069,8 +2069,12 @@ void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, [[maybe_unused]
     const u32 bump_offset = atomic_load(&a.bump_offset, memory_order::relaxed);
     fm_assert(first <= bump_offset && bytes <= (usize)(bump_offset - first) * 16);
     if constexpr (ThreadModel == thread_model::multi_threaded)
+    {
+        // The next thread to take the lock waits until the header written there reaches the cache.
+        __builtin_prefetch(a.base + (usize)first * 16, 1);
         if (!try_lock_arena(a))
             return push_pending_extent<DecommitPolicy>(a, first, bytes, slab, array_bytes);
+    }
     const u32 entry = load_pagemap_entry(a, first_unit_starting_in_extent(first));
     assert_extent_allocated(a, first, entry, slab, array_bytes);
     deallocate_extent_under_lock<DecommitPolicy>(a, first, bytes, slab == arena::array_extent_marker);
