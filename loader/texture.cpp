@@ -5,7 +5,10 @@
 #include "compat/exception.hpp"
 #include "compat/strerror.hpp"
 #include "compat/path.hpp"
+#include "compat/scratch-buffer.inl"
+#include <cerrno>
 #include <cstring>
+#include <cr/ScopeGuard.h>
 #include <mg/ImageData.h>
 
 namespace floormat::detail::loader {
@@ -29,6 +32,8 @@ Trade::ImageData2D loader_impl::texture(StringView prefix, StringView filename_)
     char buf[fm_FILENAME_MAX];
     const auto path_no_ext = make_atlas_path(buf, prefix, filename_);
     const auto len = path_no_ext.size();
+    floormat::ScratchBuffer<char> buffer;
+    int error = ENOENT;
 
     for (auto extension : { ".jxl"_s, ".tga"_s, ".png"_s, })
     {
@@ -38,8 +43,14 @@ Trade::ImageData2D loader_impl::texture(StringView prefix, StringView filename_)
         auto path = StringView{buf, len + extension.size(), StringViewFlag::NullTerminated};
         fm_debug_assert(path.size() < array_size(buf));
         auto& importer = extension == ".tga"_s ? tga_importer : extension == ".jxl"_s ? jxl_importer : image_importer;
-        if (Path::exists(path) && importer->openFile(path))
+        if (!Path::read(buffer, path))
         {
+            if (errno != ENOENT)
+                error = errno;
+        }
+        else if (importer->openMemory(ArrayView<const void>{buffer.data(), buffer.size()}))
+        {
+            ScopeGuard _{&*importer, [](Trade::AbstractImporter* x) { x->close(); }};
             fm_soft_assert(importer->image2DCount() == 1);
             auto img = importer->image2D(0);
             if (!img)
@@ -52,7 +63,8 @@ Trade::ImageData2D loader_impl::texture(StringView prefix, StringView filename_)
     const auto path = Path::currentDirectory();
     buf[len] = '\0';
     char errbuf[128];
-    fm_throw("can't open image '{}' (cwd '{}'): {}", buf, path ? StringView{*path} : "(null)"_s, get_error_string(errbuf));
+    fm_throw("can't open image '{}' (cwd '{}'): {}",
+             buf, path ? StringView{*path} : "(null)"_s, get_error_string(errbuf, error));
 }
 
 } // namespace floormat::detail::loader

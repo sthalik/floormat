@@ -3,6 +3,8 @@
 #include <cr/Containers.h>
 #include <cr/EnumSet.h>
 
+namespace floormat { template<typename T> class ScratchBuffer; }
+
 namespace floormat::Path::Implementation {
 
 template<typename T> concept CString =
@@ -69,6 +71,9 @@ Optional<size_t> size(StringView filename);
 Optional<int64_t> lastModification(StringView filename);
 
 Optional<Array<char>> read(StringView filename);
+// Overwrites buffer with the file's bytes. When it fails, it sets errno
+// and, unlike the other functions here, prints nothing.
+bool read(ScratchBuffer<char>& buffer, StringView filename);
 Optional<String> readString(StringView filename);
 bool write(StringView filename, ArrayView<const void> data);
 bool append(StringView filename, ArrayView<const void> data);
