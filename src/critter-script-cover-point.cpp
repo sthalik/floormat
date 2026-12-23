@@ -249,9 +249,8 @@ void visibility_tests::build_runs(const square_box& body, int max_shift, Vector2
     n = 0;
     for (const auto& s : runs)
     {
-        // Runs that only touch merge too when a corner at the touch is nearer than the body: a
-        // ray at that slope touches its pixel square at least a pixel before the body's.
-        if (n && (s.lo < runs[n-1].hi || !(runs[n-1].hi < s.lo) && Math::min(runs[n-1].hi.d, s.lo.d) < body.d0))
+        // Runs that only touch merge too. A ray between them touches a pixel square nearer than the body.
+        if (n && !(runs[n-1].hi < s.lo))
             runs[n-1].hi = runs[n-1].hi < s.hi ? s.hi : runs[n-1].hi;
         else
             runs[n++] = s;
