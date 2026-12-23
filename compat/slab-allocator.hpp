@@ -385,7 +385,7 @@ constexpr u32 thread_cache_bin_capacity(u32 buffer_bytes)
     const u32 num_buffers_in_max_bytes = max_thread_cache_bytes / buffer_bytes;
     const u32 capacity =
         num_buffers_in_max_bytes < max_thread_cache_buffers ? num_buffers_in_max_bytes : max_thread_cache_buffers;
-    // A bin of one buffer would be refilled with none.
+    // A bin of one buffer would be flushed on each free after the first.
     return capacity >= 2 ? capacity : 0;
 }
 
