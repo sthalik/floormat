@@ -10,6 +10,7 @@
 #include "compat/crc64.hpp"
 #include "compat/stl/algorithm/sort.hpp"
 #include "compat/path.hpp"
+#include "compat/scratch-buffer.inl"
 #include "compat/nanosecond.inl"
 
 #include "src/ground-atlas.hpp"
@@ -92,7 +93,6 @@ struct buffer
     Array<char> data;
     usize size;
 
-    operator ArrayView<const char>() const { return {&data[0], size}; }
     bool empty() const { return size == 0; }
     buffer() : data{nullptr}, size{0} {}
     buffer(usize len) : data{NoInit, len}, size{len} {}
@@ -1362,47 +1362,30 @@ ok:
 
 class world world::deserialize(StringView filename, loader_policy asset_policy) noexcept(false)
 {
-    buffer buf;
-
-    fm_soft_assert(filename.flags() & StringViewFlag::NullTerminated);
+    ScratchBuffer<char> contents;
+    if (!Path::read(contents, filename))
     {
-        FILE_raii f{std::fopen(filename.data(), "rb")};
         char errbuf[128];
-        if (!f)
-            fm_throw("fopen(\"{}\", \"r\"): {}", filename, get_error_string(errbuf));
-        if (int ret = std::fseek(f, 0, SEEK_END); ret != 0)
-            fm_throw("fseek(SEEK_END): {}", get_error_string(errbuf));
-        usize len;
-        if (auto len_ = std::ftell(f); len_ >= 0)
-            len = (usize)len_;
-        else
-            fm_throw("ftell: {}", get_error_string(errbuf));
-        if (int ret = std::fseek(f, 0, SEEK_SET); ret != 0)
-            fm_throw("fseek(SEEK_SET): {}", get_error_string(errbuf));
-        auto buf_ = Array<char>(ValueInit, len+1);
-        if (auto ret = std::fread(&buf_[0], 1, len+1, f); ret != len)
-            fm_throw("fread short read: {}", get_error_string(errbuf));
-        if (len <= sizeof Hash::CRC64_INITIALIZER)
-            fm_throw("buffer too short, len {}", len);
-
-        buf.data = move(buf_);
-        buf.size = len;
+        fm_throw("can't read savegame '{}': {}", filename, get_error_string(errbuf));
     }
+    const auto buf = ArrayView<const char>{contents.data(), contents.size()};
+    if (buf.size() <= sizeof Hash::CRC64_INITIALIZER)
+        fm_throw("buffer too short, len {}", buf.size());
 
     class world w;
-    auto s = binary_reader<const char*>{buf.data.begin(), buf.data.begin() + buf.size};
+    auto s = binary_reader<const char*>{buf.begin(), buf.end()};
     auto proto = reader<false>::deserialize_header_1(s);
 
     if (proto >= 26) // checksum
     {
-        const auto* const cksum_pos = buf.data.data() + buf.size - sizeof(u64);
+        const auto* const cksum_pos = buf.end() - sizeof(u64);
         struct crc_buf {
             char buf[sizeof(u64)];
         } crc;
         Utility::copy(arrayView(cksum_pos, sizeof(u64)), crc.buf);
         auto old_state = maybe_byteswap(std::bit_cast<u64>(crc.buf));
         auto new_state = Hash::crc64_update(Hash::CRC64_INITIALIZER,
-                                            buf.data.data(), buf.size - sizeof old_state);
+                                            buf.data(), buf.size() - sizeof old_state);
         if (old_state != new_state)
             fm_throw("CRC64-ECMA checksum for savegame doesn't match"
                      ": 0x{:016x} vs 0x{:016x} for {}",

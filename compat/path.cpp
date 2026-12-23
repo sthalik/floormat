@@ -28,6 +28,7 @@
 
 #include "path.hpp"
 
+#include <cerrno>
 #include <cstdio> /* std::fopen(), FILE, std::remove(), std::rename() */
 #include <algorithm> /* std::sort() */
 
@@ -45,7 +46,6 @@
 
 /* Unix, Emscripten file & directory access */
 #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
-#include <cerrno>
 #include <cstdlib> /* std::getenv() */
 #include <cstring>
 #include <sys/stat.h>
@@ -88,6 +88,7 @@
 #include <cr/ScopeGuard.h>
 #include <cr/String.h>
 #include <cr/StringIterable.h>
+#include "scratch-buffer.inl"
 
 /* Not using CORRADE_TARGET_UNIX, because that is a superset */
 #if defined(__unix__) || defined(CORRADE_TARGET_EMSCRIPTEN) || defined(CORRADE_TARGET_WINDOWS)
@@ -106,7 +107,6 @@
 /* Unicode helpers for Windows */
 #ifdef CORRADE_TARGET_WINDOWS
 #include <cr/Unicode.h>
-#include "scratch-buffer.inl"
 #include "utf8-to-utf16.hpp"
 #endif
 
@@ -1335,6 +1335,66 @@ Containers::Optional<Containers::Array<char>> readInternal(const Containers::Str
 
 Containers::Optional<Containers::Array<char>> read(const Containers::StringView filename) {
     return readInternal(filename, 0);
+}
+
+namespace {
+
+/* Returns true when the whole file was read, otherwise sets errno */
+bool readInternal(ScratchBuffer<char>& buffer, std::FILE* const f) {
+    #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
+    if(isDirectory(fileno(f))) {
+        errno = EISDIR;
+        return false;
+    }
+    #endif
+
+    /* A ScratchBuffer doubles its capacity to grow and can't reach 4 GB, so
+       only sizes below 2 GB always fit */
+    constexpr std::size_t maxSize = 0x7fffffff;
+    /* Files that aren't seekable are read in chunks until a short read */
+    const Containers::Optional<std::size_t> fileSize = size(f);
+    const std::size_t chunkSize = fileSize ? *fileSize : 4096;
+
+    std::size_t count;
+    do {
+        const unsigned offset = buffer.size();
+        if(chunkSize > maxSize - offset) {
+            errno = EFBIG;
+            return false;
+        }
+        buffer.resize(NoInit, offset + unsigned(chunkSize));
+        count = std::fread(buffer.data() + offset, 1, chunkSize, f);
+        if(std::ferror(f))
+            return false;
+        buffer.resize(NoInit, offset + unsigned(count));
+    } while(!fileSize && count == chunkSize);
+
+    return true;
+}
+
+}
+
+bool read(ScratchBuffer<char>& buffer, const Containers::StringView filename) {
+    buffer.clear();
+
+    /* Special case for "Unicode" Windows support */
+    #ifndef CORRADE_TARGET_WINDOWS
+    std::FILE* const f = std::fopen(Containers::String::nullTerminatedView(filename).data(), "rb");
+    #else
+    ScratchBuffer<wchar_t> wideFilename;
+    std::FILE* const f = _wfopen(utf8_to_utf16(wideFilename, filename), L"rb");
+    #endif
+    if(!f)
+        return false;
+
+    const bool success = readInternal(buffer, f);
+    const int error = errno;
+    std::fclose(f);
+    if(!success) {
+        buffer.clear();
+        errno = error;
+    }
+    return success;
 }
 
 Containers::Optional<Containers::String> readString(const Containers::StringView filename) {
