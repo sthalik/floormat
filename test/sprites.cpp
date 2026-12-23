@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "compat/debug.hpp"
 #include "compat/lower-bound.hpp"
+#include "compat/path.hpp"
 #include "loader/loader.hpp"
 #include "src/sprite-atlas-impl.hpp"
 #include "src/sprite-atlas.hpp"
@@ -8,7 +9,6 @@
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
 #include <cr/String.h>
-#include <cr/Path.h>
 #include <mg/ImageData.h>
 #include <mg/ImageView.h>
 #include <compare>
@@ -99,14 +99,14 @@ void walk_impl(const String& dir, Array<String>& results,
         }
     }
 
-    auto entries = Utility::Path::list(dir, Utility::Path::ListFlag::SkipDotAndDotDot);
+    auto entries = Path::list(dir, Path::ListFlag::SkipDotAndDotDot);
     if (!entries)
         return;
 
     for (const auto& entry : *entries)
     {
-        String full = Utility::Path::join(dir, entry);
-        if (Utility::Path::isDirectory(full))
+        String full = Path::join(dir, entry);
+        if (Path::isDirectory(full))
             walk_impl(full, results, visited, depth + 1);
         else
             arrayAppend(results, InPlaceInit, move(full));

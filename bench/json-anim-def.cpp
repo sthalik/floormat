@@ -1,13 +1,13 @@
 #include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
 #include "compat/assert.hpp"
+#include "compat/path.hpp"
 #include "compat/slab-allocator.inl"
 #include <cstdio>
 #include <string>
 #include <type_traits>
 #include <cr/Array.h>
 #include <cr/Optional.h>
-#include <cr/Path.h>
 #include <cr/StridedArrayView.h>
 #include <cr/String.h>
 #include <cr/StringView.h>

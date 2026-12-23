@@ -1,11 +1,11 @@
 #include "jxl-encoder/encode-jxl.hpp"
 #include "loader/loader.hpp"
 #include "compat/fix-argv0.hpp"
+#include "compat/path.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cr/Path.h>
 #include <cr/String.h>
 #include <cr/StringView.h>
 #include <cr/StridedArrayView.h>

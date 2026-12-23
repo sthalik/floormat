@@ -40,6 +40,11 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSI
     endif()
 endif()
 
+# Not in path.cpp, where prelude.hpp has already included system headers.
+if(UNIX)
+    set_property(SOURCE ../compat/path.cpp APPEND PROPERTY COMPILE_DEFINITIONS _FILE_OFFSET_BITS=64)
+endif()
+
 #target_precompile_headers(${self} PUBLIC precomp.hpp)
 
 # Vendored musl C awaiting adaptation. Shrinks as the C-isms go; clang-cl reports

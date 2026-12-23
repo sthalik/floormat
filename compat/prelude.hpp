@@ -13,7 +13,6 @@
 #define ERR (::Corrade::Utility::Error{})
 
 namespace Corrade::Containers::Literals {}
-namespace Corrade::Utility::Path {}
 namespace Magnum::Math::Literals {}
 
 namespace floormat {
@@ -23,6 +22,7 @@ namespace floormat {
     using namespace ::Magnum::Math::Literals;
     using Debug [[maybe_unused]] = ::Corrade::Utility::Debug;
     using Error [[maybe_unused]] = ::Corrade::Utility::Error;
-    namespace Path = Corrade::Utility::Path; // NOLINT(misc-unused-alias-decls)
     constexpr inline InPlaceInitT InPlace = InPlaceInit;
 } // namespace floormat
+
+namespace floormat::Path {}
