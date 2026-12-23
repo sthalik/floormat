@@ -264,17 +264,10 @@ endif()
 
 set(CMAKE_INSTALL_MESSAGE NEVER)
 
-# -mavx for the VEX encoding: bitmask.cpp's SSSE3 intrinsics lose the two-operand
-# movdqa copies and run 12% faster (20 paired passes).
-# -mno-avx2 doesn't imply -mprefer-vector-width=128: without it AVX1 still
-# vectorizes float work and struct copies to 256 bits, adding 1.2% to .text and
-# making Cover_Aligned and Raycast up to 3% slower on an i5-7600. Copies widen
-# only because -mtune=generic replaces x86-64-v2's own tuning, which marks
-# unaligned 32-byte access slow. Integer arithmetic stays at 128 bits either way.
-# fm-userconfig-post below sets =256 on files where 128-bit copies are hot.
-# sse42, avx1 and avx2 exist to measure what each half costs. Nothing ships them.
+# x86-64-v2 without AVX, for Westmere and the later Pentiums, Celerons and Atoms that lack it.
+# avx128 pins 128-bit vectors because 256-bit AVX1 made Cover_Aligned and Raycast up to 3% slower on an i5-7600.
 if(CMAKE_SIZEOF_VOID_P GREATER 4)
-    set(FLOORMAT_SIMD "avx128" CACHE STRING "")
+    set(FLOORMAT_SIMD "sse42" CACHE STRING "")
     set(_cpu "-march=x86-64-v2")
 else()
     # Forced because avx1, avx128 and avx2 add AVX, which Westmere lacks.
