@@ -1044,6 +1044,9 @@ u32 take_uncoalesced_array_extent(arena& a, u32 bytes, u32 alignment, u32 array_
     const usize end = (usize)h.end * 16, first = round_up(start, alignment);
     if (is_fitting_extent(start, end, first, bytes))
     {
+        // The next allocation from the list reads the header there.
+        if (h.next != (u32)-1)
+            __builtin_prefetch(a.base + (usize)h.next * 16, 1);
         remove_first_uncoalesced_array_extent(a, parity, list, h.next);
         allocate_uncoalesced_array_extent(a, start, end, parity, first, array_bytes);
         return (u32)(first / 16);
