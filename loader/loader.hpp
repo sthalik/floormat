@@ -83,13 +83,13 @@ struct loader_
 
     static bool maybe_init_system();
 
-    static constexpr StringView INVALID = "<invalid>"_s;
-    static const StringView ANIM_PATH;
-    static const StringView SCENERY_PATH;
-    static const StringView TEMP_PATH;
-    static const StringView VOBJ_PATH;
-    static const StringView GROUND_TILESET_PATH;
-    static const StringView WALL_TILESET_PATH;
+    static constexpr auto INVALID = "<invalid>"_s;
+    static constexpr auto ANIM_PATH = "art/anim/"_s;
+    static constexpr auto SCENERY_PATH = "art/scenery/"_s;
+    static constexpr auto TEMP_PATH = "../../../"_s;
+    static constexpr auto VOBJ_PATH = "art/vobj/"_s;
+    static constexpr auto GROUND_TILESET_PATH = "art/ground/"_s;
+    static constexpr auto WALL_TILESET_PATH = "art/walls/"_s;
 
 protected:
     static anim_def deserialize_anim_def(StringView filename) noexcept(false);
