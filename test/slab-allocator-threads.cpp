@@ -1565,6 +1565,18 @@ void test_full_reservation_taking_extent_freed_while_arena_locked()
     r.deallocate_array<16>(p, bytes);
 }
 
+// Leaves the array's extent on the pending list, as a free during another thread's unlock can.
+template<typename R>
+void free_array_while_other_thread_unlocks_arena(R& r, void* p, u32 bytes)
+{
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    const u32 num_allocated = arena.num_allocated_array_extents;
+    atomic_store(&arena.is_locked, 1u, memory_order::relaxed);
+    r.template deallocate_array<16>(p, bytes);
+    atomic_store(&arena.is_locked, 0u, memory_order::relaxed);
+    fm_assert(arena.first_pending_extent != (u32)-1 && arena.num_allocated_array_extents == num_allocated);
+}
+
 void test_decommit_pass_started_by_extents_freed_while_recommitting()
 {
     constexpr u32 bytes = 1 << 20;
@@ -1581,14 +1593,89 @@ void test_decommit_pass_started_by_extents_freed_while_recommitting()
     void* const pending = r.allocate_array<16>(bytes);
     r.deallocate_array<16>(decommitted, bytes);
     r.release_unused_memory();
-    // The array stays on the pending list, as if it was freed while the next allocation holds the lock.
-    atomic_store(&arena.is_locked, 1u, memory_order::relaxed);
-    r.deallocate_array<16>(pending, bytes);
-    atomic_store(&arena.is_locked, 0u, memory_order::relaxed);
+    // The next allocation finds the array on the list as if it was freed while that allocation holds the lock.
+    free_array_while_other_thread_unlocks_arena(r, pending, bytes);
     void* const p = r.allocate_array<16>(bytes / 2);
     fm_assert(p == decommitted);
     fm_assert(arena.net_bytes_freed_since_decommitting == 0);
     r.deallocate_array<16>(p, bytes / 2);
+}
+
+void test_extents_left_on_pending_list()
+{
+    constexpr u32 bytes = 1 << 20;
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    R r;
+    const auto& arena = r.arena();
+    void* const live = r.allocate_array<16>(bytes);
+    free_array_while_other_thread_unlocks_arena(r, r.allocate_array<16>(bytes), bytes);
+    fm_assert(r.num_allocated_buffers() == 1 && arena.first_pending_extent == (u32)-1);
+
+    free_array_while_other_thread_unlocks_arena(r, r.allocate_array<16>(bytes), bytes);
+    free_array_while_other_thread_unlocks_arena(r, live, bytes);
+    r.release_unused_memory();
+    fm_assert(arena.num_allocated_array_extents == 0 && arena.first_pending_extent == (u32)-1);
+    fm_assert(arena.num_uncoalesced_array_extents == 0);
+
+    // The destructor frees this one.
+    free_array_while_other_thread_unlocks_arena(r, r.allocate_array<16>(bytes), bytes);
+}
+
+// A thread frees its cached buffers and slabs at exit, after its last statement.
+void test_resource_destroyed_while_other_thread_exits()
+{
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    constexpr u32 array_bytes = 65536, max_arrays = 128;
+    for (u32 round = 0; round < 3000; round++)
+    {
+        auto* const r = new R;
+        const u32 num_arrays = 1 + round % max_arrays;
+        void* arrays[max_arrays];
+        for (u32 i = 0; i < num_arrays; i++)
+            arrays[i] = r->allocate_array<16>(array_bytes);
+        u8 has_freed_buffers = 0;
+        std::thread t{[&] {
+            void* buffers[256];
+            for (void*& p : buffers)
+                p = r->allocate<4096, 16>();
+            for (void* p : buffers)
+                r->deallocate<4096, 16>(p);
+            atomic_store(&has_freed_buffers, u8{1}, memory_order::release);
+        }};
+        while (!atomic_load(&has_freed_buffers, memory_order::acquire))
+            std::this_thread::yield();
+        for (u32 i = 0; i < num_arrays; i++)
+            r->deallocate_array<16>(arrays[i], array_bytes);
+        delete r;
+        t.join();
+    }
+}
+
+void test_freed_arrays_counted_during_release_of_unused_memory()
+{
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    R r;
+    u8 is_done = 0;
+    run_threads<2>([&](u32 t) {
+        if (t == 0)
+        {
+            for (u32 round = 0; round < 5000; round++)
+            {
+                void* arrays[8];
+                for (void*& p : arrays)
+                    p = r.allocate_array<16>(65536);
+                for (void* p : arrays)
+                    r.deallocate_array<16>(p, 65536);
+                const u32 num_allocated = r.num_allocated_buffers();
+                if (num_allocated)
+                    fm_abort("round %u: %u freed arrays count as allocated", round, num_allocated);
+            }
+            atomic_store(&is_done, u8{1}, memory_order::relaxed);
+        }
+        else
+            while (!atomic_load(&is_done, memory_order::relaxed))
+                r.release_unused_memory();
+    });
 }
 
 template<typename R>
@@ -2547,6 +2634,9 @@ void Test::test_slab_allocator_threads()
     test_full_reservation_reclaiming_slab_of_locked_pool();
     test_full_reservation_taking_extent_freed_while_arena_locked();
     test_decommit_pass_started_by_extents_freed_while_recommitting();
+    test_extents_left_on_pending_list();
+    test_resource_destroyed_while_other_thread_exits();
+    test_freed_arrays_counted_during_release_of_unused_memory();
     test_pools_per_type_created_by_threads(std::make_integer_sequence<u32, 8>{});
     test_large_array_deallocated_during_first_slab_creation<multi_threaded>();
     [[maybe_unused]] static const bool is_pool_index_assignment_tested = [] {
