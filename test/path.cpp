@@ -1,7 +1,10 @@
 #include "app.hpp"
 #include "compat/assert.hpp"
+#include "compat/format.inl"
 #include "compat/path.hpp"
+#include "compat/scratch-buffer.inl"
 #include "loader/loader.hpp"
+#include <cerrno>
 #include <cstdlib>
 #include <ctime>
 #include <initializer_list>
@@ -13,7 +16,6 @@
 #include <cr/StringIterable.h>
 #include <mg/Functions.h>
 #ifdef _WIN32
-#include "compat/scratch-buffer.inl"
 #include "compat/utf8-to-utf16.hpp"
 #include <cwchar>
 #ifndef WIN32_LEAN_AND_MEAN
@@ -73,6 +75,31 @@ void check_fails(F&& fun, StringView expected_error)
     }
     fm_assert(!success);
     fm_assert_equal(expected_error, StringView{error}.prefix(Math::min(error.size(), expected_error.size())));
+}
+
+void check_read(ScratchBuffer<char>& buffer, StringView path, StringView expected)
+{
+    fm_assert(Path::read(buffer, path));
+    fm_assert_equal(expected, StringView{buffer});
+}
+
+void check_read_fails(StringView path, int expected_errno)
+{
+    ScratchBuffer<char> buffer;
+    buffer.push_back('x');
+    String printed;
+    bool success;
+    int error;
+    {
+        const Error redirect{&printed};
+        errno = 0;
+        success = Path::read(buffer, path);
+        error = errno;
+    }
+    fm_assert(!success);
+    fm_assert_equal(expected_errno, error);
+    fm_assert(printed.isEmpty());
+    fm_assert(buffer.empty());
 }
 
 void remove_if_exists(StringView path)
@@ -709,6 +736,7 @@ void test_last_modification()
 
 void test_read()
 {
+    ScratchBuffer<char> buffer;
     for (const auto name : { "file"_s, "hýždě"_s })
     {
         const String path = in_test_dir(name), longer = path + "X"_s;
@@ -721,8 +749,18 @@ void test_read()
             fm_assert(string);
             fm_assert_equal(file_data, StringView{*string});
             fm_assert(*string->end() == '\0');
+            check_read(buffer, p, file_data);
         }
     }
+
+    // The text doesn't repeat every 4096 bytes, so a chunk in the wrong place shows.
+    String long_data{ValueInit, 10007};
+    for (size_t i = 0; i < long_data.size(); i++)
+        long_data[i] = (char)('0' + i % 73);
+    fm_assert(Path::write(in_test_dir("long"_s), long_data));
+    check_read(buffer, in_test_dir("long"_s), long_data);
+    check_read(buffer, in_test_dir("file"_s), file_data);
+    check_read(buffer, in_test_dir("empty"_s), ""_s);
 
     const auto empty = Path::read(in_test_dir("empty"_s));
     fm_assert(empty && empty->isEmpty());
@@ -737,6 +775,8 @@ void test_read()
     constexpr auto nonexistent_error = "Path::read(): can't open nonexistent: error 2 ("_s;
     check_fails([] { return Path::read("nonexistent"_s); }, nonexistent_error);
     check_fails([] { return Path::readString("nonexistent"_s); }, nonexistent_error);
+    check_read_fails(test_dir(), is_windows ? EACCES : EISDIR);
+    check_read_fails("nonexistent"_s, ENOENT);
 
 #ifdef __linux__
     const auto not_seekable = Path::readString("/proc/zoneinfo"_s);
@@ -744,6 +784,15 @@ void test_read()
     fm_assert(!not_seekable->isEmpty());
     fm_assert(!not_seekable->contains('\0'));
     fm_assert(*not_seekable->end() == '\0');
+
+    int fds[2];
+    fm_assert(pipe(fds) == 0);
+    fm_assert(write(fds[1], long_data.data(), long_data.size()) == (ssize_t)long_data.size());
+    fm_assert(close(fds[1]) == 0);
+    char pipe_path[32];
+    const size_t length = snformat(pipe_path, "/proc/self/fd/{}", fds[0]);
+    check_read(buffer, StringView{pipe_path, length}, long_data);
+    fm_assert(close(fds[0]) == 0);
 #endif
 }
 
@@ -822,6 +871,7 @@ void test_io_errors()
     const String read_error = error_for("Path::read(): can't read from "_s, unreadable, ": error "_s);
     check_fails([&] { return Path::read(unreadable); }, read_error);
     check_fails([&] { return Path::readString(unreadable); }, read_error);
+    check_read_fails(unreadable, is_windows ? EACCES : EIO);
     check_fails([&] { return Path::copy(unreadable, in_test_dir("copied"_s)); },
                 error_for("Path::copy(): can't read from "_s, unreadable, ": error "_s));
     check_fails([&] { return Path::copy(in_test_dir("file"_s), unwritable); },
