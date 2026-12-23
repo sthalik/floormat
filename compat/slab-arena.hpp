@@ -147,7 +147,7 @@ struct arena
     static constexpr u32 extent_decommit_marker = free_extent_marker - 3;
     // The slab index of the first and last unit starting inside an array on uncoalesced_array_extent_lists[i].
     static constexpr u32 freed_array_extent_markers[2] = {free_extent_marker - 4, free_extent_marker - 6};
-    // The slab index of the first unit starting inside an array push_pending_array_extent() freed.
+    // The slab index of the first unit starting inside an array on the list of lock_and_first_pending_extent.
     static constexpr u32 pending_array_extent_marker = free_extent_marker - 5;
     static constexpr u32 array_extent_size_high_bit_marker = free_extent_marker - 7;
     // As in TLSF, first-level index i covers free extents of [4 << i, 8 << i) KiB, a range its lists split evenly.
@@ -164,7 +164,7 @@ struct arena
     // Debug3 stores an array's byte count minus one in the first two pagemap units starting inside its payload.
     // The first unit's marker holds bit 24, and the second holds the low 24 bits. Both keep their boundary bits.
     u32* pagemap = nullptr;
-    // In 16-byte units from base. push_pending_array_extent() reads it without the arena's lock.
+    // In 16-byte units from base. deallocate_extent() reads it without the arena's lock.
     u32 bump_offset = 0, max_bump_offset = 0;
     // reserve_arena_addr_range() sets it to no_superpages when the system isn't expected to back 2 MiB pages.
     u32 bytes_until_superpages;
@@ -273,8 +273,8 @@ template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
 template<thread_model ThreadModel>
 u32 allocate_extent(arena& a, u32 bytes, u32 alignment, u32 slab, u32 array_bytes = 0);
-// Frees the extent that allocate_extent() returned first for. Array extents abort outside single_threaded.
-// Under multi_threaded, it never decommits free extents, and the caller calls decommit_free_extents_if_due().
+// Frees the extent that allocate_extent() returned first for. Any thread may call it under multi_threaded.
+// There, freeing a slab never decommits free extents, and the caller calls decommit_free_extents_if_due().
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void deallocate_extent(arena& a, u32 first, u32 bytes, u32 slab, u32 array_bytes = 0);
 template<thread_model ThreadModel>
@@ -284,10 +284,6 @@ template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void decommit_free_extents_if_due(arena& a);
 template<thread_model ThreadModel>
 void decommit_free_extents_if_due(arena& a);
-// Frees the array extent that allocate_extent() returned first for, as deallocate_extent() does under
-// multi_threaded. Any thread may call it.
-template<decommit_policy DecommitPolicy>
-void push_pending_array_extent(arena& a, u32 first, u32 bytes, u32 array_bytes);
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void release_unused_memory(arena& a);
 #ifdef _WIN32

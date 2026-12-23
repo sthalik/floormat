@@ -511,6 +511,7 @@ constexpr u32 memory_resource<Tag, Tunables>::array_size_class_index(usize bytes
 template<typename Tag, tunables Tunables>
 memory_resource<Tag, Tunables>::~memory_resource() noexcept
 {
+    free_pending_extents();
     fm_assert(_arena.num_allocated_array_extents == 0 && _num_allocated_large_buffers == 0);
     for_each_pool([](pool_type* pool) { detail::destroy_pool(pool); });
 #if fm_LSAN
@@ -1396,12 +1397,8 @@ void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize by
         const u32 extent_bytes = (u32)(bytes + 15) / 16 * 16;
         const usize offset = (usize)((uptr)p - (uptr)_arena.base);
         fm_assert(offset % 16 == 0 && offset / 16 < _arena.max_bump_offset);
-        if constexpr (Tunables.thread_model == thread_model::single_threaded)
-            detail::deallocate_extent<Tunables.thread_model, Tunables.decommit_policy>(
-                _arena, (u32)(offset / 16), extent_bytes, detail::arena::array_extent_marker, (u32)bytes);
-        else
-            detail::push_pending_array_extent<Tunables.decommit_policy>(_arena, (u32)(offset / 16), extent_bytes,
-                                                                        (u32)bytes);
+        detail::deallocate_extent<Tunables.thread_model, Tunables.decommit_policy>(
+            _arena, (u32)(offset / 16), extent_bytes, detail::arena::array_extent_marker, (u32)bytes);
     }
 }
 
@@ -1446,9 +1443,19 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 }
 
 template<typename Tag, tunables Tunables>
+void memory_resource<Tag, Tunables>::free_pending_extents() noexcept
+{
+    if constexpr (Tunables.thread_model == thread_model::multi_threaded)
+        // An empty list doesn't show that its extents are freed, since the lock's holder empties it first.
+        if (atomic_load(&_arena.reservation_state, memory_order::acquire))
+            detail::decommit_free_extents_if_due<Tunables.thread_model, Tunables.decommit_policy>(_arena);
+}
+
+template<typename Tag, tunables Tunables>
 u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
 {
     const auto _ = check_thread_collision();
+    free_pending_extents();
     u32 ret = atomic_load(&_num_allocated_large_buffers, memory_order::relaxed) +
               atomic_load(&_arena.num_allocated_array_extents, memory_order::relaxed);
     for_each_pool([&ret](pool_type* pool) {

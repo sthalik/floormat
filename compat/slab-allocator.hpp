@@ -626,6 +626,9 @@ class memory_resource final
     template<usize Align> [[fm_always_inline]] void mark_array_freed(const void* p, usize bytes) noexcept;
     template<usize Size, usize Align, typename T>
     [[fm_always_inline]] void check_object_allocated(const void* p) noexcept;
+    // Frees the extents that threads left for the arena's lock holder, or waits until it has freed them.
+    // Until then, num_allocated_array_extents counts them.
+    void free_pending_extents() noexcept;
 
     detail::arena _arena{Tunables};
     // A pool_type* per size_class_index(), then one per pool_per_type_index value, or null_pool_pointers
@@ -679,8 +682,8 @@ public:
     // operator new keeps the 16-byte minimum that slabs give.
     template<usize Align> static constexpr usize min_buffer_alignment =
         Tunables.buffer_source == buffer_source::guard_pages || Align >= 16 ? Align : 16;
-    // Arrays of at most two pagemap entries then go to slabs. Each entry records only one extent start, so extents
-    // must be at least an entry long. In Debug, store_array_extent_size() needs arrays over two entries.
+    // Each pagemap entry records only one extent start, so extents must be at least an entry long.
+    // push_pending_extent() and store_array_extent_size() need arrays over two entries. Shorter ones go to slabs.
     static_assert(Tunables.max_slab_bytes >= 2 * detail::arena::bytes_per_pagemap_entry &&
                   max_alignment <= Tunables.max_slab_bytes);
     // allocate_extent() adds alignment and bytes to an offset below the reservation, in usize.
