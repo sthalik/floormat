@@ -380,16 +380,8 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
     }
 }
 
-struct buffer_slab_and_index
-{
-    u32 slab, index;
-};
-
-// Returns the slab holding p, a buffer of the pool, and p's index in it.
-template<u32 NumWords>
-[[fm_always_inline]] buffer_slab_and_index find_buffer_slab_and_index(const pool_constants& P,
-                                                                      const pool_state<thread_model::multi_threaded>& s,
-                                                                      const void* p)
+// Returns the slab holding p, a buffer of the pool.
+[[fm_always_inline]] u32 find_buffer_slab(const pool_state<thread_model::multi_threaded>& s, const void* p)
 {
     constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
     constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
@@ -403,6 +395,15 @@ template<u32 NumWords>
         entry = atomic_load(&s.pagemap[unit + 1], memory_order::relaxed);
     const u32 k = entry >> arena::num_extent_start_bits;
     fm_assert(k < atomic_load(&s.num_slabs_created, memory_order::relaxed));
+    return k;
+}
+
+// Returns the index in slab k of p, a buffer of that slab.
+template<u32 NumWords>
+[[fm_always_inline]] u32 find_buffer_index(const pool_constants& P, const pool_state<thread_model::multi_threaded>& s,
+                                           u32 k, const void* p)
+{
+    const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
     // first_buffer_offset changes only while the slab holds no allocated buffer, so the pool's lock isn't needed.
     const u32 first_buffer_offset =
         static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset;
@@ -410,7 +411,22 @@ template<u32 NumWords>
     fm_assert(offset_in_slab < (k ? P.slab_bytes : P.first_slab_bytes));
     const u32 i = (u32)((offset_in_slab * P.buffer_index_multiplier) >> 32);
     fm_assert(i * P.buffer_bytes == offset_in_slab);
-    return {k, i};
+    return i;
+}
+
+struct buffer_slab_and_index
+{
+    u32 slab, index;
+};
+
+// Returns the slab holding p, a buffer of the pool, and p's index in it.
+template<u32 NumWords>
+[[fm_always_inline]] buffer_slab_and_index find_buffer_slab_and_index(const pool_constants& P,
+                                                                      const pool_state<thread_model::multi_threaded>& s,
+                                                                      const void* p)
+{
+    const u32 k = find_buffer_slab(s, p);
+    return {k, find_buffer_index<NumWords>(P, s, k, p)};
 }
 
 // Updates the pool's slab bitmaps after slab, whose free bitmap was_nonfull says had a free buffer before, gained
@@ -873,6 +889,46 @@ template<u32 NumWords>
     }
 }
 
+// Returns true when the pool's ownership records may exceed the CPU's L2 cache.
+template<u32 NumWords>
+[[fm_always_inline]] bool has_records_exceeding_l2_cache(const pool_state<thread_model::multi_threaded>& s)
+{
+    constexpr u32 max_slabs_in_l2_cache = (512 << 10) / sizeof(slab_ownership_record<NumWords>);
+    return atomic_load(&s.num_slabs_created, memory_order::relaxed) > max_slabs_in_l2_cache;
+}
+
+// Frees bin's first n buffers into their slabs after prefetching what that reads and writes. Otherwise the cache
+// misses of each buffer start only after the compare-exchange that claims the slab of the one before.
+template<u32 NumWords>
+[[fm_noinline]] void prefetch_and_free_first_buffers(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin,
+                                                     u32 n)
+{
+    const u32 id = current_thread_cache.slab_owner_id;
+    auto* const R = ownership_records<NumWords>(pool.s);
+    const auto* const F = static_cast<const slab_free_bitmap<NumWords>*>(pool.s.free_bitmaps);
+    buffer_slab_and_index found[max_thread_cache_buffers];
+    for (u32 j = 0; j < n; j++)
+    {
+        const u32 k = found[j].slab = find_buffer_slab(pool.s, bin.buffers[j]);
+        __builtin_prefetch(&R[k].owner, 1);
+        __builtin_prefetch(&F[k].first_buffer_offset);
+    }
+    for (u32 j = 0; j < n; j++)
+    {
+        const u32 k = found[j].slab;
+        const u32 i = found[j].index = find_buffer_index<NumWords>(pool.P, pool.s, k, bin.buffers[j]);
+        const u32 owner = atomic_load(&R[k].owner, memory_order::relaxed);
+        // Prefetching another thread's bitmap would take its cache lines away from that thread.
+        if (owner == no_owner || (owner & ~has_remote_deallocations_bit) == id) [[likely]]
+        {
+            __builtin_prefetch(&R[k], 1);
+            __builtin_prefetch(&R[k].free_bitmap.words[i / 64], 1);
+        }
+    }
+    for (u32 j = 0; j < n; j++)
+        deallocate_buffer_in_slab<NumWords>(pool, &bin, found[j].slab, found[j].index);
+}
+
 // Frees the first of the n poisoned buffers that lie in the slab of o's last deallocation, up to the first one
 // outside it, and returns how many it freed.
 template<u32 NumWords>
@@ -957,6 +1013,8 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
                 }
             }
         }
+    else if (has_records_exceeding_l2_cache<NumWords>(pool.s)) [[unlikely]]
+        prefetch_and_free_first_buffers<NumWords>(pool, bin, n);
     else
         for (u32 j = 0; j < n; j++)
         {

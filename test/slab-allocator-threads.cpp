@@ -550,6 +550,53 @@ void test_deallocating_while_allocating()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
+// Replaces random buffers of a pool whose ownership records take over 512 KiB.
+template<u32 BufferBytes>
+void test_random_replacement_in_large_pool()
+{
+    using R = slab::memory_resource<void, with_8_kib_slabs(multi_threaded, true)>;
+    constexpr auto P = R::template pool_constants<BufferBytes, 16>;
+    using record = slab::detail::slab_ownership_record<P.num_bitmap_words_per_slab>;
+    constexpr u32 num_slabs = (600 << 10) / sizeof(record), n = num_slabs * P.num_buffers_per_slab;
+    constexpr u32 num_threads = 2, num_rounds = 200, num_buffers_per_round = 256;
+    R r;
+    auto allocate_stamped = [&](u32 i) {
+        auto* const b = static_cast<stamped_buffer*>(r.template allocate<BufferBytes, 16>());
+        write_stamp(*b, i);
+        return b;
+    };
+    Array<void*> buffers{NoInit, n};
+    for (u32 i = 0; i < n; i++)
+        buffers[i] = allocate_stamped(i);
+    run_threads<num_threads>([&](u32 t) {
+        std::mt19937_64 rng{t + 1};
+        std::uniform_int_distribution<u32> index{0, n - 1};
+        for (u32 round = 0; round < num_rounds; round++)
+        {
+            u32 freed[num_buffers_per_round], num_freed = 0;
+            for (u32 j = 0; j < num_buffers_per_round; j++)
+            {
+                const u32 i = index(rng);
+                if (auto* const b = static_cast<stamped_buffer*>(atomic_exchange(&buffers[i], nullptr)))
+                {
+                    fm_assert(read_stamp(*b) == i);
+                    r.template deallocate<BufferBytes, 16>(b);
+                    freed[num_freed++] = i;
+                }
+            }
+            for (u32 j = 0; j < num_freed; j++)
+                atomic_store(&buffers[freed[j]], allocate_stamped(freed[j]));
+        }
+    });
+    fm_assert((r.template num_allocated_buffers<BufferBytes, 16>() == n));
+    for (u32 i = 0; i < n; i++)
+    {
+        fm_assert(read_stamp(*static_cast<stamped_buffer*>(buffers[i])) == i);
+        r.template deallocate<BufferBytes, 16>(buffers[i]);
+    }
+    fm_assert((r.template num_allocated_buffers<BufferBytes, 16>() == 0));
+}
+
 using thread_owned_slab_resource =
     slab::memory_resource<void, without_guard_pages(multi_threaded)>;
 
@@ -2466,6 +2513,8 @@ void Test::test_slab_allocator_threads()
     test_operator_new_large_buffers<multi_threaded, 8192>();
     test_deallocating_while_allocating<with_8_kib_slabs(multi_threaded, true)>();
     test_deallocating_while_allocating<with_8_kib_slabs(multi_threaded, false)>();
+    test_random_replacement_in_large_pool<64>();
+    test_random_replacement_in_large_pool<1024>();
     test_guard_pages_with_deallocating_threads();
     test_slab_given_back_in_merge<multi_threaded>();
     test_emptied_slab_bytes_with_deallocating_threads<false>();
