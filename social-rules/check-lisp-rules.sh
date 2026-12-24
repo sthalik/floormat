@@ -1,21 +1,92 @@
-out=$1
-clang=${2:-clang++}
+# usage: floormat=CHECKOUT [run=COMMAND] [link_flags=FLAGS] check-lisp-rules.sh OUT PART…
+# CHECKOUT needs a built build/clang-release. OUT is an empty directory. COMMAND runs each test.
+cd "$(dirname "$0")" || exit
+out=$1; shift
 . ./include-flags.sh
-check()
+build=$floormat/build/clang-release
+flags="$include_flags -std=c++26 -fno-rtti -Wall -Wextra -Wno-missing-braces -Wno-undefined-internal -Wno-logical-op-parentheses
+    -Wno-missing-designated-field-initializers -include compat/prelude.hpp"
+sanitizers="-O1 -g -fsanitize=undefined,address"
+library=$(ls -d "$build"/R*/lib/libCorradeUtility.a | head -1)
+
+compile() # name, flags and sources
 {
-    log=$out/$1.txt; shift
-    timeout 3m $clang $include_flags -std=c++26 -fno-rtti -Wall -Wno-missing-braces -Wno-undefined-internal -fconstexpr-steps=2000000000 \
-        -fsyntax-only "$@" > "$log" 2>&1
-    echo "$log exit $?, $(grep -c error: "$log") errors, $(wc -l < "$log") lines"
-    grep -A3 "error:\|warning:" "$log" | grep -v "^ *|\|^ *[0-9]* |" | cut -c1-330 | head -${LINES_SHOWN:-12}
+    name=$1; shift
+    timeout 170 clang++ $flags "$@" > "$out/$name.build" 2>&1
 }
-check lisp test-lisp-rules.cpp &
-for mistake in 1 2 3 4; do
-    check lisp-mistake-$mistake -DMISTAKE=$mistake test-lisp-rules.cpp &
+run_test() # name, source, directory of the headers, flags
+{
+    if compile "$1" $4 $sanitizers $3/$2.cpp $3/lisp-heap-rules.cpp ../lisp/heap-tree.cpp $floormat/compat/scratch-buffer.cpp $floormat/compat/spinlock.cpp $floormat/compat/atomic.cpp $warning_source -fuse-ld=lld $library $link_flags -o "$out/$1.exe"
+    then
+        timeout 60 $run "$out/$1.exe" > "$out/$1.log" 2>&1
+        echo "$1: exit $?, $(tail -${LINES_SHOWN:-2} "$out/$1.log" | cut -c1-200 | tr '\n' '|')"
+    else
+        echo "$1: not built, $(grep -m1 -o 'error: .*' "$out/$1.build" | cut -c1-200)"
+    fi
+}
+# The mistake is noticed when a test doesn't build or exits with an error.
+defect() # name, file, perl edit
+{
+    copy=$out/$1/social-rules
+    mkdir -p "$copy" "$out/$1/lisp" && cp ./*.hpp ./*.cpp "$copy" && cp ../lisp/*.hpp "$out/$1/lisp" && perl -0pi -e "$3" "$copy/$2"
+    if cmp -s "$2" "$copy/$2"
+    then
+        echo "$1: THE EDIT CHANGED NOTHING"
+    else
+        result=$(run_test "$1-messages" test-lisp-rule-errors "$copy")
+        case $result in *": exit 0,"*) result=$(run_test "$1-rows" test-same-lisp-rules "$copy");; esac
+        echo "$result" | grep -q "not built\|exit [1-9]" && echo "$1: noticed" || echo "$1: NOT NOTICED"
+        echo "$result" | grep "not built\|exit [1-9]" | cut -c1-${WIDTH_SHOWN:-230} | sed 's/^/    /'
+    fi
+}
+for part; do
+case $part in
+syntax)
+    for mistake in 0 1 2 3 4 5; do
+        compile "syntax-$mistake" -fsyntax-only -DMISTAKE=$mistake test-lisp-rules.cpp
+        echo "mistake $mistake: exit $?"; grep -o 'error: .*' "$out/syntax-$mistake.build" | cut -c1-260
+    done ;;
+messages) run_test messages test-lisp-rule-errors . ;;
+rows) run_test rows test-same-lisp-rules . ;;
+random) run_test random test-random-lisp-rules . ;;
+converters)
+    run_test random-texts test-random-lisp-rules . > /dev/null
+    for first in 0 1000000 2000000 3000000; do
+        "$out/random-texts.exe" 100 $first > "$out/texts-$first.inl"
+        run_test converters-$first test-same-converted-rules . "-DTEXTS=\"$out/texts-$first.inl\"" &
+    done; wait ;;
+defects-1)
+    defect end-of-list-ignored rule-builder.hpp 's/if \(column < row\.table->num_parameters\)\n            add_comparison\(list, op::equal/if (false)\n            add_comparison(list, op::equal/'
+    defect list-order-unchecked rule-builder.hpp 's/if \(!can_order_lists\(\)\)/if (false)/'
+    defect type-negated-condition-ignored lisp-rules.hpp 's/IsNegated \? add_negation\(call, at\) : call/call/'
+    defect loader-negated-member lisp-heap-rules.cpp 's/parts\[2\], !is_negated\)/parts[2], true)/' ;;
+defects-2)
+    defect list-value-can-be-0 rule-builder.hpp 's/if \(x\.kind == item_kind::variable\)\n            add_comparison/if (false)\n            add_comparison/'
+    defect unlimited-depth rule-builder.hpp 's/num_open_calls == r\.t\.n\.size\(\)/false/'
+    defect loader-listed-value-not-compared lisp-heap-rules.cpp 's/v && v->row\.id == source\.id/v/' ;;
+defects-3)
+    defect long-list-cut-off rule-builder.hpp 's/&& num_columns > num_columns_left/&& false/'
+    defect largest-number-rejected rule-builder.hpp 's/u64\(value\) > type\.max_value/u64(value) >= type.max_value/'
+    defect type-next-argument lisp-rules.hpp 's/\(\(i\+\+ == indices\[column\] \? match_argument/((++i == indices[column] ? match_argument/'
+    defect loader-negated-condition-ignored lisp-heap-rules.cpp 's/is_negated \? add_negation\(call, x\.position\) : call/call/' ;;
+defects-4)
+    defect rest-compared-too-short rule-builder.hpp 's/std::max\(v->num_columns, row/std::min(v->num_columns, row/'
+    defect type-negated-equality lisp-rules.hpp 's/P\.of_item\[2\], !IsNegated, at/P.of_item[2], true, at/'
+    defect type-position-of-row lisp-rules.hpp 's/match_argument\(list, row, column, Items\{\}, P\.of_item\[i - 1\]\)/match_argument(list, row, column, Items{}, P.of_item[0])/' ;;
+defects-5)
+    defect repeated-variable rule-builder.hpp 's/v->is_from\(row, column\)\)\n            v->num_uses/v->row.id == row.id)\n            v->num_uses/'
+    defect type-negated-inequality lisp-rules.hpp 's/P\.of_item\[2\], IsNegated, at/P.of_item[2], false, at/'
+    defect type-rest-position lisp-rules.hpp 's/match_rest\(list, row, column \+ sizeof\.\.\.\(Items\), Rest\{\}, P\.of_item\[sizeof\.\.\.\(Items\)\]\)/match_rest(list, row, column + sizeof...(Items), Rest{}, P.of_item[0])/'
+    defect loader-other-rules-ignored lisp-heap-rules.cpp 's/find_endless_rule\(all_rules, names\)/find_endless_rule({all_rules.get(), new_rules.size()}, names)/' ;;
+defects-6)
+    defect same-row-id rule-builder.hpp 's/r\.from\.size\(\) \+ num_negated_tables\+\+/num_negated_tables++/'
+    defect type-negated-member lisp-rules.hpp 's/add_membership\(differences, !IsNegated/add_membership(differences, true/'
+    defect type-termination-assumed lisp-rules.hpp 's/(constexpr void convert\(Rule x, text_position at\) \{ convert_rule\(x, at\);)/$1 r.is_termination_assumed = true;/'
+    defect loader-file-name-kept lisp-heap-rules.cpp 's/ret\.rules\[i\]\.location\.file_name = \{\};//' ;;
+defects-7)
+    defect sign-lost rule-builder.hpp 's/\.literal = u64\(value\)\}, at\)/.literal = u32(value)}, at)/'
+    defect type-listed-value-not-compared lisp-rules.hpp 's/v && v->row\.id == source\.id/v/'
+    defect loader-negated-equality lisp-heap-rules.cpp 's/is_same_text\(name, "="_s\) != is_negated/is_same_text(name, "="_s)/'
+    defect loader-termination-assumed lisp-heap-rules.cpp 's/r\.is_termination_assumed = is_assumed/r.is_termination_assumed = true/' ;;
+esac
 done
-check pattern test-stack-pattern.cpp &
-check told-by test-told-by.cpp &
-for mistake in 1 2 3; do
-    check pattern-mistake-$mistake -DMISTAKE=$mistake test-stack-pattern.cpp &
-done
-wait
