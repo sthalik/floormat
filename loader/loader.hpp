@@ -87,7 +87,6 @@ struct loader_
     static constexpr auto INVALID = "<invalid>"_s;
     static constexpr auto ANIM_PATH = "art/anim/"_s;
     static constexpr auto SCENERY_PATH = "art/scenery/"_s;
-    static constexpr auto TEMP_PATH = "../../../"_s;
     static constexpr auto VOBJ_PATH = "art/vobj/"_s;
     static constexpr auto GROUND_TILESET_PATH = "art/ground/"_s;
     static constexpr auto WALL_TILESET_PATH = "art/walls/"_s;

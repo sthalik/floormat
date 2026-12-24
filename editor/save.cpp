@@ -17,21 +17,25 @@ namespace floormat {
 
 using namespace floormat::imgui;
 
-#define save_dir "save"
-#define driver_save_dir "driver-saves"
-#define quicksave_file save_dir "/" "quicksave.dat"
-#define quicksave_tmp save_dir "/" "quicksave.tmp"
-
 namespace {
 
-bool ensure_directory(StringView name)
+constexpr auto stock_save_dir = "save"_s, driver_save_dir = "driver-saves"_s;
+constexpr auto quicksave_file = "quicksave.dat"_s, quicksave_tmp = "quicksave.tmp"_s;
+
+// Returns an empty string when the home directory can't be found.
+StringView user_save_directory()
 {
-    auto dir = Path::join(loader.TEMP_PATH, name);
-    if (Path::make(dir))
-    {
-        fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt"_s)));
+    static const String dir = [] {
+        const auto home = Path::homeDirectory();
+        return home ? Path::join(*home, ".floormat/save"_s) : String{};
+    }();
+    return dir;
+}
+
+bool ensure_directory(StringView dir)
+{
+    if (!dir.isEmpty() && Path::make(dir))
         return true;
-    }
     else
     {
         fm_warn("failed to create directory '%s'", dir.data());
@@ -39,19 +43,14 @@ bool ensure_directory(StringView name)
     }
 }
 
-StringView relative_to_temp_path(StringView path)
-{
-    return path.hasPrefix(loader.TEMP_PATH) ? path.exceptPrefix(loader.TEMP_PATH.size()) : path;
-}
-
 } // namespace
 
 void app::do_quicksave()
 {
-    auto file = Path::join(loader.TEMP_PATH, quicksave_file);
-    auto tmp = Path::join(loader.TEMP_PATH, quicksave_tmp);
-    if (!ensure_directory(StringView{save_dir}))
+    const auto dir = user_save_directory();
+    if (!ensure_directory(dir))
         return;
+    const auto file = Path::join(dir, quicksave_file), tmp = Path::join(dir, quicksave_tmp);
     auto& world = M->world();
     world.collect(true);
     if (Path::exists(tmp))
@@ -64,15 +63,11 @@ void app::do_quicksave()
 
 void app::do_quickload()
 {
-    auto file = Path::join(loader.TEMP_PATH, quicksave_file);
-    if (!ensure_directory(StringView{save_dir}))
-        return;
+    const auto file = Path::join(user_save_directory(), quicksave_file);
     if (!Path::exists(file))
-    {
         fm_warn("no quicksave");
-        return;
-    }
-    load_world_file(file);
+    else
+        load_world_file(file);
 }
 
 void app::load_world_file(StringView path)
@@ -80,12 +75,11 @@ void app::load_world_file(StringView path)
     // Re-checked: --load-game resolves the path in parse_cmdline, long before this call.
     if (!Path::exists(path) || Path::isDirectory(path))
     {
-        WARN << "no such file" << quoted(relative_to_temp_path(path));
+        WARN << "no such file" << quoted(path);
         return;
     }
-    const auto name = relative_to_temp_path(path);
     std::fputs("load '", stderr);
-    std::fwrite(name.data(), name.size(), 1, stderr);
+    std::fwrite(path.data(), path.size(), 1, stderr);
     std::fputs("'... ", stderr);
     std::fflush(stderr);
     reset_world(world::deserialize(path, loader_policy::warn));
@@ -94,35 +88,29 @@ void app::load_world_file(StringView path)
 
 String app::resolve_load_game_path(StringView name)
 {
-    auto path = Path::join(Path::join(loader.TEMP_PATH, StringView{save_dir}), name);
-    if (!Path::exists(path) || Path::isDirectory(path))
+    for (const auto dir : { user_save_directory(), stock_save_dir, loader.startup_directory() })
     {
-        // Path::join returns an absolute `name` unchanged regardless of base: a no-op here.
-        auto fallback = Path::join(loader.startup_directory(), name);
-        if (Path::exists(fallback) && !Path::isDirectory(fallback))
-            path = move(fallback);
+        // Path::join returns an absolute `name` unchanged.
+        auto path = Path::join(dir, name);
+        if (Path::exists(path) && !Path::isDirectory(path))
+            return path;
     }
-    if (!Path::exists(path) || Path::isDirectory(path))
-    {
-        ERR << "--load-game: no such file" << quoted(relative_to_temp_path(path));
-        std::exit(EX_USAGE);
-    }
-    return path;
+    ERR << "--load-game: no such file" << quoted(name);
+    std::exit(EX_USAGE);
 }
 
 void app::driver_save_world(u32 scene_number, StringView scene_name, bool is_post)
 {
-    if (!ensure_directory(StringView{driver_save_dir}))
+    if (!ensure_directory(driver_save_dir))
         return;
-    char name[96];
+    char path[96];
     // A StringView of a char[N] buffer spans all N bytes, not up to the NUL.
-    const auto len = snformat(name, "{}/driver-{:02}_{}-{}.dat", StringView{driver_save_dir},
+    const auto len = snformat(path, "{}/driver-{:02}_{}-{}.dat", driver_save_dir,
                               scene_number, scene_name, is_post ? "post"_s : "pre"_s);
-    fm_assert(len < sizeof name);
-    const auto path = Path::join(loader.TEMP_PATH, StringView{name, len, StringViewFlag::NullTerminated});
+    fm_assert(len < sizeof path);
     auto& w = M->world();
     w.collect(true);
-    w.serialize(path);
+    w.serialize(StringView{path, len, StringViewFlag::NullTerminated});
 }
 
 void app::do_load_file()
@@ -143,15 +131,14 @@ void app::draw_load_pane(float main_menu_height)
     if (auto _ = begin_window("Load save file"_s, &is_open))
     {
         using LF = Path::ListFlag;
-        for (const auto& dir_name : { save_dir ""_s, driver_save_dir ""_s })
+        for (const auto dir : { user_save_directory(), stock_save_dir, driver_save_dir })
         {
-            const auto _ = push_id(dir_name);
-            auto dir = Path::join(loader.TEMP_PATH, dir_name);
+            const auto _ = push_id(dir);
             if (!Path::exists(dir))
                 continue;
             auto files = Path::list(dir, LF::SkipDirectories|LF::SkipSpecial|LF::SkipDotAndDotDot|
                                          LF::SortAscending);
-            ImGui::SeparatorText(dir_name.data());
+            ImGui::SeparatorText(dir.data());
             if (!files)
                 continue;
             for (const StringView file : *files)

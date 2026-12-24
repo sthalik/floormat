@@ -54,7 +54,7 @@ void loader_impl::set_application_working_directory()
         chdir("share/floormat"_s);
     }
     else
-        fm_warn("can't find install prefix!");
+        Fatal{} << "can't find install prefix";
 }
 
 } // namespace floormat::detail::loader

@@ -352,7 +352,6 @@ merge_pool() {
         fi
         rm -rf -- "${profdata}.tmp"
         mv -- ./"${gen_dir}"/gcda "${profdata}.tmp"
-        ln -s "$(native "$PWD/doc/saves")" "${profdata}.tmp/save"
         rm -rf -- "$profdata"
         mv -- "${profdata}.tmp" "$profdata"
         echo "==> $profdata: $n .gcda files, $(du -sh -- "$profdata" | cut -f1)"
