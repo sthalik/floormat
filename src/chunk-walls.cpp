@@ -1,6 +1,7 @@
 #include "chunk.hpp"
 #include "tile-bbox.hpp"
 #include "quads.hpp"
+#include "scratch-sprite-list.hpp"
 #include "wall-atlas.hpp"
 #include "spritebatch.hpp"
 #include "point.inl"
@@ -8,9 +9,9 @@
 #include "hole-cut.hpp"
 #include "sprite-atlas.hpp"
 #include "compat/function-view.hpp"
+#include "compat/scratch-buffer.inl"
 #include "shaders/shader.hpp"
 #include "loader/loader.hpp"
-#include <cr/GrowableArray.h>
 #include <cr/Optional.h>
 #include <cr/StructuredBindings.h>
 #include <mg/Range.h>
@@ -58,7 +59,8 @@ struct HoleData
 
 enum class HoleRegion : u8 { Wall, Corner };
 
-ArrayView<HoleData> find_wall_holes_in_world_coords(Array<HoleData>& output, chunk& c, local_coords tile_pos, bool IsWest, HoleRegion region)
+ArrayView<HoleData> find_wall_holes_in_world_coords(ScratchBuffer<HoleData>& output, chunk& c,
+                                                    local_coords tile_pos, bool IsWest, HoleRegion region)
 {
     auto wall_bb = [&] -> Optional<Pair<Vector2, Vector2>> {
         auto tile = c[tile_pos];
@@ -77,13 +79,12 @@ ArrayView<HoleData> find_wall_holes_in_world_coords(Array<HoleData>& output, chu
         return NullOpt;
     }();
 
-    arrayResize(output, 0);
-    arrayReserve(output, 16);
+    output.clear();
 
     if (wall_bb)
     {
         c.get_all_holes_in_bbox([&](Math::Range2D<float> bb, Math::Range1D<u8> z) {
-            arrayAppend(output, { bb, z });
+            output.push_back({ bb, z });
         }, c, wall_bb->first(), wall_bb->second(), can_see_through_mask);
     }
 
@@ -97,15 +98,20 @@ struct WallFragment
     Range3D world_coords;
 };
 
-constinit Array<Range2D> wall_fragments, next_wall_fragments; // todo thread safety
+struct WallCuttingBuffers
+{
+    ScratchBuffer<HoleData> hole_data;
+    ScratchBuffer<Range2D> wall_fragments, next_wall_fragments;
+    ScratchBuffer<WallFragment> fragdata, corner_fragdata;
+};
 
-ArrayView<WallFragment> cut_wall_face(Array<WallFragment>& output, ArrayView<const HoleData> holes,
+ArrayView<WallFragment> cut_wall_face(ScratchBuffer<WallFragment>& output, WallCuttingBuffers& buffers,
+                                      ArrayView<const HoleData> holes,
                                       local_coords tile_pos, float depth, bool IsWest, HoleRegion region)
 {
-    arrayResize(wall_fragments, 0);
-    arrayReserve(wall_fragments, 16);
-    arrayResize(next_wall_fragments, 0);
-    arrayReserve(next_wall_fragments, 16);
+    auto& wall_fragments = buffers.wall_fragments;
+    auto& next_wall_fragments = buffers.next_wall_fragments;
+    wall_fragments.clear();
 
     const unsigned XAxis = !IsWest ? 0 : 1;
 
@@ -121,7 +127,7 @@ ArrayView<WallFragment> cut_wall_face(Array<WallFragment>& output, ArrayView<con
     }();
     auto bb_min = Vector2{bb_along_min + off_x, 0},
          bb_max = Vector2{bb_along_max + off_x, tile_size_z};
-    arrayAppend(wall_fragments, {bb_min, bb_max});
+    wall_fragments.push_back({bb_min, bb_max});
 
 
     for (auto hole : holes)
@@ -138,7 +144,7 @@ ArrayView<WallFragment> cut_wall_face(Array<WallFragment>& output, ArrayView<con
             {hole.pos.max()[XAxis], (float)hole.z.max()},
         };
 
-        arrayResize(next_wall_fragments, 0);
+        next_wall_fragments.clear();
 
         for (auto x : wall_fragments)
         {
@@ -152,7 +158,7 @@ ArrayView<WallFragment> cut_wall_face(Array<WallFragment>& output, ArrayView<con
                 fm_debug2_assert(f.min().x() <= f.max().x());
                 fm_debug2_assert(f.min().y() <= f.max().y());
                 fm_debug2_assert(Range2D{bb_min, bb_max}.contains(f));
-                arrayAppend(next_wall_fragments, f);
+                next_wall_fragments.push_back(f);
             }
 #if 0
             if (frags.s != (u8)-1)
@@ -161,16 +167,15 @@ ArrayView<WallFragment> cut_wall_face(Array<WallFragment>& output, ArrayView<con
 #endif
         }
 
-        arrayResize(wall_fragments, 0);
-        swap(wall_fragments, next_wall_fragments);
+        wall_fragments.swap(next_wall_fragments);
     }
 
 #if 0
     DBG << "frags" << wall_fragments.size();
 #endif
 
-    arrayResize(output, 0);
-    arrayReserve(output, wall_fragments.size());
+    output.clear();
+    output.reserve(wall_fragments.size());
 
     for (auto w : wall_fragments)
     {
@@ -192,11 +197,8 @@ ArrayView<WallFragment> cut_wall_face(Array<WallFragment>& output, ArrayView<con
         fm_debug2_assert(frag.remove_from_start_xz.y() >= 0 && frag.remove_from_end_xz.y() >= 0);
         fm_debug2_assert(frag.remove_from_start_xz.x() + frag.remove_from_end_xz.x() <= bb_max.x() - bb_min.x());
         fm_debug2_assert(frag.remove_from_start_xz.y() + frag.remove_from_end_xz.y() <= bb_max.y() - bb_min.y());
-        arrayAppend(output, frag);
+        output.push_back(frag);
     }
-
-    arrayResize(wall_fragments, 0);
-    arrayResize(next_wall_fragments, 0);
 
     return output;
 }
@@ -230,14 +232,9 @@ u32 variant_index(u32 frame_count, global_coords coord, variant_t variant, bool 
     return variant % frame_count;
 }
 
-constinit Array<HoleData> hole_data; // todo thread safety
-
-constinit Array<WallFragment> fragdata; // todo thread safety
-constinit Array<WallFragment> corner_fragdata; // todo thread safety
-
 template<Group_ G, bool IsWest>
 void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
-                  SpriteList& wsl,
+                  ScratchSpriteList& wsl, WallCuttingBuffers& buffers,
                   global_coords coord, u32 tile, ArrayView<const WallFragment> fragments)
 {
     constexpr auto D = IsWest ? Direction_::W : Direction_::N;
@@ -329,8 +326,9 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
         }
         if (corner_ok) [[unlikely]]
         {
-            const auto corner_holes = find_wall_holes_in_world_coords(hole_data, c, pos, IsWest, HoleRegion::Corner);
-            const auto corner_frags = cut_wall_face(corner_fragdata, corner_holes, pos, Depthʹ, IsWest, HoleRegion::Corner);
+            const auto corner_holes = find_wall_holes_in_world_coords(buffers.hole_data, c, pos, IsWest, HoleRegion::Corner);
+            const auto corner_frags = cut_wall_face(buffers.corner_fragdata, buffers, corner_holes, pos, Depthʹ,
+                                                    IsWest, HoleRegion::Corner);
 
             const auto depth_offset = depth_offset_for_group<Group_::corner, IsWest>(A.depth());
 
@@ -567,19 +565,20 @@ void do_wall_part(wall_atlas& A, chunk& c, chunk::wall_stuff& W,
 }
 
 template<bool IsWest>
-void do_wall_tile(chunk& c, chunk::wall_stuff& W, SpriteList& wsl, global_coords coord, u32 k)
+void do_wall_tile(chunk& c, chunk::wall_stuff& W, ScratchSpriteList& wsl, WallCuttingBuffers& buffers,
+                  global_coords coord, u32 k)
 {
     auto* Aʹ = W.atlases[k*2 + IsWest].get();
     if (!Aʹ)
         return;
     auto& A = *Aʹ;
     const auto pos = local_coords{k};
-    const auto holes = find_wall_holes_in_world_coords(hole_data, c, pos, IsWest, HoleRegion::Wall);
-    const auto fragments = cut_wall_face(fragdata, holes, pos, (float)(int)A.info().depth,
+    const auto holes = find_wall_holes_in_world_coords(buffers.hole_data, c, pos, IsWest, HoleRegion::Wall);
+    const auto fragments = cut_wall_face(buffers.fragdata, buffers, holes, pos, (float)(int)A.info().depth,
                                          IsWest, HoleRegion::Wall);
-    do_wall_part<Group_::wall, IsWest>(A, c, W, wsl, coord, k, fragments);
-    do_wall_part<Group_::side, IsWest>(A, c, W, wsl, coord, k, fragments);
-    do_wall_part<Group_::top,  IsWest>(A, c, W, wsl, coord, k, fragments);
+    do_wall_part<Group_::wall, IsWest>(A, c, W, wsl, buffers, coord, k, fragments);
+    do_wall_part<Group_::side, IsWest>(A, c, W, wsl, buffers, coord, k, fragments);
+    do_wall_part<Group_::top,  IsWest>(A, c, W, wsl, buffers, coord, k, fragments);
 }
 
 } // namespace
@@ -591,8 +590,9 @@ void chunk::ensure_wall_mesh(SpriteBatch& sb)
     if (_walls_modified)
     {
         _walls_modified = false;
-        wall_static_mesh.clear();
         auto& W = *_walls;
+        WallCuttingBuffers buffers;
+        ScratchSpriteList mesh;
         for (u32 k = TILE_COUNT; k--; ) // front-to-back, so early-Z rejects more fragments
         {
             const auto coord = global_coords{_coord, local_coords{k}};
@@ -600,9 +600,10 @@ void chunk::ensure_wall_mesh(SpriteBatch& sb)
             static_assert(Wall::Group_COUNT == /* 5 */ 4);
             static_assert((int)Direction_::COUNT == 2);
 
-            do_wall_tile<false>(*this, W, wall_static_mesh, coord, k);
-            do_wall_tile<true>(*this, W, wall_static_mesh, coord, k);
+            do_wall_tile<false>(*this, W, mesh, buffers, coord, k);
+            do_wall_tile<true>(*this, W, mesh, buffers, coord, k);
         }
+        wall_static_mesh.assign(mesh);
     }
     sb.emit(wall_static_mesh);
 }

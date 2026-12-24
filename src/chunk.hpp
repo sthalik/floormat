@@ -31,6 +31,7 @@ class anim_atlas;
 class wall_atlas;
 struct object;
 struct object_proto;
+struct ScratchSpriteList;
 class SpriteBatch;
 
 class chunk final
@@ -166,7 +167,8 @@ private:
     void add_object_pre(const bptr<object>& e);
     [[nodiscard]] usize add_objectʹ(const bptr<object>& e);
     void add_object_unsorted(const bptr<object>& e);
-    void add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, i32 depth_offset);
+    void add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList& static_mesh,
+                          bool is_dynamic, i32 depth_offset);
 
     struct bbox final
     {

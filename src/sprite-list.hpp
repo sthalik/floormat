@@ -6,6 +6,7 @@
 namespace floormat {
 
 struct object;
+struct ScratchSpriteList;
 
 struct SpriteList
 {
@@ -13,11 +14,12 @@ struct SpriteList
     Array<u32> Depths;
 
     void add(const Quads::vertexes& vertexes, u32 depth);
+    void assign(const ScratchSpriteList& list);
     void clear();
     void reserve(u32 count);
     u32 size() const;
 
-    SpriteList();
+    SpriteList() = default;
 
     fm_DEFAULT_MOVE_(SpriteList);
     fm_DISABLE_COPY(SpriteList);

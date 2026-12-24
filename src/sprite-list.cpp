@@ -1,14 +1,10 @@
 #include "sprite-list.hpp"
+#include "scratch-sprite-list.hpp"
+#include "compat/scratch-buffer.inl"
 #include <cr/GrowableArray.h>
+#include <cr/Algorithms.h>
 
 namespace floormat {
-
-SpriteList::SpriteList()
-{
-    // a default-constructed Array is non-growable and reallocates on every append until reserved
-    arrayReserve(Vertexes, 16);
-    arrayReserve(Depths, 16);
-}
 
 u32 SpriteList::size() const
 {
@@ -27,10 +23,29 @@ void SpriteList::add(const Quads::vertexes& vertexes, u32 depth)
     arrayAppend(Depths, depth);
 }
 
+void SpriteList::assign(const ScratchSpriteList& list)
+{
+    const auto count = list.Vertexes.size();
+    fm_debug_assert(count == list.Depths.size());
+    arrayResize(Vertexes, NoInit, count);
+    arrayResize(Depths, NoInit, count);
+    Utility::copy({list.Vertexes.data(), count}, Vertexes);
+    Utility::copy({list.Depths.data(), count}, Depths);
+}
+
 void SpriteList::clear()
 {
     arrayClear(Vertexes);
     arrayClear(Depths);
 }
 
-} //
+ScratchSpriteList::ScratchSpriteList() noexcept = default;
+ScratchSpriteList::~ScratchSpriteList() noexcept = default;
+
+void ScratchSpriteList::add(const Quads::vertexes& vertexes, u32 depth)
+{
+    Vertexes.push_back(vertexes);
+    Depths.push_back(depth);
+}
+
+} // namespace floormat
