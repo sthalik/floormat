@@ -17,7 +17,7 @@ unit() {
 forms=(- interpreted compiled typed by-hand)
 for has_check in 1 0; do for form in 1 2 3 4; do
     exe=t-$form-$has_check
-    $X -O2 -DFORM=$form -DHAS_CHECK=$has_check timed-rule.cpp -o $exe 2> t.err || { echo "$exe failed"; grep -m3 error: t.err | cut -c1-250; continue; }
+    $X -O2 -DFORM=$form -DHAS_CHECK=$has_check timed-rule.cpp $warning_source -o $exe 2> t.err || { echo "$exe failed"; grep -m3 error: t.err | cut -c1-250; continue; }
     for scene in a b c; do
         perf stat -x, -e instructions:u -o p1 ./$exe $scene r 100 > /dev/null; perf stat -x, -e instructions:u -o p2 ./$exe $scene r 1100 > /dev/null
         echo "rule ${forms[form]} check=$has_check scene $scene: $(( ($(instructions p2) - $(instructions p1)) / 1000 )) instructions, ns: $(taskset -c 1 ./$exe $scene r)"
