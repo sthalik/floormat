@@ -4,13 +4,12 @@
 #include <algorithm>
 #include <chrono>
 
-
 int main()
 {
     using clock = std::chrono::steady_clock;
     constexpr usize num_runs = 41;
     const char* text = "tell bob that the baker was killed by alice";
-    for (u64 num_people : {0, 15, 45, 95, 195})
+    for (u64 num_people : {0, 15, 45, 95, 195, 995})
         for (bool is_compiled : {false, true})
         {
             std::array<double, num_runs> start_times, longest_times, total_times;
@@ -38,7 +37,7 @@ int main()
                 std::sort(v.begin(), v.end());
                 std::printf("  %s %8.1f %8.1f %8.1f", name, v.front(), v[v.size() / 2], v.back());
             };
-            std::printf("%3d people %s items %5zu expected %5zu next %5zu", int(num_people) + 5, is_compiled ? "compiled   " : "interpreted", num_items, num_expected, num_next);
+            std::printf("%4d people %s items %5zu expected %5zu next %5zu", int(num_people) + 5, is_compiled ? "compiled   " : "interpreted", num_items, num_expected, num_next);
             print("start", start_times), print("slowest word", longest_times), print("sentence", total_times);
             std::puts("");
         }
