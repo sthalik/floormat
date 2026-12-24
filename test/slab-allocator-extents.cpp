@@ -212,7 +212,9 @@ template<u32 Size>
     constexpr u32 num_arrays = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab;
     constexpr u32 num_freed = (num_arrays + 2) / 3;
     constexpr u32 num_freed_in_first_slab = (P.num_buffers_in_first_slab + 2) / 3;
-    constexpr u32 max_per_refill = slab::detail::array_deallocator::max_buffers_per_refill;
+    constexpr u32 max_buffers_per_refill = slab::detail::array_deallocator::max_buffers_per_refill;
+    constexpr bool is_full_refill = num_arrays - num_freed >= 8 * max_buffers_per_refill;
+    constexpr u32 max_per_refill = is_full_refill ? max_buffers_per_refill : max_buffers_per_refill / 4;
     R r;
     volatile usize hidden_bytes = Size;
     const usize bytes = hidden_bytes;

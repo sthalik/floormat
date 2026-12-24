@@ -279,8 +279,7 @@ char* allocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool
 template<u32 NumWords, u32 BufferBytes>
 char* refill_cached_buffers(array_deallocator& d, usize bytes) noexcept
 {
-    constexpr u32 max_buffers = array_deallocator::max_buffers_per_refill;
-    constexpr u64 adjacent_buffer_bits = (u64{1} << max_buffers) - 1;
+    constexpr u32 max_buffers_per_refill = array_deallocator::max_buffers_per_refill;
     pool<thread_model::single_threaded>& pool = *d.pool;
     pool_state<thread_model::single_threaded>& s = pool.s;
     fm_debug3_assert(!BufferBytes || BufferBytes == pool.P.buffer_bytes);
@@ -291,6 +290,10 @@ char* refill_cached_buffers(array_deallocator& d, usize bytes) noexcept
     auto& f = *static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmap_of_lowest_nonfull_slab);
     char* const first_buffer = s.first_buffer_address_of_lowest_nonfull_slab;
     void** const buffers = d.cached_buffers;
+    // While few of a pool's buffers are allocated, a full refill would cache more than the program needs.
+    const u32 max_buffers = s.num_allocated_buffers < 8 * max_buffers_per_refill ? max_buffers_per_refill / 4
+                                                                                : max_buffers_per_refill;
+    const u64 adjacent_buffer_bits = ~u64{0} >> (64 - max_buffers);
     u64 summary = 1;
     if constexpr (NumWords > 1)
         summary = f.summary;
@@ -308,9 +311,10 @@ char* refill_cached_buffers(array_deallocator& d, usize bytes) noexcept
         if (!num_buffers && (word >> lowest_bit & adjacent_buffer_bits) == adjacent_buffer_bits &&
             (word_without_adjacent_buffers || summary_of_later_words))
         {
-            char* const lowest_buffer = first_buffer + (usize)(w * 64 + lowest_bit) * buffer_bytes;
+            const u32 highest_index = w * 64 + lowest_bit + max_buffers - 1;
+            char* const highest_buffer = first_buffer + (usize)highest_index * buffer_bytes;
             for (u32 i = 0; i < max_buffers; i++)
-                buffers[i] = lowest_buffer + (usize)(max_buffers - 1 - i) * buffer_bytes;
+                buffers[i] = highest_buffer - (usize)i * buffer_bytes;
             num_buffers = max_buffers;
             word = word_without_adjacent_buffers;
         }
