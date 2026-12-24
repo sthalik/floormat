@@ -31,6 +31,55 @@ void test_buffer_freed_twice()
     r.template deallocate<16, 16>(p);
 }
 
+void test_cached_array_freed_twice()
+{
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
+    static never_destroyed<R> resource;
+    R& r = resource.value;
+    void* const p = r.allocate_array<16>(48);
+    void* const q = r.allocate_array<16>(48);
+    r.deallocate_array<16>(q, 48);
+    r.deallocate_array<16>(p, 48);
+    r.deallocate_array<16>(p, 48);
+    free_cached_buffers(r);
+}
+
+void deallocate_wrongly_with_cached_arrays(u32 i)
+{
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
+    static never_destroyed<R> resource;
+    R& r = resource.value;
+    char* p[11];
+    for (char*& x : p)
+        x = static_cast<char*>(r.allocate_array<16>(48));
+    const auto deallocate_first = [&](u32 n) {
+        for (u32 j = 0; j < n; j++)
+            r.deallocate_array<16>(p[j], 48);
+    };
+    switch (i)
+    {
+    case 0: // an array that went back to its slab
+        deallocate_first(9);
+        r.deallocate_array<16>(p[8], 48);
+        break;
+    case 1: // a cached array that was not the last one freed
+        deallocate_first(3);
+        r.deallocate_array<16>(p[0], 48);
+        break;
+    case 2: // not the start of an array
+        deallocate_first(3);
+        r.deallocate_array<16>(p[10] + 16, 48);
+        break;
+    case 3: // another pool's size
+        r.deallocate_array<16>(r.allocate_array<16>(64), 64);
+        r.deallocate_array<16>(p[10], 64);
+        break;
+    default:
+        break;
+    }
+    free_cached_buffers(r);
+}
+
 template<u32 Size>
 void test_buffer_freed_again_after_merge()
 {
@@ -101,6 +150,16 @@ void Test::test_slab_buffer_freed_twice_single_threaded()
 void Test::test_slab_buffer_freed_twice_multi_threaded()
 {
     test_buffer_freed_twice<multi_threaded>();
+}
+
+void Test::test_slab_cached_array_freed_twice()
+{
+    test_cached_array_freed_twice();
+}
+
+void Test::test_slab_wrong_deallocation_with_cached_arrays(u32 i)
+{
+    deallocate_wrongly_with_cached_arrays(i);
 }
 
 void Test::test_slab_16_byte_buffer_freed_again_after_merge()
