@@ -42,6 +42,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <dlfcn.h> /* dladdr(), needs also -ldl */
+#include <pwd.h> /* getpwuid_r() */
 #endif
 
 /* Unix, Emscripten file & directory access */
@@ -833,16 +834,40 @@ Containers::Optional<Containers::String> currentDirectory() {
     #endif
 }
 
+#if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
+namespace {
+
+/* Returns the home directory from $HOME or else from the password database,
+   and NullOpt if neither has an absolute path */
+Containers::Optional<Containers::String> findHomeDirectory() {
+    const char* const home = std::getenv("HOME");
+    if(home && home[0] == '/')
+        return Containers::String{home};
+
+    #ifdef CORRADE_TARGET_UNIX
+    struct passwd entry;
+    struct passwd* found = nullptr;
+    Containers::Array<char> buffer;
+    arrayResize(buffer, NoInit, 1024);
+    while(getpwuid_r(getuid(), &entry, buffer.data(), buffer.size(), &found) == ERANGE)
+        arrayResize(buffer, NoInit, buffer.size()*2);
+    if(found && found->pw_dir && found->pw_dir[0] == '/')
+        return Containers::String{found->pw_dir};
+    #endif
+
+    return {};
+}
+
+}
+#endif
+
 Containers::Optional<Containers::String> homeDirectory() {
     /* Unix, Emscripten */
     #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
-    const char* const h = std::getenv("HOME");
-    if(!h) {
-        Error{} << "Path::homeDirectory(): $HOME not available";
-        return {};
-    }
-
-    return Containers::String{h};
+    Containers::Optional<Containers::String> home = findHomeDirectory();
+    if(!home)
+        Error{} << "Path::homeDirectory(): neither $HOME nor the password database has an absolute path";
+    return home;
 
     /* Windows (not Store/Phone) */
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
@@ -880,30 +905,32 @@ Containers::Optional<Containers::String> configurationDirectory(const Containers
     #ifdef CORRADE_TARGET_APPLE
     /* Not delegating into homeDirectory() as the (admittedly rare) error
        message would have a confusing source */
-    const char* const home = std::getenv("HOME");
+    const Containers::Optional<Containers::String> home = findHomeDirectory();
     if(!home) {
-        Error{} << "Path::configurationDirectory(): $HOME not available";
+        Error{} << "Path::configurationDirectory(): neither $HOME nor the password database has an absolute path";
         return {};
     }
 
-    return join({home, "Library/Application Support"_s, applicationName});
+    return join({*home, "Library/Application Support"_s, applicationName});
 
     /* XDG-compliant Unix (not using CORRADE_TARGET_UNIX, because that is a
        superset), Emscripten */
     #elif defined(__unix__) || defined(CORRADE_TARGET_EMSCRIPTEN)
     const Containers::String lowercaseApplicationName = Utility::String::lowercase(applicationName);
-    if(const char* const config = std::getenv("XDG_CONFIG_HOME"))
+    /* The XDG Base Directory Specification says to ignore a relative path */
+    const char* const config = std::getenv("XDG_CONFIG_HOME");
+    if(config && config[0] == '/')
         return join(config, lowercaseApplicationName);
 
     /* Not delegating into homeDirectory() as the (admittedly rare) error
        message would have a confusing source */
-    const char* const home = std::getenv("HOME");
+    const Containers::Optional<Containers::String> home = findHomeDirectory();
     if(!home) {
-        Error{} << "Path::configurationDirectory(): neither $XDG_CONFIG_HOME nor $HOME available";
+        Error{} << "Path::configurationDirectory(): neither $XDG_CONFIG_HOME, $HOME nor the password database has an absolute path";
         return {};
     }
 
-    return join({home, ".config"_s, lowercaseApplicationName});
+    return join({*home, ".config"_s, lowercaseApplicationName});
 
     /* Windows (not Store/Phone) */
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
