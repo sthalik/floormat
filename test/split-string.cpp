@@ -301,10 +301,14 @@ void test_substring_longer_than_input()
     compare(split_string_on_substring(str, "abcd"_s), whole);
 }
 
+// GCC 16.2's LTO can give a string literal two addresses on Windows, but not a named array.
+// https://gcc.gnu.org/bugzilla/show_bug.cgi?id=88925
+constexpr char text_with_mixed_line_endings[] = "a\r\nb\nc\r\n";
+
 void test_any_substring()
 {
     // Both line endings in one list. The longer match wins the tie whatever order it is in.
-    constexpr auto str = "a\r\nb\nc\r\n"_s;
+    constexpr StringView str{text_with_mixed_line_endings, array_size(text_with_mixed_line_endings)-1};
     constexpr StringView eol_a[] = { "\n"_s, "\r\n"_s };
     constexpr StringView eol_b[] = { "\r\n"_s, "\n"_s };
     constexpr part keep[] = { {0, 1}, {3, 1}, {5, 1}, {8, 0} };
@@ -398,7 +402,7 @@ void test_substring_alignment_sweep()
 
 void test_any_substring_initializer_list()
 {
-    constexpr auto str = "a\r\nb\nc\r\n"_s;
+    constexpr StringView str{text_with_mixed_line_endings, array_size(text_with_mixed_line_endings)-1};
     constexpr part keep[] = { {0, 1}, {3, 1}, {5, 1}, {8, 0} };
     compare(split_string_on_any_substring(str, {"\n"_s, "\r\n"_s}), str, keep);
     compare(split_string_on_any_substring(str, {"\r\n"_s, "\n"_s}), str, keep);
