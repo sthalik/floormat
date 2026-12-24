@@ -3,6 +3,7 @@
 #include "search-pred.hpp"
 #include "compat/defs.hpp"
 #include "compat/safe-ptr.hpp"
+#include "compat/scratch-buffer.hpp"
 #include <cr/ArrayView.h>
 #include <cr/Optional.h>
 #include <mg/Range.h>
@@ -110,6 +111,26 @@ struct finder
 private:
     struct Impl;
     safe_ptr<Impl> impl;
+};
+
+/// Tests a body of body_size centered on pos against many threat positions with one R-tree search. Nothing
+/// may change the world's colliders while it exists.
+class body_checker
+{
+    world& _w;
+    point _pos;
+    Vector2ui _body_size;
+    ScratchBuffer<Range2Di> _rects;
+
+public:
+    /// @param threats The positions that is_hidden_from() will be called with.
+    body_checker(world& w, point pos, Vector2ui body_size, ArrayView<const point> threats);
+    ~body_checker() noexcept;
+    fm_DISABLE_MOVE_COPY(body_checker);
+
+    /// True when threat sees no pixel of the body, tested as finder::is_hidden_at() does for a spot with axis.
+    /// threat must lie in the smallest box holding all of threats.
+    bool is_hidden_from(point threat, Vector2i axis) const;
 };
 
 } // namespace floormat::Cover::Point

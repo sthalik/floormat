@@ -21,7 +21,7 @@ u32 max_search_path_length(point from, point to);
 // from threat, threat in a neighbor octant, or threat walked up to threat_reach px. Cover grids read 2 more.
 u32 search_chunk_radius(point at, point threat, u32 radius, const Cover::Script::options& o);
 
-// is_hidden_at calls that test spots against reach_positions(), each up to 6 microseconds among dense scenery.
+// Body checks per update that test spots against reach_positions().
 // A spot whose test runs out of them is tested further in the next update.
 constexpr inline u32 max_search_body_checks_per_update = 80;
 

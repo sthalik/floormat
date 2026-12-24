@@ -120,9 +120,9 @@ struct visibility_tests
     point to_point(Vector2i px) const { return q_pos + (px - P); }
     bool is_passable(Vector2i center) const;
     int reach(Vector2i dir) const;
-    void collect_rects(Vector2i threat, Vector2i qlo, Vector2i qhi, ScratchBuffer<Range2Di>& out) const;
+    void collect_rects(Vector2i qlo, Vector2i qhi, ScratchBuffer<Range2Di>& out) const;
     square_box body_at(Vector2i pos, Vector2i axis, Vector2i across, Vector2i threat) const;
-    void build_runs(const square_box& body, int max_shift, Vector2i axis, Vector2i across,
+    void build_runs(Vector2i threat, const square_box& body, int max_shift, Vector2i axis, Vector2i across,
                     ArrayView<const Range2Di> from);
     bool is_hidden(const square_box& body) const;
     bool is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects);
@@ -170,10 +170,9 @@ int visibility_tests::reach(Vector2i dir) const
     return Math::dot(Math::max(dir, Vector2i{0}), ext_hi) + Math::dot(Math::max(-dir, Vector2i{0}), ext_lo);
 }
 
-// Appends the rects that the box from qlo to qhi touches, relative to threat and doubled. The
-// rects a ray skips are left out the same way.
-void visibility_tests::collect_rects(Vector2i threat, Vector2i qlo, Vector2i qhi,
-                                     ScratchBuffer<Range2Di>& out) const
+// Appends the rects that the box from qlo to qhi touches, doubled. The rects a ray skips are left out
+// the same way.
+void visibility_tests::collect_rects(Vector2i qlo, Vector2i qhi, ScratchBuffer<Range2Di>& out) const
 {
     const auto z = q_pos.chunk3().z;
     const auto chunk_of = [](int px) { return floormat::floor_div(px + half_tile<int>, chunk_size<int>); };
@@ -191,7 +190,7 @@ void visibility_tests::collect_rects(Vector2i threat, Vector2i qlo, Vector2i qhi
                 const auto pmin = Vector2i(r.min()), pmax = Vector2i(r.max());
                 if (x.pass < min_pass && (pmin < pmax).all()
                     && Search::without_critters(*c, x) != path_search_continue::pass)
-                    out.push_back({(pmin + origin - threat)*2 - Vector2i{1}, (pmax + origin - threat)*2 - Vector2i{1}});
+                    out.push_back({(pmin + origin)*2 - Vector2i{1}, (pmax + origin)*2 - Vector2i{1}});
                 return true;
             });
         }
@@ -206,8 +205,8 @@ square_box visibility_tests::body_at(Vector2i pos, Vector2i axis, Vector2i acros
 
 // A ray aimed anywhere hits a rect when it touches a closed pixel square (bresenham_line::orthogonal_at).
 // Only squares nearer than the body's near face surely come first. Open ranges let a grazing ray pass.
-void visibility_tests::build_runs(const square_box& body, int max_shift, Vector2i axis, Vector2i across,
-                                  ArrayView<const Range2Di> from)
+void visibility_tests::build_runs(Vector2i threat, const square_box& body, int max_shift, Vector2i axis,
+                                  Vector2i across, ArrayView<const Range2Di> from)
 {
     runs.clear();
     runs.resize(NoInit, (u32)from.size());
@@ -215,12 +214,13 @@ void visibility_tests::build_runs(const square_box& body, int max_shift, Vector2
     u32 n = 0;
     for (const auto& r : from)
     {
-        const auto da = (i64)Math::dot(-r.min(), axis), db = (i64)Math::dot(-r.max(), axis);
+        const auto min = r.min() - threat*2, max = r.max() - threat*2;
+        const auto da = (i64)Math::dot(-min, axis), db = (i64)Math::dot(-max, axis);
         // 1 is half a pixel, where the threat's own pixel ends
         const auto d0 = Math::max(Math::min(da, db), i64{1}), d1 = Math::min(Math::max(da, db), body.d0);
         if (d0 >= d1)
             continue;
-        const auto s = slopes_of({ d0, d1, Math::dot(r.min(), across), Math::dot(r.max(), across) });
+        const auto s = slopes_of({ d0, d1, Math::dot(min, across), Math::dot(max, across) });
         // Slopes the body doesn't touch at any shift up to max_shift px can't hide it.
         if (s.hi < body_slopes.lo || body_slopes.hi < s.lo)
             continue;
@@ -259,13 +259,13 @@ bool visibility_tests::is_hidden(const square_box& body) const
 }
 
 // True when threat sees no pixel of a body centered on pos, judged along axis and along the axis toward threat.
-// rects holds collect_rects() for threat over a box holding threat and the body, or over a larger one.
+// rects holds collect_rects() over a box holding threat and the body, or over a larger one.
 bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects)
 {
     const auto seen_along = [&](Vector2i ax) {
         const auto ac = across_of(ax);
         const auto body = body_at(pos, ax, ac, threat);
-        build_runs(body, 0, ax, ac, rects);
+        build_runs(threat, body, 0, ax, ac, rects);
         return !is_hidden(body);
     };
     const auto own = axis_toward(threat - pos);
@@ -276,8 +276,7 @@ bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis
 bool visibility_tests::is_hidden_from(Vector2i threat, Vector2i pos, Vector2i axis, ScratchBuffer<Range2Di>& rects)
 {
     rects.clear();
-    collect_rects(threat, Math::min(threat, pos - ext_lo) - Vector2i{1}, Math::max(threat, pos + ext_hi) + Vector2i{1},
-                  rects);
+    collect_rects(Math::min(threat, pos - ext_lo) - Vector2i{1}, Math::max(threat, pos + ext_hi) + Vector2i{1}, rects);
     return is_hidden_by(threat, pos, axis, rects);
 }
 
@@ -300,7 +299,7 @@ bool visibility_tests::is_hidden_from_threat_in_neighbor_octants(Vector2i pos, V
 end_step visibility_tests::end_test(Vector2i pos, Vector2i axis, Vector2i across)
 {
     const auto body = body_at(pos, axis, across, T);
-    build_runs(body, 0, axis, across, end_rects);
+    build_runs(T, body, 0, axis, across, end_rects);
     if (!is_hidden(body) || !is_hidden_from_threat_in_neighbor_octants(pos, axis))
         return end_step::seen;
     return is_passable(pos) && !is_passable(pos + axis) ? end_step::hidden : end_step::stopped;
@@ -312,7 +311,7 @@ Vector2i visibility_tests::move_spot_to_cover_end(Vector2i pos, Vector2i axis, V
 {
     const auto m = (int)max_cover_end_dist;
     end_rects.clear();
-    collect_rects(T, Math::min(T, pos - ext_lo - across*m) - Vector2i{1},
+    collect_rects(Math::min(T, pos - ext_lo - across*m) - Vector2i{1},
                   Math::max(T, pos + ext_hi + across*m) + Vector2i{1}, end_rects);
     bool live[2] = { true, true };
     int lo[2] = { 0, 0 };
@@ -629,7 +628,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
     {
         // Every segment from the threat to a body stays in this box, so one search serves all candidates.
         const auto spread = Vector2i{range + 1} + Math::max(X.ext_lo, X.ext_hi);
-        X.collect_rects(T, Math::min(T, cand_lo - spread) - Vector2i{1}, Math::max(T, cand_hi + spread) + Vector2i{1},
+        X.collect_rects(Math::min(T, cand_lo - spread) - Vector2i{1}, Math::max(T, cand_hi + spread) + Vector2i{1},
                         rects);
     }
 
@@ -689,7 +688,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
         if (!p)
             continue;
         auto body = X.body_at(*p, axis, across, T);
-        X.build_runs(body, range, axis, across, rects);
+        X.build_runs(T, body, range, axis, across, rects);
         auto seen = !X.is_hidden(body);
         if (seen)
         {
@@ -698,7 +697,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
                 {
                     p = x;
                     body = X.body_at(*p, axis, across, T);
-                    X.build_runs(body, 0, axis, across, rects);
+                    X.build_runs(T, body, 0, axis, across, rects);
                 }
             seen = !X.is_hidden(body);
         }
@@ -732,10 +731,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
 
 bool finder::is_hidden_at(world& w, point threat, const spot& s, Vector2ui body_size)
 {
-    fm_assert(s.pos.chunk3().z == threat.chunk3().z);
-    visibility_tests X{w, {s.pos, body_size, threat, 0}, Search::never_continue};
-    ScratchBuffer<Range2Di> rects;
-    return X.is_hidden_from(X.T, X.P, s.axis, rects);
+    return body_checker{w, s.pos, body_size, {&threat, 1}}.is_hidden_from(threat, s.axis);
 }
 
 bool finder::is_hidden_from_threat_in_neighbor_octants(world& w, point threat, const spot& s, Vector2ui body_size,
@@ -751,48 +747,63 @@ point finder::move_to_cover_end(world& w, const query& q, Vector2i axis, const S
 {
     fm_assert(q.pos.chunk3().z == q.threat.chunk3().z);
     visibility_tests X{w, q, pred};
-    ScratchBuffer<Range2Di> rects;
     const auto across = across_of(axis);
     const auto end = X.move_spot_to_cover_end(X.P, axis, across);
-    const auto hidden_from_all = [&](Vector2i pos) {
-        for (const auto& t : also_from)
-            if (!X.is_hidden_from(Vector3i(t).xy(), pos, axis, rects))
+    if (end == X.P || also_from.isEmpty())
+        return X.to_point(end);
+    // Every segment from an also_from point to a body on the stretch lies in this box.
+    auto lo = Math::min(X.P, end) - X.ext_lo, hi = Math::max(X.P, end) + X.ext_hi;
+    for (const auto& pt : also_from)
+    {
+        lo = Math::min(lo, Vector3i(pt).xy());
+        hi = Math::max(hi, Vector3i(pt).xy());
+    }
+    ScratchBuffer<Range2Di> rects;
+    X.collect_rects(lo - Vector2i{1}, hi + Vector2i{1}, rects);
+    const auto is_hidden_from_all = [&](Vector2i pos) {
+        for (const auto& pt : also_from)
+            if (!X.is_hidden_by(Vector3i(pt).xy(), pos, axis, rects))
                 return false;
         return true;
     };
-    if (end == X.P || hidden_from_all(end))
+    if (is_hidden_from_all(end))
         return X.to_point(end);
     // Assumes the stretch nearer q.pos stays hidden, as the move does.
     const auto len = Math::abs(end.x() - X.P.x()) + Math::abs(end.y() - X.P.y());
     const auto dir = (end - X.P)/len;
-    // Each also_from point gets one R-tree search, on the first step testing it, for a box holding the stretch.
-    const auto lo = Math::min(X.P, end) - X.ext_lo - Vector2i{1};
-    const auto hi = Math::max(X.P, end) + X.ext_hi + Vector2i{1};
-    ScratchBuffer<Range2Di> also_from_rects;
-    ScratchBuffer<u32> also_from_rect_ends;
     auto a = 0, b = len;
     while (b - a > 1)
     {
         const auto mid = (a + b)/2;
         const auto pos = X.P + dir*mid;
-        auto hidden = X.end_test(pos, axis, across) == end_step::hidden;
-        for (auto i = 0u; hidden && i < also_from.size(); i++)
-        {
-            const auto t = Vector3i(also_from[i]).xy();
-            if (i == also_from_rect_ends.size())
-            {
-                X.collect_rects(t, Math::min(t - Vector2i{1}, lo), Math::max(t + Vector2i{1}, hi), also_from_rects);
-                also_from_rect_ends.push_back(also_from_rects.size());
-            }
-            const auto first = i ? also_from_rect_ends[i - 1] : 0u;
-            hidden = X.is_hidden_by(t, pos, axis, {also_from_rects.data() + first, also_from_rect_ends[i] - first});
-        }
-        if (hidden)
+        if (X.end_test(pos, axis, across) == end_step::hidden && is_hidden_from_all(pos))
             a = mid;
         else
             b = mid;
     }
     return X.to_point(X.P + dir*a);
+}
+
+body_checker::body_checker(world& w, point pos, Vector2ui body_size, ArrayView<const point> threats) :
+    _w{w}, _pos{pos}, _body_size{body_size}
+{
+    const visibility_tests X{w, {pos, body_size, pos, 0}, Search::never_continue};
+    auto lo = X.P - X.ext_lo, hi = X.P + X.ext_hi;
+    for (const auto& pt : threats)
+    {
+        lo = Math::min(lo, Vector3i(pt).xy());
+        hi = Math::max(hi, Vector3i(pt).xy());
+    }
+    X.collect_rects(lo - Vector2i{1}, hi + Vector2i{1}, _rects);
+}
+
+body_checker::~body_checker() noexcept = default;
+
+bool body_checker::is_hidden_from(point threat, Vector2i axis) const
+{
+    fm_assert(_pos.chunk3().z == threat.chunk3().z);
+    visibility_tests X{_w, {_pos, _body_size, threat, 0}, Search::never_continue};
+    return X.is_hidden_by(X.T, X.P, axis, _rects);
 }
 
 } // namespace floormat::Cover::Point

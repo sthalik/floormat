@@ -366,6 +366,7 @@ Optional<u32> reach_positions_hidden_from::count_reach_positions_seeing(critter&
         arrayReserve(next_seeing_positions, reach.size() + reach.size()/2);
     arrayClear(next_positions);
     arrayClear(next_seeing_positions);
+    Optional<Cover::Point::body_checker> checker;
     auto count = 0u;
     auto is_unknown = false;
     for (const auto& pt : reach)
@@ -379,7 +380,10 @@ Optional<u32> reach_positions_hidden_from::count_reach_positions_seeing(critter&
                 continue;
             }
             max_body_checks--;
-            is_seeing = !t.is_hidden_at(c, pt, s.pos, s.axis);
+            if (!checker)
+                checker.emplace(c.world(), s.pos, Vector2ui(c.bbox_size), reach);
+            t.counters.num_body_checks++;
+            is_seeing = !checker->is_hidden_from(pt, s.axis);
         }
         if (!is_seeing)
             arrayAppend(next_positions, pt);

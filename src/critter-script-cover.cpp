@@ -37,8 +37,7 @@ constexpr Ns retry_time = Second;
 // On a retreat path that is_seen_on_path rejected, a search holding a fallback spot takes it once it has scanned
 // the npc's tile and the 8 around it.
 constexpr u32 tiles_searched_before_give_up = 9;
-// is_hidden_at calls per update that test the cover against reach_positions() points. One took up to 6.16 µs in
-// the densest benchmark scene.
+// Body checks per update that test the cover against reach_positions() points.
 constexpr u32 max_reach_body_checks_per_update = 32;
 
 struct cover_script;

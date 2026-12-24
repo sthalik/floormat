@@ -514,6 +514,42 @@ void test_max_fills()
     fm_assert(warm.found && !warm.out_of_fills && warm.fills == 0 && warm.pos == whole.pos);
 }
 
+// A body_checker made for threats on all sides of the body gives each the answer is_hidden_at() gives it alone.
+void test_body_checker()
+{
+    auto w = world();
+    add_ground(w);
+    add_blocker(w, {7, 8}, {16, 96});
+    add_blocker(w, {9, 4}, {96, 16});
+    add_blocker(w, {4, 11}, {16, 16});
+    add_blocker(w, {11, 11}, {48, 24}, {5, -7});
+    // reaches past the chunk's east edge
+    add_blocker(w, {15, 6}, {40, 40}, {20, 0});
+    rebuild(w);
+
+    Array<point> threats;
+    arrayReserve(threats, 11*11);
+    for (auto y = -37; y < 1024 + 64; y += 107)
+        for (auto x = -53; x < 1024 + 64; x += 109)
+            arrayAppend(threats, at_px({x, y}));
+    Cover::Point::finder finder;
+    auto num_hidden = 0u, num_seen = 0u;
+    for (auto y = 19; y < 1024; y += 163)
+        for (auto x = 11; x < 1024; x += 149)
+        {
+            const auto pos = at_px({x, y});
+            const Cover::Point::body_checker checker{w, pos, body, threats};
+            for (const auto& threat : threats)
+                for (const auto axis : { Cover::Point::axis_toward(threat - pos), Vector2i{1, 0}, Vector2i{0, -1} })
+                {
+                    const auto is_hidden = finder.is_hidden_at(w, threat, {pos, axis}, body);
+                    fm_assert(checker.is_hidden_from(threat, axis) == is_hidden);
+                    (is_hidden ? num_hidden : num_seen)++;
+                }
+        }
+    fm_assert(num_hidden > 100 && num_seen > 100);
+}
+
 // test_narrow_pillar_rejected's pillar, then a wall the npc is nearer to. The pillar's candidates
 // are tried after the wall's first spot, so the list's search rejects them past pos.
 void test_lists_past_rejected()
@@ -5017,6 +5053,7 @@ void Test::test_cover_point()
     test_spot_taken();
     test_lists_cover_spots();
     test_max_fills();
+    test_body_checker();
     test_lists_past_rejected();
     test_lists_by_area(0);
     test_lists_by_area(3);

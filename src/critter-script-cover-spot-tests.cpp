@@ -129,11 +129,12 @@ bool spot_tests::has_hidden_position_nearby(critter& c, const Cover::Script::opt
     for (auto i = 0u; i < spots.size() && !found; i++)
     {
         const auto q = spots[i];
+        const Cover::Point::body_checker checker{w, q, body, threat_positions};
         found = true;
         for (const auto& t : threat_positions)
         {
             counters.num_path_body_checks++;
-            if (!_finder.is_hidden_at(w, t, {q, Cover::Point::axis_toward(t - q)}, body))
+            if (!checker.is_hidden_from(t, Cover::Point::axis_toward(t - q)))
             {
                 found = false;
                 break;
@@ -164,10 +165,11 @@ bool spot_tests::is_seen_on_path_impl(critter& c, const Cover::Script::options& 
     const auto body = Vector2ui(c.bbox_size);
     bool hidden_before = is_seen_at_start_counted, seen_past_start = false;
     const auto is_seen_after_hidden = [&](point pos, float walked) {
+        const Cover::Point::body_checker checker{w, pos, body, threat_positions};
         for (const auto& t : threat_positions)
         {
             counters.num_path_body_checks++;
-            if (!_finder.is_hidden_at(w, t, {pos, Cover::Point::axis_toward(t - pos)}, body))
+            if (!checker.is_hidden_from(t, Cover::Point::axis_toward(t - pos)))
             {
                 seen_past_start |= !hidden_before && walked > max_seen_from_path_start;
                 return hidden_before;
