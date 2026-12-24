@@ -1,5 +1,6 @@
 #include "lightmap.hpp"
 #include "compat/assert.hpp"
+#include "compat/scratch-buffer.inl"
 #include "compat/zip.hpp"
 #include "src/tile-defs.hpp"
 #include "src/chunk.hpp"
@@ -16,7 +17,6 @@
 #include <utility>
 #include <cr/StructuredBindings.h>
 #include <cr/ArrayViewStl.h>
-#include <cr/GrowableArray.h>
 #include <cr/Pair.h>
 #include <cr/Iterable.h>
 #include <mg/Color.h>
@@ -224,7 +224,6 @@ lightmap_shader::lightmap_shader(texture_unit_cache& tuc) : tuc{tuc}
 
     framebuffer = make_framebuffer(Vector2i((int)real_image_size), GL::SamplerWrapping::ClampToBorder,
                                    GL::SamplerFilter::Nearest);
-    arrayReserve(chunks_near_window, 64);
 
     auto blend_vertexes = Quads::quad {{
         {  1, -1, 0 }, /* 3--1  1 */
@@ -429,12 +428,10 @@ void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chu
             has_visible_chunk = true;
         }
 
-    arrayClear(chunks_near_window);
+    ScratchBuffer<chunk*> chunks_near_window;
     if (has_visible_chunk)
     {
-        const auto n = (usize)(max - min + Vector2i{3}).product();
-        if (arrayCapacity(chunks_near_window) < n)
-            arrayReserve(chunks_near_window, n + n/2);
+        chunks_near_window.reserve((u32)(max - min + Vector2i{3}).product());
         for (int j = min.y() - 1; j <= max.y() + 1; j++)
             for (int i = min.x() - 1; i <= max.x() + 1; i++)
             {
@@ -447,7 +444,7 @@ void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chu
                     }
                 if (is_near_visible_chunk)
                     if (auto* c = w.at(chunk_coords_{(i16)i, (i16)j, z_level}))
-                        arrayAppend(chunks_near_window, c);
+                        chunks_near_window.push_back(c);
             }
     }
 

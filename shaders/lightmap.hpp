@@ -124,7 +124,6 @@ private:
                block_uniform_buf{GL::Buffer::TargetHint::Uniform, };
     Array<std::array<shadow_vertex, 4>> vertexes;
     Array<Quads::indexes> indexes;
-    Array<chunk*> chunks_near_window;
     u32 count = 0, capacity = 0;
     Framebuffer framebuffer, window_sized_framebuffer;
     Framebuffer* render_target = &framebuffer;
