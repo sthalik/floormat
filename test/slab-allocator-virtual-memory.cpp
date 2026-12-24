@@ -86,7 +86,7 @@ bool is_page_committed(const void* p)
 
 struct alignas(8192) large_aligned_object { char bytes[65536 + 8192]; };
 
-void test_large_buffers()
+[[fm_noinline]] void test_large_buffers()
 {
     using R = slab::memory_resource<void, with_arrays_mapped_above_largest_slab>;
     static_assert(R::size_class_index(65536 + 16, 1) == (u32)-1);
@@ -140,7 +140,7 @@ void test_large_buffers()
     fm_assert(!r.arena().base);
 }
 
-void test_resource_objects()
+[[fm_noinline]] void test_resource_objects()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     auto is_inside = [](const void* p, const virtual_memory& m) { return (uptr)p - (uptr)m.data() < m.size(); };
@@ -180,7 +180,7 @@ void test_resource_objects()
 }
 
 template<slab::tunables Tunables>
-void test_arena_base_alignment()
+[[fm_noinline]] void test_arena_base_alignment()
 {
     using R = slab::memory_resource<void, Tunables>;
     R r;
@@ -199,7 +199,7 @@ void test_arena_base_alignment()
 }
 
 template<slab::tunables Tunables>
-void test_buffers_on_both_sides_of_bytes_until_superpages()
+[[fm_noinline]] void test_buffers_on_both_sides_of_bytes_until_superpages()
 {
     using R = slab::memory_resource<void, Tunables>;
     static_assert(R::template pool_constants<6000, 16>.slab_bytes == 60000);
@@ -241,7 +241,7 @@ void test_buffers_on_both_sides_of_bytes_until_superpages()
 }
 
 template<slab::tunables Tunables>
-void test_commits_past_bytes_until_superpages()
+[[fm_noinline]] void test_commits_past_bytes_until_superpages()
 {
     using R = slab::memory_resource<void, Tunables>;
     constexpr u32 bytes = 65536, n = (1 << 20) / bytes + 1;
@@ -332,7 +332,7 @@ bool is_nh_flag_shown_in_smaps()
 }
 
 template<slab::tunables Tunables>
-void test_arena_without_huge_pages_below_bytes_until_superpages()
+[[fm_noinline]] void test_arena_without_huge_pages_below_bytes_until_superpages()
 {
     if (!is_nh_flag_shown_in_smaps())
         return;
@@ -370,7 +370,7 @@ constexpr slab::tunables small_reservation_tunables{.arena_reservation_bytes = 4
                                                    .buffer_source = slab::buffer_source::slabs};
 static_assert(((4 << 20) - small_reservation_tunables.bytes_until_superpages) % (2 << 20) != 0);
 
-void test_small_reservation_filled_to_last_slab()
+[[fm_noinline]] void test_small_reservation_filled_to_last_slab()
 {
     using R = slab::memory_resource<void, small_reservation_tunables>;
     constexpr u32 num_resources = 4, n = (4 << 20) / sizeof(u32_array<4>);
@@ -429,7 +429,7 @@ MEMORY_BASIC_INFORMATION memory_basic_information(const void* p)
     return info;
 }
 
-void test_superpages_without_lock_memory_privilege()
+[[fm_noinline]] void test_superpages_without_lock_memory_privilege()
 {
     constexpr u32 superpage_bytes = 2 << 20, bytes = 65536, n = (1 << 20) / bytes + superpage_bytes / bytes + 1;
     if (sizeof(void*) != 8 || windows_enable_large_pages().page != superpage_bytes || !has_VirtualAlloc2())
@@ -500,7 +500,7 @@ void test_superpages_without_lock_memory_privilege()
 }
 #endif
 
-void test_guard_pages_in_slab_allocator()
+[[fm_noinline]] void test_guard_pages_in_slab_allocator()
 {
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::guard_pages, .has_pool_per_type = false};
     using R = slab::memory_resource<void, tunables>;
@@ -610,7 +610,7 @@ memory_usage process_memory_usage()
     return ret;
 }
 
-void test_pool_pointer_pages_committed_as_size_classes_get_used()
+[[fm_noinline]] void test_pool_pointer_pages_committed_as_size_classes_get_used()
 {
     constexpr slab::tunables tunables{.max_slab_bytes = 2 << 20, .buffer_source = slab::buffer_source::guard_pages,
                                       .has_pool_per_type = false};
@@ -627,7 +627,7 @@ void test_pool_pointer_pages_committed_as_size_classes_get_used()
         r[i].deallocate<16, 16>(p[i]);
 }
 
-void test_pools_without_slabs_reserving_no_memory()
+[[fm_noinline]] void test_pools_without_slabs_reserving_no_memory()
 {
     using R = slab::memory_resource<void, slab::tunables{.buffer_source = slab::buffer_source::guard_pages}>;
     R r;
@@ -650,7 +650,7 @@ void test_pools_without_slabs_reserving_no_memory()
 }
 #endif
 
-void test_arrays_above_largest_slab()
+[[fm_noinline]] void test_arrays_above_largest_slab()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     constexpr u32 slab_bytes = R::tunables.max_slab_bytes, extent_bytes = R::tunables.max_array_extent_bytes;
@@ -682,7 +682,7 @@ void test_arrays_above_largest_slab()
 }
 
 template<slab::thread_model Model, bool HasSuperpages>
-void test_decommitted_free_extents()
+[[fm_noinline]] void test_decommitted_free_extents()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
@@ -761,7 +761,7 @@ void test_decommitted_free_extents()
 }
 
 template<slab::thread_model Model>
-void test_release_unused_memory()
+[[fm_noinline]] void test_release_unused_memory()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 16 << 20,
                                       .max_array_extent_bytes = 4 << 20,
@@ -809,7 +809,7 @@ void test_release_unused_memory()
 }
 
 template<slab::thread_model Model>
-void test_release_unused_memory_decommitting_extent_under_64_kib()
+[[fm_noinline]] void test_release_unused_memory_decommitting_extent_under_64_kib()
 {
     using R = slab::memory_resource<void, without_guard_pages_or_superpages(Model)>;
     constexpr auto P = R::template pool_constants<48, 1>;
@@ -842,7 +842,7 @@ void test_release_unused_memory_decommitting_extent_under_64_kib()
 }
 
 template<slab::thread_model Model>
-void test_given_back_slab_under_64_kib_decommitted()
+[[fm_noinline]] void test_given_back_slab_under_64_kib_decommitted()
 {
     constexpr slab::tunables tunables{.max_first_slab_bytes = 64 << 10,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
@@ -879,7 +879,7 @@ void test_given_back_slab_under_64_kib_decommitted()
 }
 
 template<slab::thread_model Model>
-void test_release_unused_memory_giving_back_slab_emptied_twice()
+[[fm_noinline]] void test_release_unused_memory_giving_back_slab_emptied_twice()
 {
     using R = slab::memory_resource<void, without_guard_pages_or_superpages(Model)>;
     constexpr auto P = R::template pool_constants<sizeof(same_size_a), alignof(same_size_a)>;
@@ -898,7 +898,7 @@ void test_release_unused_memory_giving_back_slab_emptied_twice()
 }
 
 template<slab::thread_model Model>
-void test_full_reservation_reusing_slab_emptied_twice()
+[[fm_noinline]] void test_full_reservation_reusing_slab_emptied_twice()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 1 << 20,
                                       .max_first_slab_bytes = 64 << 10,
@@ -929,7 +929,7 @@ void test_full_reservation_reusing_slab_emptied_twice()
         r.template deallocate_array<16>(last_array, remaining_bytes);
 }
 
-void test_release_unused_memory_keeping_superpages_held_in_part()
+[[fm_noinline]] void test_release_unused_memory_keeping_superpages_held_in_part()
 {
     constexpr u32 superpage_bytes = 2 << 20, boundary = 1 << 20;
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
@@ -962,7 +962,7 @@ void test_release_unused_memory_keeping_superpages_held_in_part()
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
-void test_release_unused_memory_skipping_extent_without_whole_superpage()
+[[fm_noinline]] void test_release_unused_memory_skipping_extent_without_whole_superpage()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .max_array_extent_bytes = 16 << 20,
@@ -994,7 +994,7 @@ void test_release_unused_memory_skipping_extent_without_whole_superpage()
     fm_assert(arena.num_allocated_array_extents == 0);
 }
 
-void test_release_unused_memory_skipping_extent_without_committed_whole_superpage()
+[[fm_noinline]] void test_release_unused_memory_skipping_extent_without_committed_whole_superpage()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .max_array_extent_bytes = 16 << 20,
@@ -1035,7 +1035,7 @@ void test_release_unused_memory_skipping_extent_without_committed_whole_superpag
 }
 
 template<bool IsFreeSuperpageKeptCommitted>
-void test_superpages_of_free_extents()
+[[fm_noinline]] void test_superpages_of_free_extents()
 {
     constexpr u32 superpage_bytes = 2 << 20, boundary = 1 << 20;
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
@@ -1095,7 +1095,7 @@ void test_superpages_of_free_extents()
 }
 
 template<slab::thread_model Model>
-void test_reused_free_memory_postpones_decommitting()
+[[fm_noinline]] void test_reused_free_memory_postpones_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
@@ -1131,7 +1131,7 @@ void test_reused_free_memory_postpones_decommitting()
 }
 
 template<slab::thread_model Model, slab::decommit_policy DecommitPolicy, bool IsFreeExtentDecommittedLazily>
-void test_automatic_decommitting()
+[[fm_noinline]] void test_automatic_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
@@ -1181,7 +1181,7 @@ static_assert(slab::fixed_point_fraction{1}.numerator == slab::fixed_point_fract
 static_assert(slab::fixed_point_fraction{.1}.numerator == 1677722);
 
 template<slab::thread_model Model>
-void test_decommit_pass_from_high_to_low_watermark()
+[[fm_noinline]] void test_decommit_pass_from_high_to_low_watermark()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
@@ -1233,7 +1233,7 @@ void test_decommit_pass_from_high_to_low_watermark()
 }
 
 template<slab::thread_model Model>
-void test_merged_extent_counting_only_committed_bytes()
+[[fm_noinline]] void test_merged_extent_counting_only_committed_bytes()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 256 << 20,
                                       .max_array_extent_bytes = 32 << 20,
@@ -1269,7 +1269,7 @@ void test_merged_extent_counting_only_committed_bytes()
 }
 
 template<slab::thread_model Model>
-void test_reused_older_free_extents_not_postponing_decommitting()
+[[fm_noinline]] void test_reused_older_free_extents_not_postponing_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .max_array_extent_bytes = 16 << 20,
@@ -1311,7 +1311,7 @@ void test_reused_older_free_extents_not_postponing_decommitting()
 }
 
 template<slab::thread_model Model, u8 DecommitDelayInPasses>
-void test_decommit_delay_in_passes()
+[[fm_noinline]] void test_decommit_delay_in_passes()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .max_array_extent_bytes = 16 << 20,
@@ -1353,7 +1353,7 @@ void test_decommit_delay_in_passes()
 }
 
 template<slab::thread_model Model>
-void test_slabs_given_back_by_merge_decommitted()
+[[fm_noinline]] void test_slabs_given_back_by_merge_decommitted()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
@@ -1383,7 +1383,7 @@ void test_slabs_given_back_by_merge_decommitted()
 // The arena checks its decommit worklist after each pass, in Debug3 builds only.
 template<slab::thread_model Model, u32 BytesUntilSuperpages, bool IsFreeSuperpageKeptCommitted,
          slab::decommit_policy DecommitPolicy>
-void test_random_arrays_with_frequent_automatic_decommitting()
+[[fm_noinline]] void test_random_arrays_with_frequent_automatic_decommitting()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 512 << 20,
                                       .max_array_extent_bytes = 4 << 20,
@@ -1435,7 +1435,7 @@ void test_random_arrays_with_frequent_automatic_decommitting()
 }
 
 template<u32 BytesUntilSuperpages>
-void test_small_reservation_with_superpages()
+[[fm_noinline]] void test_small_reservation_with_superpages()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 1 << 20,
                                       .max_array_extent_bytes = 65536,

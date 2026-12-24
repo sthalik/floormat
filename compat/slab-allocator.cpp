@@ -1420,11 +1420,11 @@ void free_buffers_of_array_deallocators(const pool_constants& P, pool_state<thre
     for (u32 i = 0; i < s.num_array_deallocators; i++)
     {
         array_deallocator& d = s.array_deallocators[i];
-        for (u32 j = 0; j < d.num_cached_buffers; j++)
+        for (u32 j = 0; j < d.next_freed_array_index % array_deallocator::num_cached_buffer_entries; j++)
             deallocate_buffer<NumWords>(P, s, d.cached_buffers[j], P.buffer_bytes, P.buffer_index_multiplier,
                                         P.slab_bytes, P.num_buffers_per_slab, P.is_slab_of_last_deallocation_cached,
                                         P.is_empty_slab_given_back);
-        d.num_cached_buffers = 0;
+        d.next_freed_array_index &= ~(array_deallocator::num_cached_buffer_entries - 1);
     }
 }
 

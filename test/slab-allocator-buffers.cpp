@@ -46,7 +46,7 @@ static_assert(!can_allocate_object<slab::allocator<object_aligned_16384, default
 static_assert(!can_destroy<slab::allocator<object_aligned_16384, default_resource>, object_aligned_16384>);
 #endif
 
-void test_ascending_order()
+[[fm_noinline]] void test_ascending_order()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -71,7 +71,7 @@ void test_ascending_order()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-void test_slab_boundary()
+[[fm_noinline]] void test_slab_boundary()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -93,7 +93,7 @@ void test_slab_boundary()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-void test_freed_subset()
+[[fm_noinline]] void test_freed_subset()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -128,7 +128,7 @@ void test_freed_subset()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-void test_pool_keeps_one_empty_slab()
+[[fm_noinline]] void test_pool_keeps_one_empty_slab()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -153,7 +153,7 @@ void test_pool_keeps_one_empty_slab()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-void test_pool_keeps_empty_slabs_until_arena_grows()
+[[fm_noinline]] void test_pool_keeps_empty_slabs_until_arena_grows()
 {
     using R = slab::memory_resource<void,
                                     slab::tunables{.max_first_slab_bytes = 64 << 10,
@@ -184,7 +184,7 @@ void test_pool_keeps_empty_slabs_until_arena_grows()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-void test_given_back_slabs_reused()
+[[fm_noinline]] void test_given_back_slabs_reused()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     constexpr u32 n = 128;
@@ -215,7 +215,7 @@ void test_given_back_slabs_reused()
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-void test_pool_shared_by_rounded_size()
+[[fm_noinline]] void test_pool_shared_by_rounded_size()
 {
     using R = slab::memory_resource<void, without_pool_per_type(single_threaded)>;
     static_assert(R::size_class_index(40, 1) == R::size_class_index(48, 8) && R::size_class_index(49, 1) != R::size_class_index(48, 8));
@@ -236,7 +236,7 @@ void test_pool_shared_by_rounded_size()
     fm_assert(a.num_allocated_buffers() == 0 && d.num_allocated_buffers() == 0);
 }
 
-void test_alignment_and_large_types()
+[[fm_noinline]] void test_alignment_and_large_types()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -282,7 +282,7 @@ void test_alignment_and_large_types()
     fm_assert(c.num_allocated_buffers() == 0 && c.num_committed_slabs() == 1);
 }
 
-void test_poisoning()
+[[fm_noinline]] void test_poisoning()
 {
 #if fm_ASAN
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
@@ -304,7 +304,7 @@ void test_poisoning()
 #endif
 }
 
-void test_slabs_sharing_words()
+[[fm_noinline]] void test_slabs_sharing_words()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -336,7 +336,7 @@ void test_slabs_sharing_words()
 }
 
 template<slab::thread_model Model>
-void test_nonfull_slab_bitmap_growth()
+[[fm_noinline]] void test_nonfull_slab_bitmap_growth()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -371,7 +371,7 @@ void test_nonfull_slab_bitmap_growth()
 }
 
 template<slab::thread_model Model>
-void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
+[[fm_noinline]] void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -403,7 +403,7 @@ void test_freed_subset_after_header_growth(u32 n, u32 num_freed)
     fm_assert((r.template num_committed_slabs<1, 1>() == 1));
 }
 
-void test_slabs_of_two_pools_end_to_end()
+[[fm_noinline]] void test_slabs_of_two_pools_end_to_end()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     R r;
@@ -460,7 +460,7 @@ void test_slabs_of_two_pools_end_to_end()
 }
 
 template<slab::thread_model Model>
-void test_deallocation_at_boundary_inside_unit()
+[[fm_noinline]] void test_deallocation_at_boundary_inside_unit()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -502,7 +502,7 @@ void allocate_aligned_slab(const slab::allocator<T, R>& a, ArrayView<char*> p)
     }
 }
 
-void test_aligned_pools_after_16_aligned_slab()
+[[fm_noinline]] void test_aligned_pools_after_16_aligned_slab()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static_assert(R::pool_constants<48, 1>.slab_bytes == 65520 && R::pool_constants<16, 1>.slab_bytes == 65536);
@@ -544,7 +544,7 @@ void test_aligned_pools_after_16_aligned_slab()
 }
 
 template<slab::thread_model Model>
-void test_merge_of_several_slabs()
+[[fm_noinline]] void test_merge_of_several_slabs()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -582,7 +582,7 @@ void test_merge_of_several_slabs()
 }
 
 template<slab::thread_model Model>
-void test_deallocation_far_below_lowest_nonfull_slab()
+[[fm_noinline]] void test_deallocation_far_below_lowest_nonfull_slab()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -615,7 +615,7 @@ void test_deallocation_far_below_lowest_nonfull_slab()
 }
 
 template<slab::thread_model Model>
-void test_slabs_of_one_word_and_of_4096_buffers()
+[[fm_noinline]] void test_slabs_of_one_word_and_of_4096_buffers()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     static_assert(R::template pool_constants<6000, 1>.num_bitmap_words_per_slab == 1);
@@ -656,7 +656,7 @@ void test_slabs_of_one_word_and_of_4096_buffers()
 }
 
 template<slab::tunables Tunables>
-void test_buffer_index_from_multiplier()
+[[fm_noinline]] void test_buffer_index_from_multiplier()
 {
     for (u32 bytes = 16; bytes <= Tunables.max_slab_bytes; bytes += 16)
     {
@@ -666,7 +666,7 @@ void test_buffer_index_from_multiplier()
     }
 }
 
-void test_leak_sanitizer_scans_buffers()
+[[fm_noinline]] void test_leak_sanitizer_scans_buffers()
 {
 #if fm_LSAN
     using R = slab::memory_resource<void, with_arrays_mapped_above_largest_slab>;

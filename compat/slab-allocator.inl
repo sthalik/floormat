@@ -464,10 +464,13 @@ constexpr memory_resource<Tag, Tunables>::memory_resource() noexcept
         _arena.give_back_empty_slabs_of_all_pools = [](void* resource, bool) noexcept {
             give_back_empty_slabs_of_pools(resource);
         };
-        for (detail::array_deallocator& d : _array_deallocators)
+        for (u32 i = 0; i < std::size(_array_deallocators); i++)
         {
+            detail::array_deallocator& d = _array_deallocators[i];
             d.allocate_array_buffer = &create_pool_and_allocate_array_buffer;
             d.resource = this;
+            d.next_freed_array_index = i * detail::array_deallocator::num_cached_buffer_entries;
+            d.cached_buffers = &_cached_arrays[d.next_freed_array_index];
         }
     }
     _arena.resource = this;
@@ -623,8 +626,12 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
     auto& r = *static_cast<memory_resource*>(resource);
     if constexpr (has_array_deallocators)
         for (const detail::array_deallocator& d : r._array_deallocators)
-            if (d.num_cached_buffers)
+            if (d.next_freed_array_index % detail::array_deallocator::num_cached_buffer_entries)
+            {
+                // Null if an array was freed with the wrong size, and this size has no pool yet.
+                fm_assert(d.deallocate_array_buffer);
                 detail::free_buffers_of_array_deallocators(*d.pool);
+            }
     u32 i = atomic_exchange(&r._arena.first_pool_needing_empty_slab_check, (u32)-1, memory_order::acquire);
     while (i != (u32)-1)
     {
@@ -922,7 +929,7 @@ inline char*
 memory_resource<Tag, Tunables>::allocate_buffer_with_array_deallocator(detail::array_deallocator& d,
                                                                        usize bytes) noexcept
 {
-    if (!d.num_cached_buffers) [[likely]]
+    if (d.next_freed_array_index % detail::array_deallocator::num_cached_buffer_entries == 0) [[likely]]
     {
         char* const p = d.allocate_array_buffer(d, bytes);
         [[assume(p != nullptr)]];
@@ -930,7 +937,7 @@ memory_resource<Tag, Tunables>::allocate_buffer_with_array_deallocator(detail::a
     }
     else
     {
-        char* const p = static_cast<char*>(d.cached_buffers[--d.num_cached_buffers]);
+        char* const p = static_cast<char*>(_cached_arrays[--d.next_freed_array_index]);
         detail::unpoison_memory_region(p, bytes);
         [[assume(p != nullptr)]];
         return p;
@@ -949,13 +956,15 @@ inline void
 memory_resource<Tag, Tunables>::deallocate_buffer_with_array_deallocator(detail::array_deallocator& d,
                                                                          void* p) noexcept
 {
-    fm_debug3_assert(d.pool);
-    if (d.num_cached_buffers == detail::array_deallocator::max_cached_buffers) [[likely]]
+    fm_debug3_assert(d.deallocate_array_buffer);
+    const u32 i = d.next_freed_array_index;
+    if ((i + 1) % detail::array_deallocator::num_cached_buffer_entries == 0) [[likely]]
         d.deallocate_array_buffer(d, p);
     else
     {
         detail::poison_memory_region(p, d.pool->P.buffer_bytes);
-        d.cached_buffers[d.num_cached_buffers++] = p;
+        d.next_freed_array_index = i + 1;
+        _cached_arrays[i] = p;
     }
 }
 

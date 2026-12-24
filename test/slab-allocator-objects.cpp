@@ -75,7 +75,7 @@ throwing_destructor::~throwing_destructor() noexcept(false)
         throw values[0];
 }
 
-void test_construct_and_destroy()
+[[fm_noinline]] void test_construct_and_destroy()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     struct derived_object : product_or_sum {};
@@ -130,7 +130,7 @@ void test_construct_and_destroy()
 }
 
 template<slab::tunables Tunables>
-void test_allocator_and_resource_share_pools()
+[[fm_noinline]] void test_allocator_and_resource_share_pools()
 {
     using R = slab::memory_resource<void, Tunables>;
     R r;
@@ -163,7 +163,7 @@ struct alignas(16) key_value
 struct alignas(64) aligned_element { u64 values[8]; };
 
 template<slab::tunables Tunables>
-void test_std_allocator()
+[[fm_noinline]] void test_std_allocator()
 {
     using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<key_value, R>;
@@ -209,7 +209,7 @@ void test_std_allocator()
 }
 
 template<slab::tunables Tunables>
-void test_std_containers()
+[[fm_noinline]] void test_std_containers()
 {
     using R = slab::memory_resource<void, Tunables>;
     using allocator = slab::std_allocator<key_value, R>;
@@ -266,7 +266,7 @@ void test_std_containers()
 }
 
 template<slab::tunables Tunables>
-void test_array_of_std_allocators()
+[[fm_noinline]] void test_array_of_std_allocators()
 {
     using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<key_value, R>;
@@ -335,7 +335,7 @@ void test_array_of_std_allocators()
         fm_assert(x.num_allocated_buffers() == 0);
 }
 
-void test_array_of_global_resource_allocators()
+[[fm_noinline]] void test_array_of_global_resource_allocators()
 {
     using G = slab::std_allocator<key_value, global_test_resource>;
     using traits = std::allocator_traits<G>;
@@ -370,7 +370,7 @@ void test_array_of_global_resource_allocators()
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
-void test_destroying_after_lock_free_deallocation()
+[[fm_noinline]] void test_destroying_after_lock_free_deallocation()
 {
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
@@ -381,7 +381,7 @@ void test_destroying_after_lock_free_deallocation()
         r.deallocate<64, 8>(p[i]);
 }
 
-void test_alignment_above_4096()
+[[fm_noinline]] void test_alignment_above_4096()
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static_assert(has_num_committed_slabs<R, 8192, 8192>);
@@ -404,7 +404,7 @@ void test_alignment_above_4096()
 }
 
 template<slab::tunables Tunables>
-void test_64_byte_alignment()
+[[fm_noinline]] void test_64_byte_alignment()
 {
     using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<aligned_element, R>;
@@ -448,7 +448,7 @@ void test_64_byte_alignment()
     fm_assert(s.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
 
-void test_operator_new_in_slab_allocator()
+[[fm_noinline]] void test_operator_new_in_slab_allocator()
 {
     constexpr slab::tunables tunables{.buffer_source = slab::buffer_source::operator_new, .has_pool_per_type = false};
     using R = slab::memory_resource<void, tunables>;
@@ -504,7 +504,7 @@ void test_operator_new_in_slab_allocator()
     fm_assert(r.num_allocated_buffers<8192, 8192>() == 0 && !r.arena().base);
 }
 
-void test_align_val_t_for_sizes_not_multiple_of_alignment()
+[[fm_noinline]] void test_align_val_t_for_sizes_not_multiple_of_alignment()
 {
     using slab::detail::is_alignment_guaranteed_without_align_val_t;
     constexpr usize default_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
@@ -515,7 +515,7 @@ void test_align_val_t_for_sizes_not_multiple_of_alignment()
 }
 
 template<slab::tunables Tunables>
-void test_vector_growth_keeping_elements()
+[[fm_noinline]] void test_vector_growth_keeping_elements()
 {
     using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<u64, R>;
@@ -543,7 +543,7 @@ void test_vector_growth_keeping_elements()
 }
 
 template<slab::tunables Tunables>
-void test_pools_of_types_with_one_rounded_size()
+[[fm_noinline]] void test_pools_of_types_with_one_rounded_size()
 {
     using R = slab::memory_resource<void, Tunables>;
     constexpr bool has_pool_per_type = Tunables.has_pool_per_type;
@@ -578,7 +578,7 @@ void test_pools_of_types_with_one_rounded_size()
 }
 
 template<u32... I>
-void test_pool_per_type_index_used_by_second_resource(std::integer_sequence<u32, I...>)
+[[fm_noinline]] void test_pool_per_type_index_used_by_second_resource(std::integer_sequence<u32, I...>)
 {
     using R = slab::memory_resource<void, with_pool_per_type(single_threaded)>;
     constexpr u32 last = sizeof...(I) - 1;
@@ -631,7 +631,7 @@ void check_std_allocator_objects(R& r, u32 serial)
 }
 
 template<slab::thread_model Model, usize... I>
-void test_std_allocator_objects_at_each_bitmap_word_count(std::index_sequence<I...>)
+[[fm_noinline]] void test_std_allocator_objects_at_each_bitmap_word_count(std::index_sequence<I...>)
 {
     using R = slab::memory_resource<void, with_pool_per_type(Model)>;
     static_assert(((R::template pool_constants<(usize)16 << I, 1>.num_bitmap_words_per_slab == 64u >> I) && ...));

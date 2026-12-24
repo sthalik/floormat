@@ -59,6 +59,8 @@ constexpr u32 array_size_classes[] = {
 
 namespace floormat {
 
+// Every test these call is [[fm_noinline]]. With ASan, the memory_resource objects of inlined tests
+// don't share stack space and would overflow the 1 MiB stack.
 void run_slab_allocator_buffer_tests();
 void run_slab_allocator_object_tests();
 void run_slab_allocator_virtual_memory_tests();
