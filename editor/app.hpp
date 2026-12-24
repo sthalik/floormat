@@ -130,7 +130,7 @@ private:
     void do_quickload();
     void do_load_file();
     void load_world_file(StringView path);
-    static String resolve_load_game_path(StringView name, StringView user_data_dir);
+    static String resolve_load_game_path(StringView name, StringView home_dir);
     void do_new_file();
     void do_escape();
 

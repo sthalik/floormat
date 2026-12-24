@@ -23,11 +23,11 @@ namespace {
 
 constexpr auto stock_save_dir = "save"_s, driver_save_dir = "driver-saves"_s;
 
-// Returns an empty string when `user_data_dir` is empty.
-String user_save_directory(StringView user_data_dir)
+// Returns an empty string when `home_dir` is empty.
+String user_save_directory(StringView home_dir)
 {
     // Path::join would return "save", the stock saves' directory.
-    return user_data_dir ? Path::join(user_data_dir, "save"_s) : String{};
+    return home_dir ? Path::join(home_dir, "save"_s) : String{};
 }
 
 String quicksave_path(StringView dir, u16 version, StringView extension)
@@ -53,7 +53,7 @@ bool ensure_directory(StringView dir)
 
 void app::do_quicksave()
 {
-    const auto dir = user_save_directory(M->settings().user_data_dir);
+    const auto dir = user_save_directory(M->settings().home_dir);
     if (!ensure_directory(dir))
         return;
     const auto file = quicksave_path(dir, Serialize::proto_version, ".dat"_s),
@@ -70,7 +70,7 @@ void app::do_quicksave()
 
 void app::do_quickload()
 {
-    const auto dir = user_save_directory(M->settings().user_data_dir);
+    const auto dir = user_save_directory(M->settings().home_dir);
     for (auto version = Serialize::proto_version; version >= Serialize::proto_version_min; version--)
         if (const auto file = quicksave_path(dir, version, ".dat"_s); Path::exists(file))
             return load_world_file(file);
@@ -93,9 +93,9 @@ void app::load_world_file(StringView path)
     std::fputs("done\n", stderr); std::fflush(stderr);
 }
 
-String app::resolve_load_game_path(StringView name, StringView user_data_dir)
+String app::resolve_load_game_path(StringView name, StringView home_dir)
 {
-    const auto user_save_dir = user_save_directory(user_data_dir);
+    const auto user_save_dir = user_save_directory(home_dir);
     for (const auto dir : { StringView{user_save_dir}, stock_save_dir, loader.startup_directory() })
     {
         // Path::join returns an absolute `name` unchanged.
@@ -139,7 +139,7 @@ void app::draw_load_pane(float main_menu_height)
     if (auto _ = begin_window("Load save file"_s, &is_open))
     {
         using LF = Path::ListFlag;
-        const auto user_save_dir = user_save_directory(M->settings().user_data_dir);
+        const auto user_save_dir = user_save_directory(M->settings().home_dir);
         for (const auto dir : { StringView{user_save_dir}, stock_save_dir, driver_save_dir })
         {
             const auto _ = push_id(dir);

@@ -140,8 +140,8 @@ fm_settings app::parse_cmdline(int argc, const char* const* const argv)
         .addOption('g', "geometry", "").setHelp("geometry", "width x height, e.g. 1024x768", "WxH")
         .addOption("window", "windowed").setFromEnvironment("window", "FLOORMAT_WINDOW_MODE").setHelp("window", "window mode", "fullscreen|maximized|windowed|minimized")
         .addOption("fixed-framerate", "").setHelp("fixed-framerate", "feed update() a constant dt, 0 for the measured frame time; 60 with --scenes, else 0", "HZ")
-        .addOption("load-game", "").setHelp("load-game", "load a savegame at startup; a relative FILE is looked up in the user data directory's save/, then among the stock saves, then in the directory the editor started in", "FILE")
-        .addOption("user-data-dir", "").setHelp("user-data-dir", "keep quicksaves in DIR/save, ~/.floormat/save by default; a relative DIR is relative to the directory the editor started in", "DIR")
+        .addOption("load-game", "").setHelp("load-game", "load a savegame at startup; a relative FILE is looked up in save/ under --home-dir, then among the stock saves, then in the directory the editor started in", "FILE")
+        .addOption("home-dir", "").setHelp("home-dir", "use DIR instead of ~/.floormat, which keeps quicksaves in save/; a relative DIR is relative to the directory the editor started in", "DIR")
         .addOption("log-frame-times", "").setHelp("log-frame-times", "append each drawEvent()'s duration in ns, one per line, to FILE or, for -, to stdout; a relative FILE is relative to the directory the editor started in", "FILE")
         .addBooleanOption("show-fps").setHelp("show-fps", "print FPS to stderr every 5 seconds")
         .addOption("atlas-layer-copy", "sparse-texture").setHelp("atlas-layer-copy", "how the sprite atlas texture grows: blit keeps the old and the new texture in VRAM at once, readback copies the old one's layers through system memory, pixel-buffer-readback copies them through GL pixel buffer objects, sparse-texture commits new layers in place where ARB_sparse_texture allows and blits otherwise", "blit|readback|pixel-buffer-readback|sparse-texture")
@@ -152,12 +152,12 @@ fm_settings app::parse_cmdline(int argc, const char* const* const argv)
         .addBooleanOption("driver-save-world").setHelp("driver-save-world", "write share/floormat/driver-saves/driver-NN_<scene>-{pre,post}.dat around every scene")
 #endif
         .parse(argc, argv);
-    if (const auto s = args.value<StringView>("user-data-dir"))
-        opts.user_data_dir = Path::join(loader.startup_directory(), s);
+    if (const auto s = args.value<StringView>("home-dir"))
+        opts.home_dir = Path::join(loader.startup_directory(), s);
     else if (const auto home = Path::homeDirectory())
-        opts.user_data_dir = Path::join(*home, ".floormat"_s);
+        opts.home_dir = Path::join(*home, ".floormat"_s);
     if (const auto s = args.value<StringView>("load-game"))
-        opts.load_game = resolve_load_game_path(s, opts.user_data_dir);
+        opts.load_game = resolve_load_game_path(s, opts.home_dir);
     if (const auto s = args.value<StringView>("log-frame-times"); s && s != "-"_s)
         opts.log_frame_times = Path::join(loader.startup_directory(), s);
     else

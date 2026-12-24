@@ -16,7 +16,7 @@ struct fm_settings
 
     String title = "floormat editor"_s;
     String load_game;
-    String user_data_dir; // empty when the home directory can't be found
+    String home_dir; // ~/.floormat by default, empty when ~ can't be found
     String log_frame_times;
     const char* const* argv = nullptr; int argc = 0;
     Magnum::Math::Vector2<int> resolution{1024, 720};
