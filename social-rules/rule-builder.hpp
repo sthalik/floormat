@@ -492,10 +492,27 @@ struct rule_builder
             add_variable(b, b_at, {});
         return fail(at, {"one of the values has to be a variable, a constant's name or a call"_s});
     }
-    constexpr void add_membership(const condition_list& differences, bool is_member, text_position at)
+    // The value at node value differs from every column of the list when all of differences are true.
+    // Unused columns are 0, so a value that is 0 has to be left out separately.
+    constexpr void add_membership(const condition_list& differences, i8 value, bool is_member, text_position at)
     {
         i8 is_absent = differences.count ? join_conditions(differences, at) : add_node({.kind = op::literal, .literal = 1}, at);
-        add_condition(conditions, is_member ? add_negation(is_absent, at) : is_absent, at);
+        if (has_error())
+            return;
+        else if (r.t[value].kind == op::literal && r.t[value].literal)
+            add_condition(conditions, is_member ? add_negation(is_absent, at) : is_absent, at);
+        else
+        {
+            i8 is_nonzero = add_operator(op::not_equal, value, add_node({.kind = op::literal}, at), at);
+            i8 is_present = add_negation(is_absent, at);
+            if (is_member)
+            {
+                add_condition(conditions, is_nonzero, at);
+                add_condition(conditions, is_present, at);
+            }
+            else
+                add_condition(conditions, add_negation(add_operator(op::both, is_nonzero, is_present, at), at), at);
+        }
     }
 
     constexpr void set_column(u32 column, i8 value) { r.set[column] = i8(value + 1); }

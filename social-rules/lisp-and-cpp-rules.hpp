@@ -91,6 +91,13 @@ constexpr char lisp_text[] = R"(
         (claims $t $event $suspect [$x . $earlier])
         (enemies $t $l)
         (!= $l $x))
+    ; a suspect of 0 is unknown, and so in no list
+    (<- (doubted $who 8 $suspect)
+        (claims $who $_ $suspect $list)
+        (member $suspect $list))
+    (<- (doubted $who 9 $suspect)
+        (claims $who $_ $suspect $list)
+        (not (member $suspect $list)))
 )";
 constexpr auto lisp_tree = lisp::read_literal(lisp_text);
 constexpr auto lisp_rules = lisp::make_rules<names, lisp_tree>();
@@ -167,4 +174,8 @@ constexpr rule cpp_rules[]{
     from(claim).when(claim.event == u32{1} && !any(other_claim, other_claim.event == u32{2}))
         .set(claim.who = claim.who, claim.event = u32{2}, claim.suspect = claim.suspect, claim.teller = nobody, claim.tellers_teller = nobody),
     tell(foes.other, claim.teller, claim.teller != nobody && foes.who == claim.who && foes.other != claim.teller && claim.tellers_teller == nobody, foes),
+    from(claim).when(claim.suspect != nobody && !(claim.teller != claim.suspect && claim.tellers_teller != claim.suspect))
+        .set(doubt.who = claim.who, doubt.event = u32{8}, doubt.person = claim.suspect),
+    from(claim).when(!(claim.suspect != nobody && !(claim.teller != claim.suspect && claim.tellers_teller != claim.suspect)))
+        .set(doubt.who = claim.who, doubt.event = u32{9}, doubt.person = claim.suspect),
 };

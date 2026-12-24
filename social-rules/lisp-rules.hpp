@@ -255,7 +255,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
         condition_list differences;
         for (u32 i = 0; i < list->num_columns && !has_error(); i++)
             add_comparison(differences, op::not_equal, list->node_of(i), add_value(Value{}, P.of_item[1], {.type = list->type}), at);
-        add_membership(differences, !IsNegated, at);
+        add_membership(differences, add_value(Value{}, P.of_item[1], {.type = list->type}), !IsNegated, at);
     }
     template<bool IsNegated, auto P, typename Value, auto Q, fixed_string Name, typename... Args>
     constexpr void convert_condition(list_type<'(', P, symbol_type<"in">, Value, list_type<'(', Q, symbol_type<Name>, Args...>>,

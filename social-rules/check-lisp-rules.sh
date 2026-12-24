@@ -62,6 +62,7 @@ defects-1)
     defect loader-negated-member lisp-heap-rules.cpp 's/parts\[2\], !is_negated\)/parts[2], true)/' ;;
 defects-2)
     defect list-value-can-be-0 rule-builder.hpp 's/if \(x\.kind == item_kind::variable\)\n            add_comparison/if (false)\n            add_comparison/'
+    defect 0-in-every-list rule-builder.hpp 's/r\.t\[value\]\.kind == op::literal && r\.t\[value\]\.literal\)/true)/'
     defect unlimited-depth rule-builder.hpp 's/num_open_calls == r\.t\.n\.size\(\)/false/'
     defect loader-listed-value-not-compared lisp-heap-rules.cpp 's/v && v->row\.id == source\.id/v/' ;;
 defects-3)
@@ -80,7 +81,7 @@ defects-5)
     defect loader-other-rules-ignored lisp-heap-rules.cpp 's/find_endless_rule\(all_rules, names\)/find_endless_rule({all_rules.get(), new_rules.size()}, names)/' ;;
 defects-6)
     defect same-row-id rule-builder.hpp 's/r\.from\.size\(\) \+ num_negated_tables\+\+/num_negated_tables++/'
-    defect type-negated-member lisp-rules.hpp 's/add_membership\(differences, !IsNegated/add_membership(differences, true/'
+    defect type-negated-member lisp-rules.hpp 's/list->type\}\), !IsNegated, at/list->type}), true, at/'
     defect type-termination-assumed lisp-rules.hpp 's/(constexpr void convert\(Rule x, text_position at\) \{ convert_rule\(x, at\);)/$1 r.is_termination_assumed = true;/'
     defect loader-file-name-kept lisp-heap-rules.cpp 's/ret\.rules\[i\]\.location\.file_name = \{\};//' ;;
 defects-7)

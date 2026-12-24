@@ -25,7 +25,7 @@ static void fill_world(social& w, random_numbers& random)
     for (u64 i = random.number_below(12); i--; )
     {
         u64 list_size = random.number_below(3);
-        w.claims.add({random.next_person(), u32(random.number_below(3)), random.next_person(),
+        w.claims.add({random.next_person(), u32(random.number_below(3)), random.number_below(10),
                       list_size > 0 ? random.next_person() : 0, list_size > 1 ? random.next_person() : 0});
     }
     for (u64 i = random.number_below(12); i--; )

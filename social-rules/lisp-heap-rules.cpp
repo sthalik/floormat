@@ -193,7 +193,7 @@ struct rule_converter : rule_builder
         condition_list differences;
         for (u32 i = 0; i < list->num_columns && !has_error(); i++)
             add_comparison(differences, op::not_equal, list->node_of(i), add_item(value, {.type = list->type}), x.position);
-        add_membership(differences, is_member, x.position);
+        add_membership(differences, add_item(value, {.type = list->type}), is_member, x.position);
     }
 
     void bind_condition(const item& x)

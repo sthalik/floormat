@@ -187,6 +187,45 @@ constexpr bool is_hearsay_told(bool is_compiled)
 static_assert(is_hearsay_told(false));
 static_assert(is_hearsay_told(true));
 
+constexpr auto find_tellers_text = read_literal(R"(
+    (<- (acquainted $who 1)
+        (acquainted $who $_)
+        (rumors $_ $_ $list)
+        (member $who $list))
+    (<- (acquainted $who 2)
+        (acquainted $who $_)
+        (rumors $_ $_ $list)
+        (not (member $who $list)))
+)");
+constexpr auto find_tellers = make_rules<rumor_names, find_tellers_text>();
+
+// Returns whether both rules agree with is_expected that who is among the first num_tellers of carol and dave.
+constexpr bool is_teller(u64 who, u32 num_tellers, bool is_expected)
+{
+    for (bool is_compiled : {false, true})
+    {
+        rumor_world w;
+        w.acquainted.add({who, 3});
+        w.rumors.add({alice, 1, num_tellers > 0 ? carol : 0, num_tellers > 1 ? dave : 0, 0, 0});
+        w.commit();
+        if (is_compiled)
+        {
+            run_compiled<find_tellers, 0>(&w);
+            run_compiled<find_tellers, 1>(&w);
+        }
+        else
+            for (const auto& r : find_tellers)
+                run(&w, r);
+        w.commit();
+        if (w.acquainted.count != 2 || w.acquainted.rows[0].other != (is_expected ? 1 : 2))
+            return false;
+    }
+    return true;
+}
+static_assert(is_teller(carol, 1, true) && is_teller(dave, 2, true));
+static_assert(is_teller(dave, 1, false) && is_teller(carol, 0, false));
+static_assert(is_teller(nobody, 0, false) && is_teller(nobody, 1, false) && is_teller(nobody, 2, false));
+
 #if MISTAKE == 1
 constexpr auto wrong_text = read_literal(R"(
     (<- (acquainted $a $b)
