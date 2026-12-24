@@ -92,7 +92,13 @@ drop_stale_profraws() {
 bg=
 kill_bg() {
     for job in $bg; do
-        kill "${job%%:*}" 2>/dev/null || :
+        pid="${job%%:*}"
+        # MSYS2's kill can end unrelated programs too: https://github.com/msys2/msys2-runtime/issues/389
+        if test -r "/proc/$pid/winpid"; then
+            taskkill -F -PID "$(cat "/proc/$pid/winpid")" >/dev/null 2>&1 || :
+        else
+            kill "$pid" 2>/dev/null || :
+        fi
         rm -f -- "./${prof}-${job#*:}.log" 2>/dev/null || :
     done
     bg=
