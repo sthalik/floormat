@@ -13,7 +13,7 @@ template<usize I, typename R> constexpr auto field(const R& r) { const auto& [..
 template<typename R> constexpr auto as_tuple(const R& r) { const auto& [...f] = r; return std::make_tuple(f...); }
 enum class op : i8 { literal, column, value, equal, not_equal, both, negate, call, any, column_is_literal, columns_equal, variable, unify, apply_substitution };
 struct functions { u64 (*load)(const void*) = nullptr; u64 (*invoke)(const void*, const u64*) = nullptr; int (*list)(const void*, const u64*, u64*) = nullptr;
-  usize (*count)(const void*, bool) = nullptr; std::pair<usize, usize> (*find)(const void*, bool, u64) = nullptr; const void* (*row_at)(const void*, bool, usize) = nullptr; void (*add)(void*, const u64*) = nullptr;
+  usize (*count)(const void*, bool) = nullptr; std::pair<usize, usize> (*find)(const void*, bool, u64) = nullptr; const void* (*row_at)(const void*, bool, usize) = nullptr; const void* (*next_row)(const void*) = nullptr; void (*add)(void*, const u64*) = nullptr;
   bool is_predicate = false, can_make_new_value = false; };
 struct node { op kind{}; i8 col = -1, slot = -1; std::array<i8, 3> arg{-1, -1, -1}; u64 literal = 0; const void* id = nullptr; const functions* fn = nullptr; };
 struct tree { std::array<node, 48> n{}; int count = 0;
@@ -66,6 +66,7 @@ template<typename Row> constexpr std::pair<usize, usize> find_first(const Row* b
 template<auto M> inline constexpr functions table_fn = [] { using S = member_of<decltype(M)>::owner; using Row = member_of<decltype(M)>::table::row; functions x;
   x.count = [](const void* w, bool latest) -> usize { auto& t = static_cast<const S*>(w)->*M; return latest ? t.latest_count : t.count; };
   x.row_at = [](const void* w, bool latest, usize i) -> const void* { auto& t = static_cast<const S*>(w)->*M; return latest ? &t.latest[i] : &t.rows[i]; };
+  x.next_row = [](const void* row) -> const void* { return static_cast<const Row*>(row) + 1; };
   x.find = [](const void* w, bool latest, u64 v) { auto& t = static_cast<const S*>(w)->*M; return latest ? find_first(t.latest.get(), t.latest_count, v) : find_first(t.rows.get(), t.count, v); };
   x.add = [](void* w, const u64* v) { [&]<usize... I>(std::index_sequence<I...>) { (static_cast<S*>(w)->*M).add(Row{decltype(field<I>(Row{}))(v[I])...}); }(std::make_index_sequence<std::tuple_size_v<decltype(as_tuple(Row{}))>>{}); }; return x; }();
 template<typename Tb> struct row_var : Tb::columns { const void* id = nullptr; const functions* fn = nullptr; };
@@ -287,7 +288,15 @@ template<const auto& Rules, usize R, usize L, usize K> constexpr void level_comp
     if constexpr (s.range >= 0) { static constexpr node c = r.t[s.range]; std::array<u64, 32> v{}, a{}; [&]<usize... I>(std::index_sequence<I...>) { ([&] { if constexpr (c.arg[I] >= 0) a[I] = eval_compiled<Rules, R, c.arg[I]>(w, e); }(), ...); }(std::make_index_sequence<3>{});
       int n = c.fn->list(w, a.data(), v.data()); for (int i = 0; i < n; i++) { e.value[slot] = v[usize(i)]; level_compiled<Rules, R, L, K + 1>(w, e); } }
     else { std::pair<usize, usize> f; if constexpr (p.key[K] >= 0) f = s.fn->find(w, K == 0, eval_compiled<Rules, R, p.key[K]>(w, e)); else f = {0, s.fn->count(w, K == 0)};
-      for (; f.first != f.second; ++f.first) { e.row[slot] = s.fn->row_at(w, K == 0, f.first); level_compiled<Rules, R, L, K + 1>(w, e); } } } }
+      if (f.first == f.second)
+          return;
+      const void* row = s.fn->row_at(w, K == 0, f.first);
+      for (usize num_rows_left = f.second - f.first; num_rows_left; num_rows_left--)
+      {
+          e.row[slot] = row;
+          level_compiled<Rules, R, L, K + 1>(w, e);
+          row = s.fn->next_row(row);
+      } } } }
 // For a rule that stops for a reason check_termination() can't see, such as a condition inside a C++ function.
 constexpr rule assume_termination(rule r) { r.is_termination_assumed = true; return r; }
 #include "termination.hpp"
