@@ -381,11 +381,6 @@ void register_replay_trace_case(const std::string& name, StringView workload)
 }
 
 #ifdef __linux__
-String path_in_temp_dir(StringView name)
-{
-    return Path::join(loader.TEMP_PATH, name);
-}
-
 void make_generated_world(world& w, i16 side)
 {
     const auto& tiles = loader.ground_atlas("tiles");
@@ -455,7 +450,7 @@ auto make_world_load_workload(String path)
 auto make_world_save_workload(const String& from)
 {
     auto w = world::deserialize(from, loader_policy::warn);
-    String to = path_in_temp_dir("slab-trace-save.dat"_s);
+    String to = "bench/slab-trace-save.dat"_s;
     w.serialize(to);
     return [w = std::move(w), to = std::move(to)]() mutable { w.serialize(to); };
 }
@@ -473,7 +468,7 @@ auto make_world_create_workload()
 
 String generated_save_path()
 {
-    String path = path_in_temp_dir("slab-trace-generated.dat"_s);
+    String path = "bench/slab-trace-generated.dat"_s;
     auto w = world();
     make_generated_world(w, 16);
     w.serialize(path);
@@ -554,20 +549,20 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         return 0;
 #ifdef __linux__
     register_record_case("world_load_proto_31", [] {
-        return make_world_load_workload(path_in_temp_dir("bench/save/proto-31-quicksave.dat"_s));
+        return make_world_load_workload("bench/save/proto-31-quicksave.dat"_s);
     });
     register_record_case("world_load_proto_32", [] {
-        return make_world_load_workload(path_in_temp_dir("bench/save/proto-32-quicksave.dat"_s));
+        return make_world_load_workload("bench/save/proto-32-quicksave.dat"_s);
     });
     register_record_case("world_load_proto_32_copy_4", [] {
-        return make_world_load_workload(path_in_temp_dir("bench/save/proto-32-quicksave-copy-4.dat"_s));
+        return make_world_load_workload("bench/save/proto-32-quicksave-copy-4.dat"_s);
     });
     register_record_case("world_load_generated", [] { return make_world_load_workload(generated_save_path()); });
     register_record_case("world_save_proto_32", [] {
-        return make_world_save_workload(path_in_temp_dir("bench/save/proto-32-quicksave.dat"_s));
+        return make_world_save_workload("bench/save/proto-32-quicksave.dat"_s);
     });
     register_record_case("world_save_proto_32_copy_4", [] {
-        return make_world_save_workload(path_in_temp_dir("bench/save/proto-32-quicksave-copy-4.dat"_s));
+        return make_world_save_workload("bench/save/proto-32-quicksave-copy-4.dat"_s);
     });
     register_record_case("world_save_generated", [] { return make_world_save_workload(generated_save_path()); });
     register_record_case("world_create_generated", [] { return make_world_create_workload(); });

@@ -1,7 +1,6 @@
 #include "src/world.hpp"
 #include "compat/path.hpp"
 #include "compat/format.inl"
-#include "loader/loader.hpp"
 #include "loader/policy.hpp"
 #include <cr/GrowableArray.h>
 #include <cr/String.h>
@@ -15,7 +14,7 @@ String save_path(benchmark::State& state)
 {
     char buf[64];
     const auto len = snformat(buf, "bench/save/proto-{}-quicksave.dat", state.range(0));
-    return Path::join(loader.TEMP_PATH, StringView{buf, len});
+    return String{buf, len};
 }
 
 bool setup(benchmark::State& state, StringView path)

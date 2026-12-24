@@ -2,7 +2,6 @@
 #include "src/wall-atlas.hpp"
 #include "serialize/wall-atlas.hpp"
 #include "serialize/json-helper.hpp"
-#include "loader/loader.hpp"
 #include "compat/exception.inl"
 #include "compat/path.hpp"
 #include "compat/slab-allocator.inl"
@@ -13,26 +12,11 @@ namespace floormat::Wall::detail {
 
 namespace {
 
-const StringView temp_filename() {
-    fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
-    static const auto tmp_filename = Path::join(loader.TEMP_PATH, "test/test-wall-atlas.json"_s);
-    return tmp_filename;
-};
-
-StringView json_path()
-{
-    static const auto path = [] {
-        fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
-        const auto path = Path::join(loader.TEMP_PATH, "test/json"_s);
-        fm_assert(Path::isDirectory(path));
-        return path;
-    }();
-    return path;
-}
+constexpr auto json_path = "test/json"_s, temp_filename = "test/test-wall-atlas.json"_s;
 
 void test_read_header(StringView filename)
 {
-    const auto jroot = json_helper::from_json_(Path::join(json_path(), filename));
+    const auto jroot = json_helper::from_json_(Path::join(json_path, filename));
     auto info = read_info_header(jroot);
     fm_assert(info.name == "foo"_s);
     fm_assert(info.depth == 42);
@@ -40,7 +24,7 @@ void test_read_header(StringView filename)
 
 void test_read_groups(StringView filename)
 {
-    const auto path = Path::join(json_path(), filename);
+    const auto path = Path::join(json_path, filename);
     const auto jroot = json_helper::from_json_(path);
 
     auto info = read_info_header(jroot);
@@ -73,7 +57,7 @@ void test_read_groups(StringView filename)
 
 void test_from_rotation(StringView filename)
 {
-    const auto path = Path::join(json_path(), filename);
+    const auto path = Path::join(json_path, filename);
     auto atlas = wall_atlas_def::deserialize(path);
     auto DAI_n = atlas.direction_map[(usize)Direction_::N];
     auto DAI_w = atlas.direction_map[(usize)Direction_::W];
@@ -165,9 +149,9 @@ void floormat::Test::test_wall_atlas()
           test_from_rotation(S_02_groups_json);
         }
 
-        { auto a = read_and_check(Path::join(json_path(), S_02_groups_json));
-          a.serialize(temp_filename());
-          auto b = read_and_check(temp_filename());
+        { auto a = read_and_check(Path::join(json_path, S_02_groups_json));
+          a.serialize(temp_filename);
+          auto b = read_and_check(temp_filename);
           fm_assert(a == b);
         }
     }

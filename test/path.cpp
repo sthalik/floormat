@@ -3,7 +3,6 @@
 #include "compat/format.inl"
 #include "compat/path.hpp"
 #include "compat/scratch-buffer.inl"
-#include "loader/loader.hpp"
 #include <cerrno>
 #include <cstdlib>
 #include <ctime>
@@ -58,11 +57,7 @@ static_assert(!can_write_or_append<const char*> && !can_write_or_append<char*>);
 static_assert(!can_write_or_append<const char(&)[4]> && !can_write_or_append<char(&)[4]>);
 static_assert(!can_write_or_append<void*>);
 
-StringView test_dir()
-{
-    static const String dir = Path::join(loader.TEMP_PATH, "test/path"_s);
-    return dir;
-}
+StringView test_dir() { return "test/path"_s; }
 
 String in_test_dir(StringView name) { return Path::join(test_dir(), name); }
 String error_for(StringView before, StringView path, StringView after) { return ""_s.join({before, path, after}); }

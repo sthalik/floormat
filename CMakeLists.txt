@@ -330,6 +330,24 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/win32-app-manifest.cmake")
 
+# install() never deletes a file that is gone from the source directory.
+function(fm_install_data_files source destination pattern)
+    install(DIRECTORY "${source}/" DESTINATION "share/floormat/${destination}"
+            FILES_MATCHING PATTERN "${pattern}" ${ARGN})
+    string(CONFIGURE [[
+        set(source "@source@")
+        set(destination "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/floormat/@destination@")
+        file(GLOB files RELATIVE "${destination}" "${destination}/@pattern@")
+        foreach(file IN LISTS files)
+            if(NOT EXISTS "${source}/${file}")
+                message(STATUS "Removing: ${destination}/${file}")
+                file(REMOVE "${destination}/${file}")
+            endif()
+        endforeach()
+    ]] code @ONLY)
+    install(CODE "${code}")
+endfunction()
+
 function(fm_install_executable self)
     if(TARGET floormat-stack-size)
         target_sources(${self} PRIVATE $<TARGET_OBJECTS:floormat-stack-size>)

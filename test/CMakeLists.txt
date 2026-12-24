@@ -1,8 +1,6 @@
 set(self floormat-test)
 file(GLOB sources CONFIGURE_DEPENDS "*.cpp")
 
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/test")
-
 find_package(Threads QUIET REQUIRED)
 add_library(${self}_o OBJECT "${sources}")
 target_sources(${self}_o PRIVATE "../main/clickable.cpp" "../bench/alloc-trace-replay.cpp")
@@ -51,12 +49,5 @@ foreach(target ${self}-atomic ${self}-atomic-delays)
 endforeach()
 target_compile_definitions(${self}-atomic-delays PRIVATE FM_ATOMIC_RANDOM_DELAYS)
 
-file(GLOB files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/save/*.dat")
-foreach(file ${files})
-    install(FILES "${file}" DESTINATION "${CMAKE_BINARY_DIR}/test/save")
-endforeach()
-
-file(GLOB files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/json/*.json")
-foreach(file ${files})
-    install(FILES "${file}" DESTINATION "${CMAKE_BINARY_DIR}/test/json")
-endforeach()
+fm_install_data_files("${CMAKE_CURRENT_SOURCE_DIR}/save" test/save "*.dat")
+fm_install_data_files("${CMAKE_CURRENT_SOURCE_DIR}/json" test/json "*.json")

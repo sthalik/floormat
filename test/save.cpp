@@ -283,15 +283,15 @@ void run(StringView input, StringView tmp)
 
 void test_save_1()
 {
-    const auto tmp_filename = Path::join(loader.TEMP_PATH, "test/test-save1.dat"_s);
+    const auto tmp_filename = "test/test-save1.dat"_s;
 
     run({}, tmp_filename);
 }
 
 void test_save_2()
 {
-    const auto tmp_filename = Path::join(loader.TEMP_PATH, "test/test-save2.dat"_s);
-    const auto dir = Path::join(loader.TEMP_PATH, "test/save/"_s);
+    const auto tmp_filename = "test/test-save2.dat"_s;
+    const auto dir = "test/save/"_s;
     using LF = Path::ListFlag;
     auto files = Path::list(dir, LF::SkipDirectories|LF::SkipSpecial|LF::SkipDotAndDotDot);
     fm_assert(files);
@@ -305,7 +305,7 @@ void test_save_2()
 
 void test_save_objs()
 {
-    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-objs.dat"_s);
+    const auto tmp = "test/test-save-objs.dat"_s;
 
     // todo! test all object and scenery types!
 
@@ -352,7 +352,7 @@ void test_save_objs()
     }
 
     {   // --- frame number and game time from before proto 32 ---
-        const auto path = Path::join(loader.TEMP_PATH, "test/save/proto-30-offset-frac.dat"_s);
+        const auto path = "test/save/proto-30-offset-frac.dat"_s;
         auto w = world::deserialize(path, loader_policy::ignore);
         fm_assert(w.frame_no() == 1);
         fm_assert(w.game_time() == Ns{});
@@ -460,7 +460,7 @@ void test_save_objs()
 
         // The object header holds offset, then z_offset.
         // A valid edit must load, so the last load can only fail on z_offset.
-        const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-objs-patched.dat"_s);
+        const auto patched = "test/test-save-objs-patched.dat"_s;
         const auto save = Path::read(tmp);
         fm_assert(save);
         constexpr char from[] = { (char)-27, 23, (char)(tile_size_z - 1) };
@@ -485,8 +485,8 @@ void test_save_objs()
 
 void test_save_nan()
 {
-    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-nan.dat"_s);
-    const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-nan-patched.dat"_s);
+    const auto tmp = "test/test-save-nan.dat"_s;
+    const auto patched = "test/test-save-nan-patched.dat"_s;
     constexpr auto ch = chunk_coords_{-5, 6, 0};
 
     auto w = world();
@@ -527,7 +527,7 @@ double offset_frac_error(const critter& C)
 void check_offset_frac(StringView name, u16 expected_proto, u32 expected_count)
 {
     constexpr auto magic = ".floormat.save"_s;
-    const auto path = Path::join(loader.TEMP_PATH, Path::join("test/save"_s, name));
+    const auto path = Path::join("test/save"_s, name);
     const auto file = Path::read(path);
     fm_assert(file && file->size() > magic.size() + sizeof(u16));
     u16 proto;
@@ -555,8 +555,8 @@ void test_save_offset_frac()
 
 void check_missing_atlas(StringView name, u32 expected_count)
 {
-    const auto path = Path::join(loader.TEMP_PATH, Path::join("test/save"_s, name));
-    const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-missing-atlas.dat"_s);
+    const auto path = Path::join("test/save"_s, name);
+    const auto patched = "test/test-save-missing-atlas.dat"_s;
     const auto file = Path::read(path);
     fm_assert(file);
     constexpr auto from = "anim/npc-walk"_s, to = "anim/npc-gone"_s, loaded_name = "art/anim/npc-gone"_s;
@@ -580,7 +580,7 @@ void check_missing_atlas(StringView name, u32 expected_count)
     fm_assert(count == expected_count);
     fm_assert(max_err < 5);
 
-    const auto resaved = Path::join(loader.TEMP_PATH, "test/test-save-missing-atlas-2.dat"_s);
+    const auto resaved = "test/test-save-missing-atlas-2.dat"_s;
     if (Path::exists(resaved))
         Path::remove(resaved);
     w.serialize(resaved);
@@ -605,9 +605,9 @@ void test_save_missing_atlas()
 
 void test_save_missing_tile_atlas()
 {
-    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-missing-tile-atlas.dat"_s);
-    const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-missing-tile-atlas-2.dat"_s);
-    const auto resaved = Path::join(loader.TEMP_PATH, "test/test-save-missing-tile-atlas-3.dat"_s);
+    const auto tmp = "test/test-save-missing-tile-atlas.dat"_s;
+    const auto patched = "test/test-save-missing-tile-atlas-2.dat"_s;
+    const auto resaved = "test/test-save-missing-tile-atlas-3.dat"_s;
     constexpr auto ground_from = "tiles"_s, ground_to = "gone1"_s;
     constexpr auto wall_from = "test1"_s, wall_to = "gone2"_s;
     constexpr auto ch = chunk_coords_{2, -3, 0};
@@ -671,9 +671,9 @@ String missing_name(StringView name)
 
 void test_save_missing_door_atlas()
 {
-    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-missing-door-atlas.dat"_s);
-    const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-missing-door-atlas-2.dat"_s);
-    const auto resaved = Path::join(loader.TEMP_PATH, "test/test-save-missing-door-atlas-3.dat"_s);
+    const auto tmp = "test/test-save-missing-door-atlas.dat"_s;
+    const auto patched = "test/test-save-missing-door-atlas-2.dat"_s;
+    const auto resaved = "test/test-save-missing-door-atlas-3.dat"_s;
     constexpr auto ch = chunk_coords_{2, -3, 0};
     constexpr auto closed_pos = local_coords{4, 5}, open_pos = local_coords{6, 5}, table_pos = local_coords{8, 5};
 
@@ -741,7 +741,7 @@ void test_save_missing_door_atlas()
     fm_assert(loader.anim_atlas(door_to, {}, loader_policy::ignore) == loader.invalid_anim_atlas().atlas);
 
     {
-        const auto restored = Path::join(loader.TEMP_PATH, "test/test-save-missing-door-atlas-4.dat"_s);
+        const auto restored = "test/test-save-missing-door-atlas-4.dat"_s;
         const auto last = u16(door_proto.atlas->info().nframes - 1);
         fm_assert(last > 1);
         auto bytes = Path::read(resaved);
@@ -788,7 +788,7 @@ void test_save_missing_door_atlas()
 void test_save_door_mid_swing()
 {
     constexpr auto dt = Second / 60;
-    const auto path = Path::join(loader.TEMP_PATH, "test/save/proto-31-door-mid-swing.dat"_s);
+    const auto path = "test/save/proto-31-door-mid-swing.dat"_s;
     auto w = world::deserialize(path, loader_policy::error);
     object_id closing_id = 0, opening_id = 0;
     u32 count = 0;
@@ -1037,8 +1037,8 @@ void turn_and_walk(world& gt, world& ld, object_id id)
 
 void test_save_old_proto()
 {
-    const auto path = Path::join(loader.TEMP_PATH, "test/test-save-old-proto.dat"_s);
-    const auto resaved = Path::join(loader.TEMP_PATH, "test/test-save-old-proto-2.dat"_s);
+    const auto path = "test/test-save-old-proto.dat"_s;
+    const auto resaved = "test/test-save-old-proto-2.dat"_s;
     auto [w, critters] = make_old_world();
     const auto bytes = Test::write_old_savegame(w, old_scenery_names);
     auto w2 = load_old_save(path, bytes);
@@ -1056,8 +1056,8 @@ void test_save_old_proto()
 
 void test_save_old_missing_tile_atlas()
 {
-    const auto path = Path::join(loader.TEMP_PATH, "test/test-save-old-missing-tile-atlas.dat"_s);
-    const auto resaved = Path::join(loader.TEMP_PATH, "test/test-save-old-missing-tile-atlas-2.dat"_s);
+    const auto path = "test/test-save-old-missing-tile-atlas.dat"_s;
+    const auto resaved = "test/test-save-old-missing-tile-atlas-2.dat"_s;
     constexpr auto ch = chunk_coords_{-3, 2, 0};
     constexpr auto pos1 = local_coords{4, 5}, pos2 = local_coords{9, 2}, pos3 = local_coords{13, 11};
     const auto& tiles = loader.ground_atlas("tiles");
@@ -1103,7 +1103,7 @@ void test_save_old_missing_tile_atlas()
 
 void test_save_coord_extremes()
 {
-    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-coord-extremes.dat"_s);
+    const auto tmp = "test/test-save-coord-extremes.dat"_s;
     // test_save_2 needs chunk {0, 0, 0} in every fixture.
     const chunk_coords_ coords[] = {
         {0, 0, 0}, {0, 0, chunk_z_max}, {0, 0, chunk_z_min},
@@ -1119,7 +1119,7 @@ void test_save_coord_extremes()
     w2.chunk_table_prepare_frame();
 
     // A copy of tmp written at proto 33. Later protos must still load its coordinates.
-    const auto fixture = Path::join(loader.TEMP_PATH, "test/save/proto-33-coord-extremes.dat"_s);
+    const auto fixture = "test/save/proto-33-coord-extremes.dat"_s;
     auto w3 = world::deserialize(fixture, loader_policy::ignore);
     for (auto ch : coords)
     {
@@ -1133,8 +1133,8 @@ void test_save_coord_extremes()
 
 void test_save_chunk_coords_out_of_range()
 {
-    const auto tmp = Path::join(loader.TEMP_PATH, "test/test-save-chunk-coords.dat"_s);
-    const auto patched = Path::join(loader.TEMP_PATH, "test/test-save-chunk-coords-patched.dat"_s);
+    const auto tmp = "test/test-save-chunk-coords.dat"_s;
+    const auto patched = "test/test-save-chunk-coords-patched.dat"_s;
     constexpr auto ch = chunk_coords_{chunk_xy_max, chunk_xy_min, chunk_z_max};
     world w;
     (void)Test::make_test_chunk(w, ch);
@@ -1167,13 +1167,11 @@ void test_save_chunk_coords_out_of_range()
 
 void Test::test_save()
 {
-    fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
     test_save_1();
 }
 
 void Test::test_saves()
 {
-    fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
     test_save_2();
     test_save_objs();
     test_save_nan();

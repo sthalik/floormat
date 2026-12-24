@@ -1056,9 +1056,8 @@ Optional<world> make_scene_world(scene s)
     }
     case scene::save:
     case scene::save_copy_4: {
-        const auto name = s == scene::save ? "bench/save/proto-32-quicksave.dat"_s
+        const auto path = s == scene::save ? "bench/save/proto-32-quicksave.dat"_s
                                            : "bench/save/proto-32-quicksave-copy-4.dat"_s;
-        const auto path = Path::join(loader.TEMP_PATH, name);
         if (!Path::exists(path))
             return NullOpt;
         else

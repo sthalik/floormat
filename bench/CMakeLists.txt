@@ -63,7 +63,4 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(${self}-alloc-trace-shim PRIVATE Threads::Threads)
 endif()
 
-file(GLOB files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/save/*.dat")
-foreach(file ${files})
-    install(FILES "${file}" DESTINATION "${CMAKE_BINARY_DIR}/bench/save")
-endforeach()
+fm_install_data_files("${CMAKE_CURRENT_SOURCE_DIR}/save" bench/save "*.dat")

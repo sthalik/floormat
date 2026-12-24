@@ -21,8 +21,7 @@ namespace floormat {
 
 void Test::test_json() // NOLINT(readability-convert-member-functions-to-static)
 {
-    fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
-    const auto output_dir = Path::join(loader.TEMP_PATH, "test/."_s);
+    const auto output_dir = "test"_s;
     {
         Magnum::Math::Vector<2, int> v2i_1{1, 2};
         Vector2i v2i_2{2, 3};
@@ -73,8 +72,7 @@ void Test::test_json() // NOLINT(readability-convert-member-functions-to-static)
 
 void Test::test_json2()
 {
-    fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
-    const auto output_dir = Path::join(loader.TEMP_PATH, "test/."_s);
+    const auto output_dir = "test"_s;
     auto atlas1 = loader.invalid_ground_atlas().atlas;
     json_helper::to_json(atlas1, Path::join(output_dir, "atlas1.json"));
     auto atlas2 = loader.invalid_wall_atlas().atlas;
@@ -83,8 +81,7 @@ void Test::test_json2()
 
 void Test::test_json3()
 {
-    fm_assert(Path::exists(Path::join(loader.TEMP_PATH, "CMakeCache.txt")));
-    const auto output_dir = Path::join(loader.TEMP_PATH, "test/."_s);
+    const auto output_dir = "test"_s;
     auto atlas3 = loader.ground_atlas("metal1");
     json_helper::to_json(atlas3, Path::join(output_dir, "atlas3.json"));
     auto atlas4 = loader.wall_atlas("empty");
