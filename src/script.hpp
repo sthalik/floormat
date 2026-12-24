@@ -32,10 +32,13 @@ class Script final
     static S* make_empty();
 
 public:
-    fm_DISABLE_MOVE_COPY(Script);
+    fm_DISABLE_COPY(Script);
 
     Script();
     ~Script() noexcept;
+    // A moved-from script is torn-down. Only a no-init or torn-down script can be assigned to.
+    Script(Script&& other) noexcept;
+    Script& operator=(Script&& other) noexcept;
 
     // [no-init]        -> do_create()              -> [initializing]
     // [initializing]   -> do_initialize()          -> [created]

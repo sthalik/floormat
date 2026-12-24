@@ -59,6 +59,23 @@ Script<S, Obj>::Script(): ptr{nullptr}, _state{script_lifecycle::no_init}
     detail::Script::concept_check<S, Obj>();
 }
 
+template <typename S, typename Obj>
+Script<S, Obj>::Script(Script&& other) noexcept:
+    ptr{std::exchange(other.ptr, nullptr)},
+    _state{std::exchange(other._state, script_lifecycle::torn_down)}
+{
+}
+
+template <typename S, typename Obj>
+Script<S, Obj>& Script<S, Obj>::operator=(Script&& other) noexcept
+{
+    fm_assert(&other != this);
+    fm_assert(_state == script_lifecycle::no_init || _state == script_lifecycle::torn_down);
+    ptr = std::exchange(other.ptr, nullptr);
+    _state = std::exchange(other._state, script_lifecycle::torn_down);
+    return *this;
+}
+
 template <typename S, typename Obj> script_lifecycle Script<S, Obj>::state() const { return _state; }
 template<typename S, typename Obj> Script<S, Obj>::operator bool() const { return ptr; }
 
