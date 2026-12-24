@@ -16,13 +16,13 @@ using namespace floormat;
 namespace {
 
 constexpr u32 buffer_size = 3 << 15;
-unsigned char buffer[buffer_size]; // todo thread safety
 
 // Packs the low Bytes of each output back to back, so a 48-bit generator has no constant byte.
 template<u32 Bytes, typename Next>
 void write(Next&& next)
 {
     static_assert(buffer_size % Bytes == 0);
+    unsigned char buffer[buffer_size];
     for (;;)
     {
         for (u32 i = 0; i < buffer_size; i += Bytes)
