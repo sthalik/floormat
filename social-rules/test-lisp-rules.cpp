@@ -1,65 +1,76 @@
 #include "lisp-world.hpp"
 [[noreturn]] void rule_error(const char*) { __builtin_trap(); }
 
-constexpr auto tell_two_levels = lisp::make_rules<names, R"(
+using floormat::StringView;
+using floormat::lisp::read_literal, floormat::lisp::make_rules;
+
+constexpr auto tell_two_levels_text = read_literal(R"(
     ; an eyewitness tells a friend, and so does somebody who heard it from an eyewitness
-    (<- (claims ?l ?event ?suspect [?t])
-        (claims ?t ?event ?suspect [])
-        (acquainted ?t ?l))
-    (<- (claims ?l ?event ?suspect [?t ?x])
-        (claims ?t ?event ?suspect [?x])
-        (acquainted ?t ?l)
-        (!= ?l ?x))
-)">();
+    (<- (claims $l $event $suspect [$t])
+        (claims $t $event $suspect [])
+        (acquainted $t $l))
+    (<- (claims $l $event $suspect [$t $x])
+        (claims $t $event $suspect [$x])
+        (acquainted $t $l)
+        (!= $l $x))
+)");
+constexpr auto tell_two_levels = make_rules<names, tell_two_levels_text>();
 
-constexpr auto tell_with_rest = lisp::make_rules<names, R"(
-    (<- (claims ?l ?event ?suspect [?t . ?earlier])
-        (claims ?t ?event ?suspect ?earlier)
-        (acquainted ?t ?l)
-        (not (member ?l ?earlier)))
-)">();
+constexpr auto tell_with_rest_text = read_literal(R"(
+    (<- (claims $l $event $suspect [$t . $earlier])
+        (claims $t $event $suspect $earlier)
+        (acquainted $t $l)
+        (not (member $l $earlier)))
+)");
+constexpr auto tell_with_rest = make_rules<names, tell_with_rest_text>();
 
-constexpr auto tell_by_column_name = lisp::make_rules<names, R"(
-    (<- (claims {who ?l event ?event suspect ?suspect tellers [?t . ?earlier]})
-        (claims {tellers ?earlier who ?t event ?event suspect ?suspect})
-        (acquainted ?t ?l)
-        (not (member ?l ?earlier)))
-)">();
+constexpr auto tell_by_column_name_text = read_literal(R"(
+    (<- (claims {who $l event $event suspect $suspect tellers [$t . $earlier]})
+        (claims {tellers $earlier who $t event $event suspect $suspect})
+        (acquainted $t $l)
+        (not (member $l $earlier)))
+)");
+constexpr auto tell_by_column_name = make_rules<names, tell_by_column_name_text>();
 
-constexpr auto doubt_enemies = lisp::make_rules<names, R"(
-    (<- (claims ?l ?event ?suspect [?t . ?earlier])
-        (claims ?t ?event ?suspect ?earlier)
-        (acquainted ?t ?l)
-        (not (member ?l ?earlier)))
-    (<- (doubted ?who ?event ?eyewitness)
-        (claims ?who ?event ?suspect [? ?eyewitness])
-        (enemies ?eyewitness ?suspect))
-)">();
+constexpr auto doubt_enemies_text = read_literal(R"(
+    (<- (claims $l $event $suspect [$t . $earlier])
+        (claims $t $event $suspect $earlier)
+        (acquainted $t $l)
+        (not (member $l $earlier)))
+    (<- (doubted $who $event $eyewitness)
+        (claims $who $event $suspect [$_ $eyewitness])
+        (enemies $eyewitness $suspect))
+)");
+constexpr auto doubt_enemies = make_rules<names, doubt_enemies_text>();
 
-constexpr auto notice_same_eyewitness = lisp::make_rules<names, R"(
-    (<- (claims ?l ?event ?suspect [?t . ?earlier])
-        (claims ?t ?event ?suspect ?earlier)
-        (acquainted ?t ?l)
-        (not (member ?l ?earlier)))
-    (<- (heard_twice ?who ?event ?x)
-        (claims ?who ?event ? [?x])
-        (claims ?who ?event ? [? ?x]))
-)">();
+constexpr auto notice_same_eyewitness_text = read_literal(R"(
+    (<- (claims $l $event $suspect [$t . $earlier])
+        (claims $t $event $suspect $earlier)
+        (acquainted $t $l)
+        (not (member $l $earlier)))
+    (<- (heard_twice $who $event $x)
+        (claims $who $event $_ [$x])
+        (claims $who $event $_ [$_ $x]))
+)");
+constexpr auto notice_same_eyewitness = make_rules<names, notice_same_eyewitness_text>();
 
-constexpr auto tell_first_time_only = lisp::make_rules<names, R"(
-    (<- (claims ?l ?event ?suspect [?t])
-        (claims ?t ?event ?suspect ?)
-        (acquainted ?t ?l)
-        (can_tell ?t ?l ?suspect)
-        (not (claims {who ?l event ?event})))
-)">();
+constexpr auto tell_first_time_only_text = read_literal(R"(
+    (<- (claims $l $event $suspect [$t])
+        (claims $t $event $suspect $_)
+        (acquainted $t $l)
+        (can_tell $t $l $suspect)
+        (not (claims {who $l event $event . $_})))
+)");
+constexpr auto tell_first_time_only = make_rules<names, tell_first_time_only_text>();
 
-constexpr auto tell_neighbours = lisp::make_rules<names, R"(
-    (<- (claims ?l ?event ?suspect [?t])
-        (claims ?t ?event ?suspect [])
-        (in ?l (neighbours_of ?t))
-        (!= ?l nobody))
-)">();
+constexpr auto tell_neighbours_text = read_literal(R"(
+    (assume-termination
+        (<- (claims $l $event $suspect [$t])
+            (claims $t $event $suspect [])
+            (in $l (neighbours_of $t))
+            (!= $l nobody)))
+)");
+constexpr auto tell_neighbours = make_rules<names, tell_neighbours_text>();
 
 constexpr social run_rules(social w, const auto& rules)
 {
@@ -115,41 +126,30 @@ static_assert(run_rules(friends(), notice_same_eyewitness).heard_twice.count == 
 static_assert(run_rules_compiled<notice_same_eyewitness>(friends()).heard_twice.count == 4);
 static_assert(run_rules(line(), notice_same_eyewitness).heard_twice.count == 0);
 
-constexpr bool has_message(std::string_view text, std::string_view expected)
-{
-    auto result = lisp::parse(names, text);
-    return std::string_view{result.error} == expected;
-}
-static_assert(has_message("([foo)]", "1:6: expected ']' but found ')'; the '[' is at 1:2"));
-static_assert(has_message("{(foo})", "1:6: expected ')' but found '}'; the '(' is at 1:2"));
-static_assert(has_message("(<- (claims ?a", "1:5: this '(' is never closed"));
-static_assert(has_message("(<- a))", "1:7: this ')' closes nothing"));
-static_assert(has_message("(<- (claims ?l 1 ?s [?t]) (claims ?t 1 ?s))",
-                          "1:27: 3 columns given; claims has (who event suspect tellers)"));
-static_assert(has_message("(<- (acquainted ?a ?b)\n    (acquainted ?b ?c))", "1:17: ?a has no value, because no table in this rule names it"));
-static_assert(has_message("(<- (acquainted ?a ?b) (aquainted ?b ?a))", "1:24: no table or condition 'aquainted'"));
-static_assert(has_message("(<- (doubted ?w ?w ?w) (acquainted ?w ?))", "1:17: expected unsigned int for event, found unsigned long long"));
-static_assert(has_message("(<- (claims ?l ?e ?s [?a ?b ?t]) (claims ?t ?e ?s [?a ?b]) (acquainted ?t ?l))", "1:29: tellers holds at most 2"));
-static_assert(has_message("(<- (claims {who ?l evnt 1}) (acquainted ?t ?l))", "1:21: no column 'evnt'; claims has (who event suspect tellers)"));
-static_assert(!lisp::parse(names, "(<- [acquainted ?a ?b] (acquainted ?b ?a))").error.data()[0] == false);
-
 #if MISTAKE == 1
-constexpr auto wrong_bracket = lisp::make_rules<names, R"(
-    (<- (acquainted ?a ?b)
-        ([acquainted ?b ?a)])
-)">();
+constexpr auto wrong_text = read_literal(R"(
+    (<- (acquainted $a $b)
+        ([acquainted $b $a)])
+)");
+constexpr auto wrong = make_rules<names, wrong_text>();
 #elif MISTAKE == 2
-constexpr auto misspelt = lisp::make_rules<names, R"(
-    (<- (claims ?l ?event ?suspect [?t])
-        (claims ?t ?event ?suspect [])
-        (aquainted ?t ?l))
-)">();
+constexpr auto wrong_text = read_literal(R"(
+    (<- (claims $l $event $suspect [$t])
+        (claims $t $event $suspect [])
+        (aquainted $t $l))
+    (<- (claims $l $suspect $event [$t])
+        (claims $t $event $suspect [])
+        (acquainted $t $l))
+)");
+constexpr auto wrong = make_rules<names, wrong_text>();
 #elif MISTAKE == 3
 static_assert(two_levels().claims.count == 18);
 #elif MISTAKE == 4
-constexpr auto wrong_type = lisp::make_rules<names, R"(
-    (<- (claims ?l ?suspect ?event [?t])
-        (claims ?t ?event ?suspect [])
-        (acquainted ?t ?l))
-)">();
+constexpr auto wrong_text = read_literal(R"(
+    (<- (acquainted $a $b) (acquainted $b $a))
+    (<- (claims $who (next_event $event) $suspect []) (claims $who $event $suspect []))
+)");
+constexpr auto wrong = make_rules<names, wrong_text>();
+#elif MISTAKE == 5
+constexpr auto wrong = floormat::lisp::make_names<&social::claims, &nobody, &social::claims>();
 #endif

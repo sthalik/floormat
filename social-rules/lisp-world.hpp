@@ -1,10 +1,14 @@
 #pragma once
 #include "lisp-rules.hpp"
 
+using floormat::operator""_s;
+
+enum class mood : floormat::u8 { calm, angry, scared };
+
 template<template<typename, usize> typename F> struct claim_row
 {
-    static constexpr int first_stack_column = 3;
-    static constexpr std::string_view stack_name = "tellers";
+    static constexpr u32 first_list_column = 3;
+    static constexpr floormat::StringView list_name = "tellers"_s;
     F<u64, 0> who;
     F<u32, 1> event;
     F<u64, 2> suspect;
@@ -14,11 +18,21 @@ template<template<typename, usize> typename F> struct claim_row
 template<template<typename, usize> typename F> struct pair_row { F<u64, 0> who; F<u64, 1> other; };
 template<template<typename, usize> typename F> struct result_row { F<u64, 0> who; F<u32, 1> event; F<u64, 2> person; };
 
+template<template<typename, usize> typename F> struct feeling_row
+{
+    F<u64, 0> who;
+    F<mood, 1> feeling;
+    F<bool, 2> is_drunk;
+    F<char32_t, 3> initial;
+    F<i8, 4> strength;
+};
+
 struct social
 {
     table<claim_row> claims;
     table<pair_row> acquainted, enemies;
     table<result_row> doubted, heard_twice;
+    table<feeling_row> feelings;
     constexpr void commit()
     {
         claims.commit();
@@ -26,8 +40,13 @@ struct social
         enemies.commit();
         doubted.commit();
         heard_twice.commit();
+        feelings.commit();
     }
-    constexpr bool has_new_rows() const { return claims.latest_count || acquainted.latest_count || enemies.latest_count; }
+    constexpr bool has_new_rows() const
+    {
+        return claims.latest_count || acquainted.latest_count || enemies.latest_count || doubted.latest_count
+            || heard_twice.latest_count || feelings.latest_count;
+    }
     constexpr void befriend(u64 a, u64 b) { acquainted.add({a, b}); acquainted.add({b, a}); }
 };
 
@@ -43,13 +62,17 @@ constexpr cpp_function neighbours_of = [](const social&, u64 who) {
     critter_ids list;
     if (who > 1)
         list.ids[list.count++] = who - 1;
-    list.ids[list.count++] = who + 1;
+    if (who < 8)
+        list.ids[list.count++] = who + 1;
     return list;
 };
+constexpr cpp_function next_event = [](const social&, u32 event) -> u32 { return event + 1; };
+constexpr cpp_function smaller_id = without_new_values([](const social&, u64 a, u64 b) -> u64 { return a < b ? a : b; });
 constexpr u64 nobody = 0, player = 7;
 
-constexpr auto names = lisp::names_from<&social::claims, &social::acquainted, &social::enemies, &social::doubted, &social::heard_twice,
-                                        &can_tell, &neighbours_of, &nobody, &player>();
+constexpr auto names = floormat::lisp::make_names<&social::claims, &social::acquainted, &social::enemies, &social::doubted,
+                                                  &social::heard_twice, &social::feelings, &can_tell, &neighbours_of, &next_event,
+                                                  &smaller_id, &nobody, &player, mood::calm, mood::angry, mood::scared>();
 
 constexpr int max_runs = 12;
 constexpr int run_until_no_new_rows(social& w, const auto& rules)
