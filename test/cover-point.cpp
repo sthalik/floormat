@@ -607,6 +607,50 @@ void check_lists_by_area(world& w, point npc, point threat, u8 octants, u32 max_
         fm_assert(contains(tiled, s.pos));
 }
 
+// A search of one tile gives the same result on cover grids whose octants are filled as on new ones, for two body
+// sizes that share them, and also once a wall stands beside a tile that had no candidate.
+void test_area_search_on_filled_grids()
+{
+    auto w = world();
+    add_ground(w);
+    add_blocker(w, {7, 8}, {16, 96});
+    add_blocker(w, {9, 4}, {96, 16});
+    rebuild(w);
+    const point npc{ch, {6, 7}, {}}, threat{ch, {12, 8}, {}};
+    constexpr auto radius = 5*(u32)tile_size_xy;
+    Cover::Point::finder finder, finder_on_new_grids;
+    Grid::GridRegistry pools;
+    const auto check_tiles = [&] {
+        auto num_without_candidates = 0u, num_with_candidates = 0u;
+        for (auto y = -3; y <= 3; y++)
+            for (auto x = -3; x <= 3; x++)
+                for (const auto size : { body, Vector2ui{100, 60} })
+                {
+                    const auto area = Range2Di::fromCenter(Vector2i{x, y}*tile_size_xy, Vector2i{half_tile<int>});
+                    const Cover::Point::query q{npc, size, threat, radius, 3, 0, area};
+                    const Grid::Cover::Params params{8};
+                    (void)finder.find(w, pools, params, q, Search::without_critters, true);
+                    const auto r = finder.find(w, pools, params, q, Search::without_critters, true);
+                    Grid::GridRegistry new_pools;
+                    const auto expected = finder_on_new_grids.find(w, new_pools, params, q,
+                                                                   Search::without_critters, true);
+                    fm_assert(!r.fills && !r.out_of_fills);
+                    fm_assert_equal(expected.candidates, r.candidates);
+                    fm_assert_equal(expected.rejected, r.rejected);
+                    fm_assert_equal((u32)expected.spots.size(), (u32)r.spots.size());
+                    for (const auto& [a, b] : zip(expected.spots, r.spots))
+                        fm_assert(a.pos == b.pos && a.axis == b.axis);
+                    (r.candidates ? num_with_candidates : num_without_candidates)++;
+                }
+        fm_assert(num_with_candidates && num_without_candidates);
+        return num_without_candidates;
+    };
+    const auto num_without_candidates = check_tiles();
+    add_blocker(w, {5, 5}, {64, 16});
+    rebuild(w);
+    fm_assert(check_tiles() < num_without_candidates);
+}
+
 // Spots moved along one face end at its two ends, so there are fewer of them.
 void test_lists_by_area(u8 octants, u32 max_cover_end_dist = 0)
 {
@@ -5121,6 +5165,7 @@ void Test::test_cover_point()
     test_lists_cover_spots();
     test_max_fills();
     test_body_checker();
+    test_area_search_on_filled_grids();
     test_lists_past_rejected();
     test_lists_by_area(0);
     test_lists_by_area(3);

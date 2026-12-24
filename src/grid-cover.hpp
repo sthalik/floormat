@@ -53,6 +53,8 @@ public:
     // Returns the rounded distance in div_size units to the first cell along the octant whose shoot_through bit is
     // clear, at most div_count(). A cell whose own bit is clear gives `blocked`.
     u16 distance(u32 index, u32 octant) const;
+    // Returns the smallest distance() of the tile's cells along the octant, at most UINT8_MAX.
+    u8 min_distance_in_tile(local_coords tile, u32 octant) const;
 
     u32 div_count() const;
     u64 build_no() const;

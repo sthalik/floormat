@@ -258,6 +258,8 @@ struct CoverGrid : GridBase
     // Holds distances in params.div_size units, as u8 when narrow, with octant k of cell i at k*plane_stride + i.
     // A plane whose bit in built_octants is clear holds stale data.
     Array<u16> distances;
+    // Holds each tile's smallest distance, at most UINT8_MAX, with octant k of tile i at k*TILE_COUNT + i.
+    Array<u8> min_distances_in_tiles{NoInit, octant_count*TILE_COUNT};
     // Holds the previous row of pixel distances, or for a non-octilinear octant, rows of them and of pass masks.
     // Each row spans two chunks and starts on a 64-byte boundary, row_size() after the one before.
     Array<u16> row;
@@ -283,6 +285,7 @@ struct CoverGrid : GridBase
 
     void build_impl(chunk* self);
     bool fill_octant(u32 k, chunk& self);
+    template<typename T> void compute_min_distances_in_tiles(u32 k);
     // pass_bits[iy*2 + ix] is the chunk at (ix, iy) times the signs of the octant's cell offset.
     template<typename T> void fill_octilinear_octant(u32 k, const std::array<chunk_pass_bits, 4>& pass_bits,
                                                      u32 num_neighbor_columns, u32 num_neighbor_rows,
@@ -831,6 +834,11 @@ bool CoverGrid::fill_octant(u32 k, chunk& self)
     else
         fill_non_octilinear_octant<u16>(k, pass_bits, num_neighbor_columns, num_neighbor_rows);
 
+    if (narrow)
+        compute_min_distances_in_tiles<u8>(k);
+    else
+        compute_min_distances_in_tiles<u16>(k);
+
     built_octants |= (1u << k);
     const auto dt = t.update();
     P.fills++;
@@ -840,6 +848,30 @@ bool CoverGrid::fill_octant(u32 k, chunk& self)
         << "took" << (int)(Time::to_milliseconds(dt) * 1e3f) << "us";
 #endif
     return true;
+}
+
+template<typename T>
+void CoverGrid::compute_min_distances_in_tiles(u32 k)
+{
+    const u32 dc = chunk_size_xy / params.div_size, cells_per_tile = dc / TILE_MAX_DIM;
+    const T* const plane = octant_plane<T>(k);
+    u8* const out = min_distances_in_tiles.data() + k*TILE_COUNT;
+    std::array<T, chunk_size_xy> column_min;
+    for (u32 ty = 0; ty < TILE_MAX_DIM; ty++)
+    {
+        for (u32 x = 0; x < dc; x++)
+            column_min[x] = (T)-1;
+        for (u32 y = ty*cells_per_tile; y < (ty + 1)*cells_per_tile; y++)
+            for (u32 x = 0; x < dc; x++)
+                column_min[x] = Math::min(column_min[x], plane[y*dc + x]);
+        for (u32 tx = 0; tx < TILE_MAX_DIM; tx++)
+        {
+            u32 min = UINT8_MAX;
+            for (u32 i = 0; i < cells_per_tile; i++)
+                min = Math::min(min, (u32)column_min[tx*cells_per_tile + i]);
+            out[ty*TILE_MAX_DIM + tx] = (u8)min;
+        }
+    }
 }
 
 bool CoverGrid::fill_next_unfilled_octant(chunk& self)
@@ -932,6 +964,13 @@ u16 Grid::distance(u32 index, u32 octant) const
     }
     else
         return grid->octant_plane<u16>(octant)[index];
+}
+
+u8 Grid::min_distance_in_tile(local_coords tile, u32 octant) const
+{
+    fm_debug_assert(octant < octant_count);
+    fm_assert(grid->built_octants & 1u << octant);
+    return grid->min_distances_in_tiles[octant*TILE_COUNT + tile.to_index()];
 }
 
 u32 Grid::div_count() const { return chunk_size_xy / grid->params.div_size; }

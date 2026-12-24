@@ -1710,6 +1710,16 @@ void check_cover_octants(ArrayView<const bool> passable, Grid::Cover::Grid& g, u
                 fm_assert(false);
             }
         }
+        const auto cells_per_tile = dc/TILE_MAX_DIM;
+        for (auto i = 0u; i < TILE_COUNT; i++)
+        {
+            const auto tile = local_coords{i};
+            u32 min = UINT8_MAX;
+            for (auto y = tile.y*cells_per_tile; y < (tile.y + 1u)*cells_per_tile; y++)
+                for (auto x = tile.x*cells_per_tile; x < (tile.x + 1u)*cells_per_tile; x++)
+                    min = Math::min(min, (u32)expected[y*dc + x]);
+            fm_assert_equal(min, (u32)g.min_distance_in_tile(tile, k));
+        }
     }
 }
 

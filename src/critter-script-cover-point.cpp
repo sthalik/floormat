@@ -449,6 +449,48 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
         return (center - P >= area.min()).all() && (center - P < area.max()).all();
     };
 
+    const auto against = (float)(body_hi.max() + ds);
+    // Returns false when the scan below would fill no octant and find no candidate, since every octant it reads is
+    // filled and no blocker is near enough to a cell.
+    const auto needs_scan = [&] {
+        constexpr auto n = (int)Grid::Cover::octant_count;
+        const auto tile_of = [](int px) { return floormat::floor_div(px + half_tile<int>, tile_size_xy); };
+        for (auto y = tile_of(cand_lo.y()); y <= tile_of(cand_hi.y()); y++)
+            for (auto x = tile_of(cand_lo.x()); x <= tile_of(cand_hi.x()); x++)
+            {
+                const auto nw = Vector2i{x, y}*tile_size_xy - Vector2i{half_tile<int>};
+                const auto first = center_of(cell_of(nw)), last = center_of(cell_of(nw + Vector2i{tile_size_xy - 1}));
+                // From this far, the bearings of a tile's cells to the threat lie between those of its corners.
+                if (Math::max(first - T, T - last).max() < tile_size_xy)
+                    return true;
+                const auto pt = to_point(first);
+                auto* c = w.at(pt.chunk3());
+                if (!c)
+                    continue;
+                const auto g = cover_pool[*c];
+                if (g.is_marked_stale())
+                    return true;
+                const auto k = (int)octants_around(Vector2(T - first)).lo;
+                auto k_min = 0, k_max = 0;
+                for (const auto corner : { Vector2i{last.x(), first.y()}, Vector2i{first.x(), last.y()}, last })
+                {
+                    const auto dk = ((int)octants_around(Vector2(T - corner)).lo - k + n + n/2) % n - n/2;
+                    k_min = Math::min(k_min, dk);
+                    k_max = Math::max(k_max, dk);
+                }
+                for (auto dk = k_min; dk <= k_max + 1; dk++)
+                {
+                    const auto octant = (u32)((k + dk + n) % n);
+                    if (!(g.built_octants() & 1u << octant)
+                        || (float)(g.min_distance_in_tile(pt.local(), octant)*ds) <= against)
+                        return true;
+                }
+            }
+        return false;
+    };
+    if (!needs_scan())
+        return {};
+
     const auto lo = cell_of(cand_lo - body_hi), span = cell_of(cand_hi + body_hi) - lo + Vector2i{1};
     const auto count = (usize)span.x()*(usize)span.y();
     fm_assert(count <= (u32)-1);
@@ -574,7 +616,6 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
     };
 
     ScratchBuffer<candidate> cands;
-    const auto against = (float)(body_hi.max() + ds);
     for (auto y = lo.y(); y < lo.y() + span.y(); y++)
         for (auto x = lo.x(); x < lo.x() + span.x(); x++)
         {
