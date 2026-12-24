@@ -61,6 +61,12 @@ constexpr char rule_text[] = R"(
         (statements 1 $suspect $tellers)
         (statements 2 $_ [$teller . $_])
         (unify $tellers [$teller]))
+    ; the second pair is in one row, and is known before the first when that row is chosen first
+    (<- (added 7 $suspect $tellers)
+        (statements 1 $suspect $tellers)
+        (statements 2 $other [$teller $tellers_teller])
+        (unify $suspect $other)
+        (unify $teller $tellers_teller))
 )";
 constexpr auto rule_tree = lisp::read_literal(rule_text);
 constexpr auto rules = lisp::make_rules<names, rule_tree>();
@@ -115,12 +121,16 @@ struct added_rows
     std::array<bool, rules.size()> has_row{};
     bool operator==(const added_rows&) const = default;
 };
-static added_rows find_added_rows(const statement& a, const statement& b, auto&& run_rules)
+// Only the statement with the number last_number is new when the rules run.
+static added_rows find_added_rows(const statement& a, const statement& b, u32 last_number, auto&& run_rules)
 {
     statement_world w;
-    w.statements.add({1, a[0], a[1], a[2]});
-    w.statements.add({2, b[0], b[1], b[2]});
-    w.commit();
+    for (u32 number : {3 - last_number, last_number})
+    {
+        const auto& x = number == 1 ? a : b;
+        w.statements.add({number, x[0], x[1], x[2]});
+        w.commit();
+    }
     run_rules(w);
     w.commit();
     added_rows ret;
@@ -138,7 +148,12 @@ static bool is_expected(const statement& a, const statement& b, const added_rows
     auto single_teller = make_equal_values(a, {b[0], b[1], 0}, 1, 3);
     bool is_match = !all.has_contradiction(), has_row_5 = !suspects.has_contradiction() && tellers.has_contradiction();
     bool has_row_6 = b[1] && !single_teller.has_contradiction();
-    if (added.has_row != std::array{is_match, is_match, is_match, !is_match, has_row_5, has_row_6})
+    auto same_tellers = suspects;
+    same_tellers.add(b[1], b[2]);
+    bool has_row_7 = b[1] && b[2] && !same_tellers.has_contradiction();
+    if (added.has_row != std::array{is_match, is_match, is_match, !is_match, has_row_5, has_row_6, has_row_7})
+        return false;
+    else if (has_row_7 && !same_tellers.is_substituted(a, added.rows[6]))
         return false;
     else if (has_row_5 && !suspects.is_substituted(a, added.rows[4]) || has_row_6 && !single_teller.is_substituted(a, added.rows[5]))
         return false;
@@ -170,22 +185,28 @@ int main()
         for (usize j = 0; j < num_statements; j++)
         {
             const auto &a = statements[i], &b = statements[j];
-            auto interpreted = find_added_rows(a, b, [](statement_world& w) {
-                for (const auto& r : rules)
-                    run(&w, r);
-            });
-            auto compiled = find_added_rows(a, b, [](statement_world& w) {
-                [&]<usize... R>(std::index_sequence<R...>) { (run_compiled<rules, R>(&w), ...); }(std::make_index_sequence<rules.size()>{});
-            });
-            auto loaded = find_added_rows(a, b, [&](statement_world& w) {
+            bool has_error = false;
+            added_rows interpreted;
+            for (u32 last_number : {1u, 2u})
+            {
+                interpreted = find_added_rows(a, b, last_number, [](statement_world& w) {
+                    for (const auto& r : rules)
+                        run(&w, r);
+                });
+                auto compiled = find_added_rows(a, b, last_number, [](statement_world& w) {
+                    [&]<usize... R>(std::index_sequence<R...>) { (run_compiled<rules, R>(&w), ...); }(std::make_index_sequence<rules.size()>{});
+                });
+                has_error |= !is_expected(a, b, interpreted) || interpreted != compiled;
+            }
+            auto loaded = find_added_rows(a, b, 1, [&](statement_world& w) {
                 for (usize k = 0; k < heap_rules.rules.size(); k++)
                     run(&w, heap_rules.rules[k]);
             });
+            has_error |= interpreted != loaded;
             num_pairs++;
             num_matches += interpreted.has_row[0];
-            if (!is_expected(a, b, interpreted) || interpreted != compiled || interpreted != loaded)
-                if (num_errors++ < 10)
-                    std::printf("(%u %u %u) and (%u %u %u)\n", u32(a[0]), u32(a[1]), u32(a[2]), u32(b[0]), u32(b[1]), u32(b[2]));
+            if (has_error && num_errors++ < 10)
+                std::printf("(%u %u %u) and (%u %u %u)\n", u32(a[0]), u32(a[1]), u32(a[2]), u32(b[0]), u32(b[1]), u32(b[2]));
         }
     std::printf("%u pairs of rows, %u matches, %u errors\n", num_pairs, num_matches, num_errors);
     return num_errors || !num_matches || num_matches == num_pairs;

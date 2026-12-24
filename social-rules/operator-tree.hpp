@@ -82,9 +82,16 @@ constexpr typed<bool> any(const auto& k, const typed<bool>& cond) { typed<bool> 
   each_conjunct(e, c, [&](int i) { auto y = e[i]; if (y.kind == op::equal && x.arg[1] < 0) for (usize s : {0u, 1u}) { auto& l = e[y.arg[s]]; if (l.kind == op::column && l.id == k.id && l.col == 0 && !uses(e, y.arg[1 - s], k.id)) { x.arg[1] = y.arg[1 - s]; return; } } rest[n++] = i; });
   for (usize i = 0; i < n; i++) x.arg[0] = i ? e.add(node{.kind = op::both, .arg = {x.arg[0], i8(rest[i]), -1}}) : i8(rest[0]); e.add(x); return e; }
 struct row_source { const functions* fn = nullptr; const void* id = nullptr; i8 range = -1; };
-struct plan { std::array<i8, 4> order{-1, -1, -1, -1}, key{-1, -1, -1, -1}; std::array<i8, 12> level{}; };
+constexpr usize max_conditions = 24;
+// A pair in (unify …) waits for the pairs before it, which can replace its values. first_test_level is the level
+// where its own two values are known already and a mismatch can be found, or -1 when there is none.
+struct plan
+{
+    std::array<i8, 4> order{-1, -1, -1, -1}, key{-1, -1, -1, -1};
+    std::array<i8, max_conditions> level{}, first_test_level{};
+};
 struct rule_location { floormat::StringView file_name; u32 line = 0, column = 0; };
-struct rule { tree t; std::array<row_source, 4> from{}; std::array<plan, 4> plans{}; i8 from_count = 0, conj_count = 0, width = 0; std::array<i8, 12> conj{}; std::array<i8, 8> set{}; const functions* target = nullptr;
+struct rule { tree t; std::array<row_source, 4> from{}; std::array<plan, 4> plans{}; i8 from_count = 0, conj_count = 0, width = 0; std::array<i8, max_conditions> conj{}; std::array<i8, 8> set{}; const functions* target = nullptr;
   rule_location location; bool is_termination_assumed = false;
   struct bound_variable { const void* id = nullptr; node value_node; }; std::array<bound_variable, 8> vars{}; i8 var_count = 0;
   constexpr const node* value_node_of(const void* id) const { for (int k = 0; k < var_count; k++) if (vars[usize(k)].id == id) return &vars[usize(k)].value_node; return nullptr; }
@@ -96,12 +103,19 @@ struct rule { tree t; std::array<row_source, 4> from{}; std::array<plan, 4> plan
     if (x.kind == op::any) { if (any_id) rule_error("any() inside any()"); any_id = x.id; x.slot = from_count; } for (i8 a : x.arg) resolve(a, any_id); }
   constexpr int slots(int i) const { if (i < 0) return 0; auto& x = t[i]; int m = is_row_read(x.kind) && x.slot < from_count ? 1 << x.slot : 0; for (i8 a : x.arg) m |= slots(a); return m; }
   constexpr int key_for(int s, int bound, int& c) const { if (from[usize(s)].fn) for (c = 0; c < conj_count; c++) { auto& y = t[conj[usize(c)]]; if (y.kind == op::equal) for (usize k : {0u, 1u}) { auto& l = t[y.arg[k]]; if (l.kind == op::column && l.slot == s && l.col == 0 && !(slots(y.arg[1 - k]) & ~bound)) return y.arg[1 - k]; } } c = -1; return -1; }
-  constexpr void make_plan(int start) { plan& p = plans[usize(start)]; int bound = 0; for (i8& l : p.level) l = -1;
+  constexpr void make_plan(int start) { plan& p = plans[usize(start)]; int bound = 0; p.level.fill(-1); p.first_test_level.fill(-1);
     for (int k = 0; k < from_count; k++) { int best = k ? -1 : start, c = -1; for (int s = 0; s < from_count && best < 0; s++) if (!(bound >> s & 1) && key_for(s, bound, c) >= 0) best = s;
       for (int s = 0; s < from_count && best < 0; s++) if (!(bound >> s & 1) && !from[usize(s)].fn && !(slots(from[usize(s)].range) & ~bound)) best = s;
       for (int s = 0; s < from_count && best < 0; s++) if (!(bound >> s & 1) && from[usize(s)].fn) best = s; if (best < 0) rule_error("function in from() uses its own result");
       p.order[usize(k)] = i8(best); p.key[usize(k)] = i8(key_for(best, bound, c)); if (c >= 0 && p.level[usize(c)] < 0) p.level[usize(c)] = 100; bound |= 1 << best;
-      for (int i = 0; i < conj_count; i++) if (p.level[usize(i)] < 0 && !(slots(conj[usize(i)]) & ~bound)) p.level[usize(i)] = i8(slots(conj[usize(i)]) ? k + 1 : 0); } }
+      for (int i = 0; i < conj_count; i++) if (p.level[usize(i)] < 0 && !(slots(conj[usize(i)]) & ~bound)) p.level[usize(i)] = i8(slots(conj[usize(i)]) ? k + 1 : 0);
+      for (int i = 0; i < conj_count; i++)
+      {
+          const node& x = t[conj[usize(i)]];
+          if (x.kind == op::unify && p.level[usize(i)] < 0 && p.first_test_level[usize(i)] < 0
+              && !((slots(x.arg[0]) | slots(x.arg[1])) & ~bound))
+              p.first_test_level[usize(i)] = i8(k + 1);
+      } } }
   constexpr void fuse() { for (int i = 0; i < t.count; i++) { node& x = t.n[usize(i)]; if (x.kind != op::equal) continue; node l = t[x.arg[0]], r = t[x.arg[1]]; if (l.kind == op::literal) std::swap(l, r); if (l.kind != op::column) continue;
       if (r.kind == op::literal) x = l, x.kind = op::column_is_literal, x.literal = r.literal; else if (r.kind == op::column) x.kind = op::columns_equal; } } };
 struct when_clause { rule r; consteval rule set(const auto&... as) const { rule x = r; int num_set = 0; auto assign = [&](const assigned& as) { if (x.target && x.target != as.target) rule_error("set() names two tables"); x.target = as.target; x.width = as.width; auto& s = x.set[usize(as.col)];
@@ -131,6 +145,12 @@ struct bindings { std::array<const void*, 5> row{}; std::array<u64, 5> value{}; 
         return is_unknown->invoke(w, &b);
     }
 }
+// Returns whether a and b can be the same value before anything is replaced. If not, replacing doesn't help.
+[[gnu::always_inline]] constexpr bool can_unify(const void* w, const functions* is_unknown, u64 a, u64 b)
+{
+    replacement unused;
+    return unify_pair(w, is_unknown, a, b, unused);
+}
 // A later pair can replace the value that an earlier one put in, so their order matters.
 constexpr u64 apply_substitution(const tree& t, int last_pair, u64 v, const bindings& e)
 {
@@ -155,12 +175,19 @@ constexpr u64 eval(const void* w, const tree& t, int i, bindings& e) { const nod
   case op::call: { std::array<u64, 3> a{}; for (usize k = 0; k < 3 && x.arg[k] >= 0; k++) a[k] = arg(k); return x.fn->invoke(w, a.data()); }
   case op::any: { auto [first, last] = x.arg[1] >= 0 ? x.fn->find(w, false, arg(1)) : std::pair<usize, usize>{0, x.fn->count(w, false)};
     for (; first != last; ++first) { e.row[usize(x.slot)] = x.fn->row_at(w, false, first); if (x.arg[0] < 0 || arg(0)) return true; } return false; }
-  case op::unify: return (x.arg[2] < 0 || arg(2)) && unify_pair(w, x.fn, apply_substitution(t, x.arg[2], arg(0), e), apply_substitution(t, x.arg[2], arg(1), e), e.substitution[usize(x.slot)]);
+  case op::unify: return unify_pair(w, x.fn, apply_substitution(t, x.arg[2], arg(0), e), apply_substitution(t, x.arg[2], arg(1), e), e.substitution[usize(x.slot)]);
   case op::apply_substitution: return apply_substitution(t, x.arg[1], arg(0), e);
   case op::variable: break;
   } rule_error("unknown operator"); }
 constexpr void run_level(void* w, const rule& r, const plan& p, usize k, bindings& e) {
-  for (usize i = 0; i < usize(r.conj_count); i++) if (p.level[i] == int(k) && !eval(w, r.t, r.conj[i], e)) return;
+  for (usize i = 0; i < usize(r.conj_count); i++)
+  {
+      const node& x = r.t[r.conj[i]];
+      if (p.level[i] == int(k) && !eval(w, r.t, r.conj[i], e))
+          return;
+      if (p.first_test_level[i] == int(k) && !can_unify(w, x.fn, eval(w, r.t, x.arg[0], e), eval(w, r.t, x.arg[1], e)))
+          return;
+  }
   if (k == usize(r.from_count)) { std::array<u64, 8> v{}; for (usize i = 0; i < usize(r.width); i++) v[i] = eval(w, r.t, r.set[i] - 1, e); return r.target->add(w, v.data()); }
   auto slot = usize(p.order[k]); const row_source& s = r.from[slot];
   if (s.range >= 0) { std::array<u64, 32> v{}, a{}; const node& c = r.t[s.range]; for (usize i = 0; i < 3 && c.arg[i] >= 0; i++) a[i] = eval(w, r.t, c.arg[i], e);
@@ -233,13 +260,28 @@ template<const auto& Rules, usize R, int I> [[gnu::always_inline]] constexpr u64
   else if constexpr (x.kind == op::equal || x.kind == op::columns_equal) return arg.template operator()<0>() == arg.template operator()<1>(); else if constexpr (x.kind == op::not_equal) return arg.template operator()<0>() != arg.template operator()<1>();
   else if constexpr (x.kind == op::both) return arg.template operator()<0>() && arg.template operator()<1>(); else if constexpr (x.kind == op::negate) return !arg.template operator()<0>();
   else if constexpr (x.kind == op::call) { std::array<u64, 3> a{}; [&]<usize... K>(std::index_sequence<K...>) { ([&] { if constexpr (x.arg[K] >= 0) a[K] = arg.template operator()<K>(); }(), ...); }(std::make_index_sequence<3>{}); return x.fn->invoke(w, a.data()); }
-  else if constexpr (x.kind == op::unify) { if constexpr (x.arg[2] >= 0) if (!arg.template operator()<2>()) return false;
-    return unify_pair(w, x.fn, apply_substitution_compiled<Rules, R, x.arg[2]>(arg.template operator()<0>(), e), apply_substitution_compiled<Rules, R, x.arg[2]>(arg.template operator()<1>(), e), e.substitution[usize(x.slot)]); }
+  else if constexpr (x.kind == op::unify)
+    return unify_pair(w, x.fn, apply_substitution_compiled<Rules, R, x.arg[2]>(arg.template operator()<0>(), e), apply_substitution_compiled<Rules, R, x.arg[2]>(arg.template operator()<1>(), e), e.substitution[usize(x.slot)]);
   else if constexpr (x.kind == op::apply_substitution) return apply_substitution_compiled<Rules, R, x.arg[1]>(arg.template operator()<0>(), e);
   else { std::pair<usize, usize> f; if constexpr (x.arg[1] >= 0) f = x.fn->find(w, false, arg.template operator()<1>()); else f = {0, x.fn->count(w, false)};
     for (; f.first != f.second; ++f.first) { e.row[x.slot] = x.fn->row_at(w, false, f.first); if constexpr (x.arg[0] < 0) return true; else if (arg.template operator()<0>()) return true; } return false; } }
+// Returns false when condition I is evaluated at level K and isn't true.
+template<const auto& Rules, usize R, usize L, usize K, usize I>
+[[gnu::always_inline]] constexpr bool is_condition_met(const void* w, bindings& e)
+{
+    static constexpr const rule& r = Rules[R];
+    static constexpr const plan& p = r.plans[L];
+    static constexpr node x = r.t[r.conj[I]];
+    if constexpr (p.level[I] == int(K))
+        return bool(eval_compiled<Rules, R, r.conj[I]>(w, e));
+    else if constexpr (p.first_test_level[I] == int(K))
+        return can_unify(w, x.fn, eval_compiled<Rules, R, x.arg[0]>(w, e), eval_compiled<Rules, R, x.arg[1]>(w, e));
+    else
+        return true;
+}
 template<const auto& Rules, usize R, usize L, usize K> constexpr void level_compiled(void* w, bindings& e) { static constexpr const rule& r = Rules[R]; static constexpr plan p = r.plans[L];
-  if (![&]<usize... I>(std::index_sequence<I...>) { return ([&] { if constexpr (I < usize(r.conj_count) && p.level[I] == int(K)) return bool(eval_compiled<Rules, R, r.conj[I]>(w, e)); else return true; }() && ...); }(std::make_index_sequence<12>{})) return;
+  if (![&]<usize... I>(std::index_sequence<I...>) { return (is_condition_met<Rules, R, L, K, I>(w, e) && ...); }(std::make_index_sequence<usize(r.conj_count)>{}))
+      return;
   if constexpr (K == usize(r.from_count)) [&]<usize... I>(std::index_sequence<I...>) { u64 v[]{eval_compiled<Rules, R, r.set[I] - 1>(w, e)...}; r.target->add(w, v); }(std::make_index_sequence<usize(r.width)>{});
   else { static constexpr usize slot = usize(p.order[K]); static constexpr row_source s = r.from[slot];
     if constexpr (s.range >= 0) { static constexpr node c = r.t[s.range]; std::array<u64, 32> v{}, a{}; [&]<usize... I>(std::index_sequence<I...>) { ([&] { if constexpr (c.arg[I] >= 0) a[I] = eval_compiled<Rules, R, c.arg[I]>(w, e); }(), ...); }(std::make_index_sequence<3>{});

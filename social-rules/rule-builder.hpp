@@ -99,8 +99,8 @@ struct rule_builder
     condition_list conditions{};
     std::array<variable_info, 16> variables{};
     u32 num_variables = 0, num_negated_tables = 0, num_open_calls = 0, num_sources_used = 0;
-    // The pairs of values in every (unify …) form a single condition, because each depends on the ones before it.
-    u32 num_unified_pairs = 0, unification_index = 0;
+    // Each pair of values in (unify …) depends on the ones before it, in the other (unify …) conditions too.
+    u32 num_unified_pairs = 0;
     i8 last_unified_pair = -1;
     const scalar_type* unknown_type = nullptr;
 
@@ -578,29 +578,30 @@ struct rule_builder
     {
         if (a.is_list != b.is_list)
             fail_condition("unify"_s, at);
-        i8 last_pair = is_negated ? i8{-1} : last_unified_pair;
+        i8 last_pair = is_negated ? i8{-1} : last_unified_pair, is_unified = -1;
         for (u32 i = 0; i < std::max(a.num_nodes, b.num_nodes) && !has_error(); i++)
         {
             i8 a_node = i < a.num_nodes ? a.nodes[i] : add_node({.kind = op::literal}, at);
             i8 b_node = i < b.num_nodes ? b.nodes[i] : add_node({.kind = op::literal}, at);
             last_pair = add_node({.kind = op::unify, .slot = i8(num_unified_pairs++), .arg = {a_node, b_node, last_pair},
                                   .fn = is_unknown.fn}, at);
+            if (!is_negated)
+                add_condition(conditions, last_pair, at);
+            else
+                is_unified = is_unified < 0 ? last_pair : add_operator(op::both, is_unified, last_pair, at);
         }
         if (has_error())
             return;
         else if (is_negated)
         {
-            i8 is_unified = last_pair >= 0 ? last_pair : add_node({.kind = op::literal, .literal = 1}, at);
+            if (is_unified < 0)
+                is_unified = add_node({.kind = op::literal, .literal = 1}, at);
             add_condition(conditions, add_negation(is_unified, at), at);
         }
-        else if (last_unified_pair >= 0)
-            conditions.nodes[unification_index] = last_unified_pair = last_pair;
         else if (last_pair >= 0)
         {
-            unification_index = conditions.count;
             last_unified_pair = last_pair;
             unknown_type = is_unknown.parameters[0].type;
-            add_condition(conditions, last_pair, at);
         }
     }
 

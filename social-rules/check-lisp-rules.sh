@@ -123,5 +123,8 @@ defects-10)
     defect compiled-last-replacement-only operator-tree.hpp 's/ *v = apply_substitution_compiled<[^\n]*\n//'
     defect new-value-not-replaced rule-builder.hpp 's/is_new_value && type == unknown_type/false/'
     defect new-rest-not-replaced rule-builder.hpp 's/set_column\(column \+ i, add_substitution\(value, [^\n]*\n/set_column(column + i, value);\n/' ;;
+defects-11)
+    defect first-test-of-pair-too-strict operator-tree.hpp 's/return unify_pair\(w, is_unknown, a, b, unused\)/return a == b/'
+    defect negated-unify-last-pair-only rule-builder.hpp 's/add_operator\(op::both, is_unified, last_pair, at\)/last_pair/' ;;
 esac
 done
