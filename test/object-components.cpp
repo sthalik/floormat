@@ -11,7 +11,6 @@
 #include "src/light.hpp"
 #include "loader/loader.hpp"
 #include <bit>
-#include <cr/Optional.h>
 #include <cr/Pointer.h>
 #include <cr/StringView.h>
 
@@ -61,6 +60,10 @@ static_assert(is_field_type_of_member<Light, light_field::enabled, decltype(ligh
 static_assert(is_field_type_of_member<Hole, hole_field::height, decltype(hole::height)>);
 static_assert(is_field_type_of_member<Hole, hole_field::flags, decltype(hole::flags)>);
 
+static_assert(is_bitwise_movable<field_type<renderable_field::atlas, Renderable>>);
+static_assert(is_bitwise_movable<field_type<named_field::name, Named>>);
+static_assert(is_bitwise_movable<field_type<scripted_field::script, Scripted>>);
+
 template<typename Archetype, typename... Components>
 constexpr inline bool has_components = is_subset_of<type_list<Components...>, Archetype>;
 
@@ -83,85 +86,85 @@ template<typename... Components> struct archetype_traits<type_list<Components...
 
 template<typename Archetype> using table_of = archetype_traits<Archetype>::table;
 
-template<typename Row, typename F>
-void visit_object_fields(const Row& row, const object& e, const F& f)
+template<typename F>
+void visit_object_fields(const object& e, const F& f)
 {
-    f(row.template get<position_field::coord>(), e.coord);
-    f(row.template get<position_field::offset>(), e.offset);
-    f(row.template get<position_field::z_offset>(), e.z_offset);
-    f(row.template get<collider_field::bbox_offset>(), e.bbox_offset);
-    f(row.template get<collider_field::bbox_size>(), e.bbox_size);
-    f(row.template get<collider_field::pass>(), e.pass);
-    f(row.template get<renderable_field::atlas>(), e.atlas);
-    f(row.template get<renderable_field::r>(), e.r);
-    f(row.template get<renderable_field::frame>(), e.frame);
-    f(row.template get<renderable_field::delta>(), e.delta);
-    f(row.template get<persistence_field::ephemeral>(), e.ephemeral);
+    f.template operator()<position_field::coord>(e.coord);
+    f.template operator()<position_field::offset>(e.offset);
+    f.template operator()<position_field::z_offset>(e.z_offset);
+    f.template operator()<collider_field::bbox_offset>(e.bbox_offset);
+    f.template operator()<collider_field::bbox_size>(e.bbox_size);
+    f.template operator()<collider_field::pass>(e.pass);
+    f.template operator()<renderable_field::atlas>(e.atlas);
+    f.template operator()<renderable_field::r>(e.r);
+    f.template operator()<renderable_field::frame>(e.frame);
+    f.template operator()<renderable_field::delta>(e.delta);
+    f.template operator()<persistence_field::ephemeral>(e.ephemeral);
 }
 
-template<typename Row, typename F>
-void visit_fields(const Row& row, const generic_scenery& e, const F& f)
+template<typename F>
+void visit_fields(const generic_scenery& e, const F& f)
 {
-    visit_object_fields(row, e, f);
-    f(row.template get<interactible_field::active>(), e.active);
-    f(row.template get<interactible_field::interactive>(), e.interactive);
+    visit_object_fields(e, f);
+    f.template operator()<interactible_field::active>(e.active);
+    f.template operator()<interactible_field::interactive>(e.interactive);
 }
 
-template<typename Row, typename F>
-void visit_fields(const Row& row, const door_scenery& e, const F& f)
+template<typename F>
+void visit_fields(const door_scenery& e, const F& f)
 {
-    visit_object_fields(row, e, f);
-    f(row.template get<interactible_field::active>(), e.active);
-    f(row.template get<interactible_field::interactive>(), e.interactive);
-    f(row.template get<door_field::closing>(), e.closing);
+    visit_object_fields(e, f);
+    f.template operator()<interactible_field::active>(e.active);
+    f.template operator()<interactible_field::interactive>(e.interactive);
+    f.template operator()<door_field::closing>(e.closing);
 }
 
-template<typename Row, typename F>
-void visit_fields(const Row& row, const critter& e, const F& f)
+template<typename F>
+void visit_fields(const critter& e, const F& f)
 {
-    visit_object_fields(row, e, f);
-    f(row.template get<critter_field::speed>(), e.speed);
-    f(row.template get<critter_field::moves>(), e.moves);
-    f(row.template get<critter_field::last_walk>(), e.last_walk);
-    f(row.template get<critter_field::playable>(), e.playable);
-    f(row.template get<critter_field::anim_speed>(), e.anim_speed);
-    f(row.template get<critter_field::anim_progress>(), e.anim_progress);
-    f(row.template get<critter_field::last_frame_no>(), e.last_frame_no);
-    f(row.template get<named_field::name>(), e.name);
+    visit_object_fields(e, f);
+    f.template operator()<critter_field::speed>(e.speed);
+    f.template operator()<critter_field::moves>(e.moves);
+    f.template operator()<critter_field::last_walk>(e.last_walk);
+    f.template operator()<critter_field::playable>(e.playable);
+    f.template operator()<critter_field::anim_speed>(e.anim_speed);
+    f.template operator()<critter_field::anim_progress>(e.anim_progress);
+    f.template operator()<critter_field::last_frame_no>(e.last_frame_no);
+    f.template operator()<named_field::name>(e.name);
 }
 
-template<typename Row, typename F>
-void visit_fields(const Row& row, const light& e, const F& f)
+template<typename F>
+void visit_fields(const light& e, const F& f)
 {
-    visit_object_fields(row, e, f);
-    f(row.template get<light_field::max_distance>(), e.max_distance);
-    f(row.template get<light_field::radius>(), e.radius);
-    f(row.template get<light_field::color>(), e.color);
-    f(row.template get<light_field::falloff>(), e.falloff);
-    f(row.template get<light_field::enabled>(), e.enabled);
+    visit_object_fields(e, f);
+    f.template operator()<light_field::max_distance>(e.max_distance);
+    f.template operator()<light_field::radius>(e.radius);
+    f.template operator()<light_field::color>(e.color);
+    f.template operator()<light_field::falloff>(e.falloff);
+    f.template operator()<light_field::enabled>(e.enabled);
 }
 
-template<typename Row, typename F>
-void visit_fields(const Row& row, const hole& e, const F& f)
+template<typename F>
+void visit_fields(const hole& e, const F& f)
 {
-    visit_object_fields(row, e, f);
-    f(row.template get<hole_field::height>(), e.height);
-    f(row.template get<hole_field::flags>(), e.flags);
+    visit_object_fields(e, f);
+    f.template operator()<hole_field::height>(e.height);
+    f.template operator()<hole_field::flags>(e.flags);
 }
 
 template<typename Table, typename T>
 void insert_copy(Table& table, const T& e)
 {
     const auto row = table.insert_row(e.id);
-    visit_fields(table[row], e, [](auto& field, const auto& member) { field = member; });
+    visit_fields(e, [&]<auto Enumerator>(const auto& member) { table[row].template set<Enumerator>(member); });
 }
 
 template<typename Table, typename T>
-void check_copy(const Table& table, const T& e)
+void check_copy(const Table& table, u32 row, const T& e)
 {
-    const auto row = table.find_row(e.id);
-    fm_assert(row);
-    visit_fields(table[*row], e, []<typename Field>(const Field& field, const Field& member) {
+    fm_assert(table[row].id() == e.id);
+    visit_fields(e, [&]<auto Enumerator, typename Field>(const Field& member) {
+        const Field& field = table[row].template get<Enumerator>();
         if constexpr (std::is_same_v<Field, critter::move_s>)
             fm_assert(std::bit_cast<u8>(field) == std::bit_cast<u8>(member));
         else
@@ -172,18 +175,17 @@ void check_copy(const Table& table, const T& e)
 template<typename Archetype, typename T>
 void test_copies_of_objects(const T& a, const T& b)
 {
-    fm_assert(a.id < b.id);
     table_of<Archetype> table, table2;
-    insert_copy(table, b);
     insert_copy(table, a);
-    fm_assert(table.size() == 2 && table[0].id() == a.id && table[1].id() == b.id);
-    check_copy(table, a);
-    check_copy(table, b);
+    insert_copy(table, b);
+    fm_assert(table.size() == 2);
+    check_copy(table, 0, a);
+    check_copy(table, 1, b);
 
-    table.move_row_to(table2, 0);
+    fm_assert(table.move_row_to(table2, 0) == 0);
     fm_assert(table.size() == 1 && table2.size() == 1);
-    check_copy(table2, a);
-    check_copy(table, b);
+    check_copy(table2, 0, a);
+    check_copy(table, 0, b);
 }
 
 void set_object_fields(object& e)
@@ -349,23 +351,23 @@ void test_moved_scripts()
     table_of<critter_archetype> table, table2;
     table.insert_row(object_id{20});
     fm_assert(table.get<field>(0).state() == script_lifecycle::no_init);
-    table.get<field>(0) = move(script);
+    table.set<field>(0, move(script));
     check_moved(table.get<field>(0), script);
 
-    table.insert_row(object_id{10});
-    table.insert_row(object_id{30});
-    fm_assert(table.get<field>(0).state() == script_lifecycle::no_init);
-    fm_assert(table.get<field>(2).state() == script_lifecycle::no_init);
-    check_moved(table.get<field>(1), script);
-    table.erase_row(0);
+    for (u32 i = 1; i < 40; i++)
+        fm_assert(table.insert_row(object_id{20 + i}) == i);
     check_moved(table.get<field>(0), script);
 
-    table2.insert_row(object_id{40});
-    fm_assert(table.move_row_to(table2, 0) == 0);
-    fm_assert(table.size() == 1 && table2.size() == 2);
-    fm_assert(table.get<field>(0).state() == script_lifecycle::no_init);
-    fm_assert(table2.get<field>(1).state() == script_lifecycle::no_init);
+    table2.insert_row(object_id{10});
+    fm_assert(table.move_row_to(table2, 0) == 1);
+    fm_assert(table.size() == 39 && table2.size() == 2);
+    for (u32 i = 0; i < table.size(); i++)
+        fm_assert(table.get<field>(i).state() == script_lifecycle::no_init);
+    fm_assert(table2.get<field>(0).state() == script_lifecycle::no_init);
+    check_moved(table2.get<field>(1), script);
 
+    table2.erase_row(0);
+    fm_assert(table2.size() == 1 && table2[0].id() == object_id{20});
     auto& stored = table2.get<field>(0);
     check_moved(stored, script);
     stored.do_destroy_pre(Cʹ, script_destroy_reason::kill);
@@ -373,7 +375,7 @@ void test_moved_scripts()
     fm_assert(stored.state() == script_lifecycle::torn_down && !stored);
     fm_assert(counts == call_counts{.num_inits = 1, .num_destroys = 1, .num_deletes = 1});
     table2.erase_row(0);
-    fm_assert(table2.size() == 1);
+    fm_assert(table2.empty());
 }
 
 } // namespace

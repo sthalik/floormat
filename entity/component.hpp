@@ -17,6 +17,7 @@ template<auto COUNT, typename... Fields> struct field_list;
 struct no_fields {};
 
 // Each component specializes this. Its fields() returns a field_list<...>{} or no_fields{}.
+// With a static constexpr u8 array_index_per_field[], fields of equal index share an array in component_table.
 template<typename Component> struct component_fields;
 
 } // namespace floormat
@@ -126,18 +127,6 @@ consteval u32 index_of_component_with_field_enum()
 }
 
 template<auto Enumerator, typename... Components>
-consteval u32 field_index()
-{
-    constexpr u32 component = index_of_component_with_field_enum<decltype(Enumerator), Components...>();
-    constexpr u32 field_counts[] = { field_list_traits<field_list_of<Components>>::field_count..., 0 };
-    static_assert((u32)Enumerator < field_counts[component], "the enumerator names no field");
-    u32 index = (u32)Enumerator;
-    for (u32 i = 0; i < component; i++)
-        index += field_counts[i];
-    return index;
-}
-
-template<auto Enumerator, typename... Components>
 struct field_type
 {
     using component = Components...[index_of_component_with_field_enum<decltype(Enumerator), Components...>()];
@@ -159,9 +148,5 @@ constexpr inline u32 field_count =
 // Exactly one of Components must have the enumerator's field enum.
 template<auto Enumerator, typename... Components>
 using field_type = detail::component::field_type<Enumerator, Components...>::type;
-
-// Fields are numbered component after component, in the order Components lists them.
-template<auto Enumerator, typename... Components>
-constexpr inline u32 field_index = detail::component::field_index<Enumerator, Components...>();
 
 } // namespace floormat
