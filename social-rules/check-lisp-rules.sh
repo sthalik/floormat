@@ -34,6 +34,7 @@ defect() # name, file, perl edit
         result=$(run_test "$1-messages" test-lisp-rule-errors "$copy")
         case $result in *": exit 0,"*) result=$(run_test "$1-rows" test-same-lisp-rules "$copy");; esac
         case $result in *": exit 0,"*) result=$(run_test "$1-unify" test-unify "$copy");; esac
+        case $result in *": exit 0,"*) result=$(run_test "$1-long" test-long-rules "$copy");; esac
         echo "$result" | grep -q "not built\|exit [1-9]" && echo "$1: noticed" || echo "$1: NOT NOTICED"
         echo "$result" | grep "not built\|exit [1-9]" | cut -c1-${WIDTH_SHOWN:-230} | sed 's/^/    /'
     fi
@@ -49,6 +50,7 @@ messages) run_test messages test-lisp-rule-errors . ;;
 rows) run_test rows test-same-lisp-rules . ;;
 random) run_test random test-random-lisp-rules . ;;
 unify) run_test unify test-unify . ;;
+long) run_test long test-long-rules . ;;
 converters)
     run_test random-texts test-random-lisp-rules . > /dev/null
     for first in 0 1000000 2000000 3000000; do
@@ -124,5 +126,8 @@ defects-10)
 defects-11)
     defect first-test-of-pair-too-strict operator-tree.hpp 's/return unify_pair\(w, is_unknown, a, b, unused\)/return a == b/'
     defect negated-unify-last-pair-only rule-builder.hpp 's/add_operator\(op::both, is_unified, last_pair\)/last_pair/' ;;
+defects-12)
+    defect condition-tested-too-early operator-tree.hpp 's/known\.sources\[usize\(source\)\] = int\(k\) \+ 1/known.sources[usize(source)] = int(k)/'
+    defect small-node-index operator-tree.hpp 's/nodes\.add\(x\); return size\(\) - 1/nodes.add(x); return i8(size() - 1)/' ;;
 esac
 done
