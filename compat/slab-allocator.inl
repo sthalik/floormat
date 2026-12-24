@@ -793,10 +793,11 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
 }
 
 template<typename Tag, tunables Tunables>
-void* memory_resource<Tag, Tunables>::allocate_without_slabs(usize bytes, usize alignment) noexcept
+void* memory_resource<Tag, Tunables>::allocate_without_slabs(pool_type* pool, usize bytes,
+                                                             usize alignment) noexcept
 {
     if constexpr (Tunables.buffer_source == buffer_source::guard_pages)
-        return _guard_page_resource.allocate(bytes, alignment);
+        return _guard_page_resource.allocate(bytes, alignment, pool);
     else
     {
         void* const p = detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment)
@@ -804,26 +805,32 @@ void* memory_resource<Tag, Tunables>::allocate_without_slabs(usize bytes, usize 
                         : ::operator new(bytes, std::align_val_t{alignment}, std::nothrow);
         if (!p) [[unlikely]]
             fm_abort("slab::memory_resource: operator new of %zu bytes at alignment %zu failed", bytes, alignment);
+        mark_buffer_allocated(p, pool, bytes, alignment);
         return p;
     }
 }
 
 template<typename Tag, tunables Tunables>
-void memory_resource<Tag, Tunables>::deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept
+void memory_resource<Tag, Tunables>::deallocate_without_slabs(pool_type* pool, void* p, usize bytes,
+                                                              usize alignment) noexcept
 {
     if constexpr (Tunables.buffer_source == buffer_source::guard_pages)
-        _guard_page_resource.deallocate(p, bytes, alignment);
+        _guard_page_resource.deallocate(p, bytes, alignment, pool);
+    else
+    {
+        mark_buffer_freed(p, pool, bytes, alignment);
 #ifdef __cpp_sized_deallocation
-    else if (detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment))
-        ::operator delete(p, bytes);
-    else
-        ::operator delete(p, bytes, std::align_val_t{alignment});
+        if (detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment))
+            ::operator delete(p, bytes);
+        else
+            ::operator delete(p, bytes, std::align_val_t{alignment});
 #else
-    else if (detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment))
-        ::operator delete(p);
-    else
-        ::operator delete(p, std::align_val_t{alignment});
+        if (detail::is_alignment_guaranteed_without_align_val_t(bytes, alignment))
+            ::operator delete(p);
+        else
+            ::operator delete(p, std::align_val_t{alignment});
 #endif
+    }
 }
 
 template<typename Tag, tunables Tunables>
@@ -888,6 +895,87 @@ auto memory_resource<Tag, Tunables>::check_thread_collision() noexcept
 #endif
 }
 
+#ifndef FM_NO_DEBUG3
+template<typename Tag, tunables Tunables>
+detail::allocated_buffer
+memory_resource<Tag, Tunables>::allocated_buffer_with(pool_type* pool, usize bytes, usize alignment) noexcept
+{
+    if (has_slabs && pool)
+        return {.owner = pool, .bytes = 0, .alignment_shift = 0};
+    else
+        return {.owner = pool ? static_cast<void*>(pool) : this, .bytes = bytes,
+                .alignment_shift = (u64)std::countr_zero(alignment)};
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+auto memory_resource<Tag, Tunables>::find_array_pool(usize bytes) const noexcept -> pool_type*
+{
+    const u32 index = bytes <= detail::max_array_size_class_bytes ? array_size_class_index<Align>(bytes) : (u32)-1;
+    return index != (u32)-1 ? find_pool(index) : nullptr;
+}
+#endif
+
+template<typename Tag, tunables Tunables>
+inline void memory_resource<Tag, Tunables>::mark_buffer_allocated(
+    [[maybe_unused]] const void* p, [[maybe_unused]] pool_type* pool, [[maybe_unused]] usize bytes,
+    [[maybe_unused]] usize alignment) noexcept
+{
+#ifndef FM_NO_DEBUG3
+    detail::add_allocated_buffer(p, allocated_buffer_with(pool, bytes, alignment));
+#endif
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+inline void memory_resource<Tag, Tunables>::mark_array_allocated([[maybe_unused]] const void* p,
+                                                                 [[maybe_unused]] usize bytes) noexcept
+{
+#ifndef FM_NO_DEBUG3
+    mark_buffer_allocated(p, find_array_pool<Align>(bytes), bytes, min_buffer_alignment<Align>);
+#endif
+}
+
+template<typename Tag, tunables Tunables>
+inline void memory_resource<Tag, Tunables>::mark_buffer_freed(
+    [[maybe_unused]] const void* p, [[maybe_unused]] pool_type* pool, [[maybe_unused]] usize bytes,
+    [[maybe_unused]] usize alignment) noexcept
+{
+#ifndef FM_NO_DEBUG3
+    detail::remove_allocated_buffer(p, allocated_buffer_with(pool, bytes, alignment));
+#endif
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Align>
+inline void memory_resource<Tag, Tunables>::mark_array_freed([[maybe_unused]] const void* p,
+                                                             [[maybe_unused]] usize bytes) noexcept
+{
+#ifndef FM_NO_DEBUG3
+    if constexpr (has_slabs)
+        mark_buffer_freed(p, find_array_pool<Align>(bytes), bytes, min_buffer_alignment<Align>);
+#endif
+}
+
+template<typename Tag, tunables Tunables>
+template<usize Size, usize Align, typename T>
+inline void memory_resource<Tag, Tunables>::check_object_allocated([[maybe_unused]] const void* p) noexcept
+{
+#ifndef FM_NO_DEBUG3
+    if constexpr (Tunables.buffer_source != buffer_source::guard_pages)
+    {
+        pool_type* pool;
+        if constexpr (size_class_index(Size, Align) == (u32)-1)
+            pool = find_array_pool<Align>(Size);
+        else if constexpr (has_own_pool<T>)
+            pool = find_pool<Size, Align, T>();
+        else
+            pool = find_pool<Size, Align, void>();
+        detail::check_allocated_buffer(p, allocated_buffer_with(pool, Size, min_buffer_alignment<Align>));
+    }
+#endif
+}
+
 template<typename Tag, tunables Tunables>
 template<usize Size, usize Align, typename T>
 inline void* memory_resource<Tag, Tunables>::allocate() noexcept
@@ -909,16 +997,21 @@ inline void* memory_resource<Tag, Tunables>::allocate() noexcept
             pool = find_or_create_pool<Size, Align, T>();
         if constexpr (!has_slabs)
         {
-            void* const p = allocate_without_slabs(Size, min_buffer_alignment<Align>);
+            void* const p = allocate_without_slabs(pool, Size, min_buffer_alignment<Align>);
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
             return assume_aligned<min_buffer_alignment<Align>>(p);
         }
         else if constexpr (has_thread_cache)
-            return assume_aligned<P.buffer_align>(allocate_buffer_with_thread_cache(*pool, Size));
+        {
+            char* const p = allocate_buffer_with_thread_cache(*pool, Size);
+            mark_buffer_allocated(p, pool, Size, P.buffer_align);
+            return assume_aligned<P.buffer_align>(p);
+        }
         else
         {
             char* const p = detail::allocate_buffer<P.num_bitmap_words_per_slab>(P, pool->s, P.buffer_bytes);
             detail::unpoison_memory_region(p, Size);
+            mark_buffer_allocated(p, pool, Size, P.buffer_align);
             return assume_aligned<P.buffer_align>(p);
         }
     }
@@ -942,9 +1035,11 @@ inline void memory_resource<Tag, Tunables>::deallocate(void* p) noexcept
         constexpr auto& P = pool_constants<Size, Align>;
         pool_type* const pool = find_pool<Size, Align, T>();
         fm_debug3_assert(pool);
+        if constexpr (has_slabs)
+            mark_buffer_freed(p, pool, Size, P.buffer_align);
         if constexpr (!has_slabs)
         {
-            deallocate_without_slabs(p, Size, min_buffer_alignment<Align>);
+            deallocate_without_slabs(pool, p, Size, min_buffer_alignment<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else if constexpr (has_thread_cache)
@@ -966,14 +1061,22 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
         return allocate_array_fastpath<Align>(bytes);
     else if (!__builtin_constant_p(bytes) || bytes > detail::max_array_size_class_bytes ||
              array_size_class_index<Align>(bytes) == (u32)-1)
-        return allocate_array_fastpath<Align>(bytes);
+    {
+        void* const p = allocate_array_fastpath<Align>(bytes);
+        mark_array_allocated<Align>(p, bytes);
+        return p;
+    }
     else
     {
         const auto _ = check_thread_collision();
         const u32 index = array_size_class_index<Align>(bytes);
         pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
         if (!pool) [[unlikely]]
-            return allocate_array_slowpath<Align>(bytes);
+        {
+            void* const p = allocate_array_slowpath<Align>(bytes);
+            mark_array_allocated<Align>(p, bytes);
+            return p;
+        }
         else
         {
             const u32 buffer_bytes =
@@ -981,7 +1084,7 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
             fm_debug3_assert(buffer_bytes == pool->P.buffer_bytes);
             const u32 num_words = detail::num_bitmap_words_per_slab(
                 detail::num_buffers_per_slab(buffer_bytes, Tunables.max_slab_bytes));
-            return detail::call_with_num_bitmap_words(num_words, [=](auto n) {
+            void* const buffer = detail::call_with_num_bitmap_words(num_words, [=](auto n) {
                 constexpr u32 N = decltype(n)::value;
                 char* p;
                 if constexpr (Tunables.thread_model == thread_model::single_threaded)
@@ -996,6 +1099,8 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
                     p = allocate_array_buffer_function<N>()(*pool, bytes);
                 return assume_aligned<(Align < 16 ? 16 : Align)>(p);
             });
+            mark_buffer_allocated(buffer, pool, bytes, Align);
+            return buffer;
         }
     }
 }
@@ -1043,7 +1148,7 @@ void* memory_resource<Tag, Tunables>::allocate_array_slowpath(usize bytes) noexc
                                                           : detail::array_size_class_bytes(bytes, Align), Align);
         if constexpr (!has_slabs)
         {
-            void* const p = allocate_without_slabs(bytes, min_buffer_alignment<Align>);
+            void* const p = allocate_without_slabs(pool, bytes, min_buffer_alignment<Align>);
             atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
             return assume_aligned<min_buffer_alignment<Align>>(p);
         }
@@ -1057,7 +1162,7 @@ void* memory_resource<Tag, Tunables>::allocate_array_slowpath(usize bytes) noexc
         else
             atomic_fetch_add(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
         return assume_aligned<min_buffer_alignment<Align>>(
-            allocate_without_slabs(bytes, min_buffer_alignment<Align>));
+            allocate_without_slabs(nullptr, bytes, min_buffer_alignment<Align>));
     }
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
@@ -1084,6 +1189,7 @@ template<usize Align>
 inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize bytes) noexcept
     requires (std::has_single_bit(Align) && Align <= max_alignment)
 {
+    mark_array_freed<Align>(p, bytes);
     if constexpr (!has_slabs)
         deallocate_array_fastpath<Align>(p, bytes);
     else if (!__builtin_constant_p(bytes) || bytes > detail::max_array_size_class_bytes ||
@@ -1166,7 +1272,7 @@ void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize by
         fm_debug3_assert(pool);
         if constexpr (!has_slabs)
         {
-            deallocate_without_slabs(p, bytes, min_buffer_alignment<Align>);
+            deallocate_without_slabs(pool, p, bytes, min_buffer_alignment<Align>);
             atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
         }
         else
@@ -1180,7 +1286,7 @@ void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize by
         else
             old = atomic_fetch_sub(&_num_allocated_large_buffers, 1u, memory_order::relaxed);
         fm_assert(old > 0);
-        deallocate_without_slabs(p, bytes, min_buffer_alignment<Align>);
+        deallocate_without_slabs(nullptr, p, bytes, min_buffer_alignment<Align>);
     }
     else if (bytes > Tunables.max_array_extent_bytes / 16 * 16)
     {
@@ -1367,6 +1473,7 @@ void allocator<T, Resource>::destroy(T* p) const noexcept(std::is_nothrow_destru
 {
     if (!p)
         return;
+    _resource->template check_object_allocated<sizeof(T), alignof(T), T>(p);
     if constexpr (std::is_nothrow_destructible_v<T>)
         destroy_at(p);
     else

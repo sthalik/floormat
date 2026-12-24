@@ -86,9 +86,14 @@ void prepare_process_for_xfail_test()
 #endif
 }
 
+void run_xfail_test(StringView name)
+{
+    finish_xfail_test(start_xfail_test(name), name);
+}
+
 #ifdef _WIN32
 
-void run_xfail_test(StringView name)
+xfail_test_process start_xfail_test(StringView name)
 {
     constexpr DWORD max_path_chars = 32768;
     constexpr auto option = " --run-xfail="_s;
@@ -118,17 +123,21 @@ void run_xfail_test(StringView name)
     fm_assert(CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi));
     CloseHandle(write_end);
     CloseHandle(pi.hThread);
+    return { .process = pi.hProcess, .read_end = read_end };
+}
 
+void finish_xfail_test(const xfail_test_process& p, StringView name)
+{
     child_output out;
     char buf[512];
     DWORD size;
-    while (ReadFile(read_end, buf, sizeof buf, &size, nullptr) && size)
+    while (ReadFile(p.read_end, buf, sizeof buf, &size, nullptr) && size)
         append(out, buf, size);
-    CloseHandle(read_end);
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(p.read_end);
+    WaitForSingleObject(p.process, INFINITE);
     DWORD exit_code;
-    fm_assert(GetExitCodeProcess(pi.hProcess, &exit_code));
-    CloseHandle(pi.hProcess);
+    fm_assert(GetExitCodeProcess(p.process, &exit_code));
+    CloseHandle(p.process);
     // Exception codes are NTSTATUS values with the error or warning severity, which set the top bit.
     if (exit_code != 3 && !(exit_code & 0x80000000u))
         abort_with_child_output(name, out, "code", (long)exit_code);
@@ -136,7 +145,7 @@ void run_xfail_test(StringView name)
 
 #else
 
-void run_xfail_test(StringView name)
+xfail_test_process start_xfail_test(StringView name)
 {
     const Optional<String> path = Path::executableLocation();
     fm_assert(path);
@@ -187,20 +196,24 @@ void run_xfail_test(StringView name)
         std::_Exit(127);
     }
     close(fds[1]);
+    return { .pid = pid, .read_end = fds[0] };
+}
 
+void finish_xfail_test(const xfail_test_process& p, StringView name)
+{
     child_output out;
     char buf[512];
     for (;;)
     {
-        const ssize_t size = read(fds[0], buf, sizeof buf);
+        const ssize_t size = read(p.read_end, buf, sizeof buf);
         if (size > 0)
             append(out, buf, (u32)size);
         else if (size == 0 || errno != EINTR)
             break;
     }
-    close(fds[0]);
+    close(p.read_end);
     int status;
-    while (waitpid(pid, &status, 0) == -1)
+    while (waitpid(p.pid, &status, 0) == -1)
         fm_assert(errno == EINTR);
     if (!WIFSIGNALED(status))
         abort_with_child_output(name, out, "status", WEXITSTATUS(status));

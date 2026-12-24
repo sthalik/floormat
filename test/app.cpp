@@ -8,6 +8,7 @@
 #include "compat/container-traits.inl"
 #include "compat/debug.hpp"
 #include "compat/erase-if.hpp"
+#include "compat/format.inl"
 #include "compat/headless.hpp"
 #include "compat/sysexits.hpp"
 #include "compat/nanosecond.hpp"
@@ -17,6 +18,7 @@
 #include <cstdio>
 #include <cr/Arguments.h>
 #include <cr/GrowableArray.h>
+#include <cr/StaticArray.h>
 #include <mg/Functions.h>
 
 namespace floormat::Test {
@@ -33,6 +35,10 @@ struct test_entry
     void(*function)();
     gl_use gl;
     bool is_xfail_test;
+    // Every i below num_cases gets a child process of its own, which calls run_case(i) in place of function().
+    void(*run_case)(u32 i) = nullptr;
+    u32 num_cases = 0;
+    u32 case_run_in_process = 0;
 };
 
 constexpr auto SV_flags = StringViewFlag::Global|StringViewFlag::NullTerminated;
@@ -42,6 +48,9 @@ constexpr auto SV_flags = StringViewFlag::Global|StringViewFlag::NullTerminated;
 #define FM_TEST(name) FM_TEST_(name, gl_use::none, false)
 #define FM_TEST_GL(name) FM_TEST_(name, gl_use::required, false)
 #define FM_XFAIL_TEST(name) FM_TEST_(name, gl_use::none, true)
+#define FM_XFAIL_TEST_CASES(name, num_cases) \
+    { ( StringView{#name, array_size(#name)-1, SV_flags} ), nullptr, gl_use::none, true, \
+      ( &(name) ), (num_cases), }
 
 constexpr test_entry test_list[] = {
     FM_TEST(test_local),
@@ -139,6 +148,7 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_slab_allocator_threads),
 #ifndef FM_NO_DEBUG3
     FM_XFAIL_TEST(test_slab_two_threads_allocating_single_threaded),
+    FM_XFAIL_TEST_CASES(test_slab_wrong_deallocation, num_slab_wrong_deallocations),
 #endif
     FM_TEST(test_event_count),
     FM_TEST(test_latch),
@@ -249,6 +259,29 @@ App::~App()
 
 namespace {
 
+void run_xfail_test_cases(const test_entry& e)
+{
+    struct running_case
+    {
+        xfail_test_process process;
+        char name[128];
+    };
+    // One thread starts every process, because fork() under ASan on FreeBSD can deadlock with a starting thread.
+    running_case running_cases[8];
+    u32 num_started = 0;
+    for (u32 num_finished = 0; num_finished < e.num_cases; num_finished++)
+    {
+        for (; num_started < e.num_cases && num_started - num_finished < array_size(running_cases); num_started++)
+        {
+            auto& c = running_cases[num_started % array_size(running_cases)];
+            snformat(c.name, "{}:{}", e.name.data(), num_started);
+            c.process = start_xfail_test(c.name);
+        }
+        const auto& c = running_cases[num_finished % array_size(running_cases)];
+        finish_xfail_test(c.process, c.name);
+    }
+}
+
 void run_test(const test_entry& e, bool is_xfail_test_run_in_process)
 {
     if (!e.is_xfail_test)
@@ -256,8 +289,13 @@ void run_test(const test_entry& e, bool is_xfail_test_run_in_process)
     else if (is_xfail_test_run_in_process)
     {
         prepare_process_for_xfail_test();
-        (*e.function)();
+        if (e.num_cases)
+            (*e.run_case)(e.case_run_in_process);
+        else
+            (*e.function)();
     }
+    else if (e.num_cases)
+        run_xfail_test_cases(e);
     else
         run_xfail_test(e.name);
 }
@@ -377,24 +415,31 @@ Array<test_entry> select_tests(const Corrade::Utility::Arguments& args)
     return tests;
 }
 
-Array<test_entry> select_xfail_test(const Corrade::Utility::Arguments& args, StringView name)
+// The name of a test with cases ends in ":" and the case's index.
+Array<test_entry> select_xfail_test(const Corrade::Utility::Arguments& args, StringView name_and_case)
 {
     if (args.arrayValueCount("tests") != 0)
     {
         ERR << "--run-xfail can't be used with test names";
         std::exit(EX_USAGE);
     }
+    const auto parts = name_and_case.partition(':');
+    const auto name = parts[0];
     constexpr auto list_size = (u32)array_size(test_list);
     auto i = 0u;
     while (i < list_size && !(test_list[i].is_xfail_test && name_matches(test_list[i].name, name)))
         i++;
-    if (i == list_size)
+    u32 xfail_case = 0;
+    const bool has_case = parts[2] && std::sscanf(parts[2].data(), "%u", &xfail_case) == 1;
+    if (i == list_size || has_case != (test_list[i].num_cases != 0) ||
+        has_case && xfail_case >= test_list[i].num_cases)
     {
-        ERR << "unknown xfail test" << quoted(name);
+        ERR << "unknown xfail test" << quoted(name_and_case);
         std::exit(EX_USAGE);
     }
     Array<test_entry> tests;
     arrayAppend(tests, test_list[i]);
+    tests[0].case_run_in_process = xfail_case;
     return tests;
 }
 
