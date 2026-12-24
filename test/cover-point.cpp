@@ -2353,6 +2353,48 @@ void test_movement_range_cache()
     fm_assert(!g.is_marked_stale());
 }
 
+// A pass grid marked stale shows that the second movement_range takes its points from the cache. Every threat
+// position and body size gets the points it gets without a cache, also after a blocker appears.
+void test_movement_range_border_point_cache()
+{
+    auto w = world();
+    for (i16 y = -1; y <= 1; y++)
+        for (i16 x = -1; x <= 1; x++)
+            add_ground(w, {x, y, 0});
+    (void)add_blocker(w, {9, 8}, {16, 16}, {-16, 0});
+    Grid::GridRegistry pools;
+    Cover::border_point_cache cache;
+    Cover::movement_range first, second;
+    const point threat{ch, {8, 8}, {}};
+    constexpr u32 side = 24, reach = 128;
+    const auto n = first.border(w, pools, threat, side, reach, &cache).size();
+    fm_assert(n > 1);
+    auto g = pools.pass_pool(Pass::Params{astar::default_div_size, side, pass_mode::pass})[w[ch]];
+    g.mark_stale();
+    fm_assert_equal(n, second.border(w, pools, threat, side, reach, &cache).size());
+    fm_assert(g.is_marked_stale());
+
+    const auto check_points = [&](point from, u32 bbox_side) {
+        Cover::movement_range uncached;
+        const auto expected = uncached.border(w, pools, from, bbox_side, reach);
+        for (auto* range : { &first, &second })
+        {
+            const auto points = range->border(w, pools, from, bbox_side, reach, &cache);
+            fm_assert(std::equal(expected.begin(), expected.end(), points.begin(), points.end()));
+        }
+    };
+    const auto check_all_points = [&] {
+        for (auto i = 0; i < 13; i++)
+            for (const auto bbox_side : { side, 2*side })
+                check_points(threat + Vector2i{7*i, -5*i}, bbox_side);
+    };
+    check_all_points();
+    check_points(threat, side);
+    (void)add_blocker(w, {7, 8}, {16, 48});
+    check_points(threat, side);
+    check_all_points();
+}
+
 // border() returns a point between the threat and the west face of a 16 px block 48 px east of it, and none
 // farther than 128 px from the center of the threat's cell.
 void test_movement_range_border_around_block()
@@ -5126,6 +5168,7 @@ void Test::test_cover_point3()
     const auto c0 = peek_with_gun(0);
     const auto hidden = c0.hidden;
     test_movement_range_cache();
+    test_movement_range_border_point_cache();
     test_movement_range_border_around_block();
     test_reachable_lattice_points();
     test_reachable_lattice_points_around_block();

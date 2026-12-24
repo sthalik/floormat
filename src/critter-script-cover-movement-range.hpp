@@ -13,8 +13,12 @@ namespace floormat::Grid::Object { class Pool; }
 
 namespace floormat::Cover {
 
+class border_point_cache;
+
 class movement_range
 {
+    friend class border_point_cache;
+
     struct cache_key
     {
         point from;
@@ -49,7 +53,7 @@ public:
     // Returns `from`, then for r = max_dist, 3/4 and 1/2 of it, points about 24 px apart along each border of the
     // area walkable from it within r px. Critters don't count as blockers, since they may move out of the way.
     ArrayView<const point> border(world& w, Grid::GridRegistry& pools, point from, Optional<u32> bbox_side,
-                                  u32 max_dist);
+                                  u32 max_dist, border_point_cache* shared_points = nullptr);
     // Returns `from`, then the points `from` + (i, j)*spacing in the square `from` ± radius
     // that are walkable from it within max_walk_dist px without leaving the square.
     ArrayView<const point> reachable_lattice_points(world& w, Grid::GridRegistry& pools, point from,
@@ -62,6 +66,21 @@ public:
                                                                      point from, Optional<u32> bbox_side,
                                                                      u32 radius, u32 spacing,
                                                                      u32 max_walk_dist = (u32)-1);
+};
+
+// The points of border()'s last computations, each for different arguments. Npcs with the same threat ask for the
+// same points.
+class border_point_cache
+{
+    struct entry { Optional<movement_range::cache_key> key; Array<point> points; };
+
+    std::array<entry, 8> _entries;
+    u32 _next_replaced = 0;
+
+public:
+    // Returns the points added with key, or an empty view when they were never added or have been replaced.
+    ArrayView<const point> find(const movement_range::cache_key& key) const;
+    void add(const movement_range::cache_key& key, ArrayView<const point> points);
 };
 
 } // namespace floormat::Cover

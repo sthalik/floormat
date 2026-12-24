@@ -8,6 +8,7 @@
 #include <mg/Vector2.h>
 
 namespace floormat::Search { struct cache; }
+namespace floormat::Cover { class border_point_cache; }
 namespace floormat::Grid { class GridRegistry; }
 namespace floormat::Grid::Pass { class Pool; }
 namespace floormat::Grid::Object { class Pool; }
@@ -40,6 +41,8 @@ public:
 
     struct Search::cache* cache();
     Grid::GridRegistry& pool_registry();
+    // For the cover scripts that search with this astar.
+    Cover::border_point_cache& border_point_cache();
     u32 last_node_count() const { return node_count; }
 
     // todo not thread-safe, rebuilds stale grids and R-trees
@@ -100,6 +103,7 @@ private:
     path_search_result make_result(const closest& best, point from, point to, u32 max_dist, float time);
 
     safe_ptr<struct Search::cache> _cache;
+    safe_ptr<Cover::border_point_cache> _border_point_cache;
     // Null when the constructor was given a registry.
     Pointer<Grid::GridRegistry> _owned_pool_registry;
     Grid::GridRegistry* _pool_registry;

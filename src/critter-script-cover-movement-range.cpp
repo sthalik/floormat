@@ -103,8 +103,28 @@ movement_range::movement_range()
     arrayReserve(cached_points, 16);
 }
 
+ArrayView<const point> border_point_cache::find(const movement_range::cache_key& key) const
+{
+    for (const auto& x : _entries)
+        if (x.key == key)
+            return x.points;
+    return {};
+}
+
+void border_point_cache::add(const movement_range::cache_key& key, ArrayView<const point> points)
+{
+    auto& x = _entries[_next_replaced];
+    _next_replaced = (_next_replaced + 1) % (u32)_entries.size();
+    x.key = key;
+    arrayClear(x.points);
+    if (const auto n = points.size(); arrayCapacity(x.points) < n)
+        arrayReserve(x.points, n + n/2);
+    arrayAppend(x.points, points);
+}
+
 ArrayView<const point> movement_range::border(world& w, Grid::GridRegistry& pools, point from,
-                                              Optional<u32> bbox_side, u32 max_dist)
+                                              Optional<u32> bbox_side, u32 max_dist,
+                                              border_point_cache* shared_points)
 {
     const auto R = (int)max_dist;
     // The Dijkstra search reads cells within 9/8 R + 2 div px of from, div being at most default_div_size, and
@@ -116,6 +136,14 @@ ArrayView<const point> movement_range::border(world& w, Grid::GridRegistry& pool
         return cached_points;
     _key = key;
     arrayClear(cached_points);
+    if (shared_points)
+        if (const auto points = shared_points->find(key); !points.isEmpty())
+        {
+            if (const auto n = points.size(); arrayCapacity(cached_points) < n)
+                arrayReserve(cached_points, n + n/2);
+            arrayAppend(cached_points, points);
+            return cached_points;
+        }
     arrayAppend(cached_points, from);
     if (!R || !bbox_side)
         return cached_points;
@@ -156,6 +184,8 @@ ArrayView<const point> movement_range::border(world& w, Grid::GridRegistry& pool
                 arrayAppend(cached_points, pt);
         });
     }
+    if (shared_points)
+        shared_points->add(key, cached_points);
     return cached_points;
 }
 

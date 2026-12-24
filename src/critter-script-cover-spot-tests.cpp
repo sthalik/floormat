@@ -56,7 +56,8 @@ ArrayView<const point> spot_tests::reach_positions(critter& c, const Cover::Scri
     Optional<u32> bbox_side;
     if (const auto obj = c.world().find_object(_threat_id))
         bbox_side = Math::max((u32)obj->bbox_size.x(), (u32)obj->bbox_size.y());
-    return _threat_range.border(c.world(), _astar.pool_registry(), threat, bbox_side, o.threat_reach);
+    return _threat_range.border(c.world(), _astar.pool_registry(), threat, bbox_side, o.threat_reach,
+                                &_astar.border_point_cache());
 }
 
 point spot_tests::cover_end(critter& c, const Cover::Script::options& o, const Cover::Point::spot& s, point threat)
