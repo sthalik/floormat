@@ -1,0 +1,24 @@
+[lldb] Build the Python runtime loader on FreeBSD
+
+LLDB 23 defines ForEachPythonRuntimeCandidate() for Linux, macOS and
+Windows only. On FreeBSD the symbol stays undefined and lldb dies at its
+first script command.
+
+This compiles the Linux file on FreeBSD too. Upstream's fix is 6dc0e52d
+(#228598), which moves that file to posix/.
+
+diff --git a/lldb/source/Host/CMakeLists.txt b/lldb/source/Host/CMakeLists.txt
+--- a/lldb/source/Host/CMakeLists.txt
++++ b/lldb/source/Host/CMakeLists.txt
+@@ -160,6 +160,11 @@ else()
+       freebsd/Host.cpp
+       freebsd/HostInfoFreeBSD.cpp
+       )
++    if (LLDB_ENABLE_PYTHON)
++      add_host_subdirectory(freebsd
++        linux/PythonRuntimeLoaderLinux.cpp
++        )
++    endif()
+
+   elseif (CMAKE_SYSTEM_NAME MATCHES "NetBSD")
+     add_host_subdirectory(netbsd

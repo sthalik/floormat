@@ -1,3 +1,16 @@
+[libc++] Give Windows threads their creator's floating-point settings
+
+Windows starts every thread with the default MXCSR and x87 control word
+(0x027f), while a POSIX thread inherits its creator's. A program that
+turns on FTZ and DAZ at startup, as crtfastmath.o does, therefore gets
+them on the main thread only. Code compiled with
+-fdenormal-fp-math=preserve-sign expects them on every thread, and
+MinGW's 80-bit long double is rounded to 53 bits on all other threads.
+
+This saves both settings in __libcpp_thread_create() and loads them in
+the new thread before its function runs. Threads a program creates
+directly with the Windows API aren't covered.
+
 diff --git a/libcxx/src/support/win32/thread_win32.cpp b/libcxx/src/support/win32/thread_win32.cpp
 --- a/libcxx/src/support/win32/thread_win32.cpp
 +++ b/libcxx/src/support/win32/thread_win32.cpp

@@ -1,3 +1,13 @@
+[LLD][COFF] Let --icf=all merge identical functions on MinGW
+
+With -ffunction-sections, MinGW puts each function in a section named
+.text$<symbol>. ICF merges two sections only when their names are equal,
+so no two functions ever merged and --icf=all saved nothing on them. The
+same goes for read-only data in .rdata$<symbol>.
+
+This compares the names without the $<symbol> suffix, which the writer
+strips from the output anyway.
+
 diff --git a/lld/COFF/ICF.cpp b/lld/COFF/ICF.cpp
 --- a/lld/COFF/ICF.cpp
 +++ b/lld/COFF/ICF.cpp

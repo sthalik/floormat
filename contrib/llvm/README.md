@@ -1,23 +1,12 @@
 # LLVM patches
 
-- `lld-icf-mingw-section-suffix-llvm23.patch` applies to LLVM 23.x. Verified
-  against LLVM 23.1.6 (`5b10d2d74929`).
-- `lld-icf-mingw-section-suffix-llvm24.patch` applies to LLVM 24 development
-  sources. Verified against the 2026-10-28 (`9f0c2f993640`) and 2026-11-22
-  (`62fd8674914f`) snapshots.
-- `libcxx-thread-fp-control-llvm23-24.patch` applies to LLVM 23.x and LLVM 24
-  development sources. Verified against all three revisions above.
+Each file starts with a description of the problem it fixes. The file name ends with the LLVM versions it applies to.
 
-The ICF patches let LLD merge identical MinGW functions and read-only data
-whose section names differ only in their symbol suffix. Floormat enables this
-with `--icf=all` in Windows Clang release builds.
+- `lld-icf-mingw-section-suffix` lets `--icf=all` merge identical MinGW functions. Floormat's Windows Clang release builds use it.
+- `libcxx-thread-fp-control` makes Windows threads inherit FTZ, DAZ and the x87 precision from the thread that creates them.
+- `x86-dllimport-libcalls` adds the option that Floormat's Windows Clang builds use to call `memcpy`, `memmove` and `memset` without import thunks.
+- `lldb-mcp-program-output` returns the debugged program's output through `lldb-mcp`.
+- `lldb-python-loader-posix` fixes LLDB's Python scripting on FreeBSD.
+- `lldb-server-detach` stops LLDB from killing the target on Windows when it detaches.
 
-The libc++ patch makes Windows x86 and x86-64 threads inherit the creator's
-x87 control word and MXCSR, including FTZ/DAZ. It covers libc++ thread
-creation; threads created directly through Windows APIs need their own
-floating-point setup.
-
-Apply the matching ICF patch and the libc++ patch from the `llvm-project`
-source root with `git apply`. Check applicability first with `git apply
---check`. Verification here covers patch application; other LLVM revisions may
-need adjustments.
+Apply them from the `llvm-project` source root with `git apply` or `patch -p1`. Other LLVM revisions may need adjustments.

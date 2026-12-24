@@ -1,0 +1,69 @@
+[lldb-mcp] Return the debugged program's output with each command
+
+In LLVM 24, lldb-mcp hosts the debugger itself, without the event thread
+that prints the program's stdout and stderr in lldb.exe. Nothing reads
+that output, so the MCP client never sees what the program printed, an
+assertion message or ASan report included.
+
+This adds the output to each command's result as a second text item
+that starts with "program output:". LLVM 23 doesn't need it: its
+lldb-mcp forwards commands to an lldb.exe, which prints the output.
+
+diff --git a/lldb/source/Plugins/Protocol/MCP/Tool.cpp b/lldb/source/Plugins/Protocol/MCP/Tool.cpp
+--- a/lldb/source/Plugins/Protocol/MCP/Tool.cpp
++++ b/lldb/source/Plugins/Protocol/MCP/Tool.cpp
+@@ -13,6 +13,8 @@
+ #include "lldb/Interpreter/CommandInterpreter.h"
+ #include "lldb/Interpreter/CommandReturnObject.h"
+ #include "lldb/Protocol/MCP/Protocol.h"
++#include "lldb/Target/Process.h"
++#include "lldb/Target/Target.h"
+ #include "lldb/Utility/FileSpec.h"
+ #include "lldb/Utility/UriParser.h"
+ #include "llvm/ADT/StringRef.h"
+@@ -56,6 +58,26 @@ std::string to_uri(DebuggerSP debugger) {
+   return (kSchemeAndHost + std::to_string(debugger->GetID())).str();
+ }
+
++std::string TakeProcessOutput(Debugger &debugger) {
++  std::string text;
++  char buf[4096];
++  Status error;
++  TargetList &targets = debugger.GetTargetList();
++  for (size_t i = 0, n = targets.GetNumTargets(); i < n; i++) {
++    TargetSP target_sp = targets.GetTargetAtIndex(i);
++    if (!target_sp)
++      continue;
++    ProcessSP process_sp = target_sp->GetProcessSP();
++    if (!process_sp)
++      continue;
++    while (size_t len = process_sp->GetSTDOUT(buf, sizeof(buf), error))
++      text.append(buf, len);
++    while (size_t len = process_sp->GetSTDERR(buf, sizeof(buf), error))
++      text.append(buf, len);
++  }
++  return text;
++}
++
+ } // namespace
+
+ Expected<lldb_protocol::mcp::CallToolResult>
+@@ -108,7 +130,17 @@ CommandTool::Call(const lldb_protocol::mcp::ToolArguments &args) {
+     output += err_str;
+   }
+
+-  return createTextResult(output, !result.Succeeded());
++  lldb_protocol::mcp::CallToolResult call_result =
++      createTextResult(output, !result.Succeeded());
++  // Without an event handler thread, as in lldb-mcp, nothing else empties the
++  // process's stdout and stderr buffers.
++  if (!debugger_sp->IsHandlingEvents()) {
++    std::string program_output = TakeProcessOutput(*debugger_sp);
++    if (!program_output.empty())
++      call_result.content.emplace_back(lldb_protocol::mcp::TextContent{
++          {"program output:\n" + std::move(program_output)}});
++  }
++  return call_result;
+ }
+
+ std::optional<json::Value> CommandTool::GetSchema() const {

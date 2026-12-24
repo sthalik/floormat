@@ -1,0 +1,38 @@
+[X86] Add an option to call memcpy and the like through __imp_ pointers
+
+Clang turns calls to memcpy, memmove and memset into intrinsics. The
+backend emits what remains as a call to a bare name, so even a dllimport
+declaration of the function is lost. When the function lives in a DLL,
+as it does with UCRT, lld adds a thunk and every call takes an extra
+jmp through it.
+
+-x86-dllimport-libcalls=<name>[,<name>...] calls the listed functions
+through their __imp_ pointers on COFF. In an LTO link, pass
+-Wl,-mllvm,-x86-dllimport-libcalls=<name> once per function, because
+clang splits -Wl, at commas. Code compiled at -O0 keeps the thunks.
+
+diff --git a/llvm/lib/Target/X86/X86ISelLowering.cpp b/llvm/lib/Target/X86/X86ISelLowering.cpp
+--- a/llvm/lib/Target/X86/X86ISelLowering.cpp
++++ b/llvm/lib/Target/X86/X86ISelLowering.cpp
+@@ -19737,6 +19737,11 @@ X86TargetLowering::LowerBlockAddress(SDValue Op, SelectionDAG &DAG) const {
+   return Result;
+ }
+
++static cl::list<std::string> DLLImportLibcalls(
++    "x86-dllimport-libcalls", cl::CommaSeparated, cl::Hidden,
++    cl::desc("On COFF, call these runtime library functions through their "
++             "__imp_ pointers"));
++
+ /// Creates target global address or external symbol nodes for calls or
+ /// other uses.
+ SDValue X86TargetLowering::LowerGlobalOrExternal(SDValue Op, SelectionDAG &DAG,
+@@ -19762,6 +19767,9 @@ SDValue X86TargetLowering::LowerGlobalOrExternal(SDValue Op, SelectionDAG &DAG,
+     OpFlags = Subtarget.classifyGlobalFunctionReference(GV, Mod);
+   else
+     OpFlags = Subtarget.classifyGlobalReference(GV, Mod);
++  if (ExternalSym && Subtarget.isTargetCOFF() &&
++      is_contained(DLLImportLibcalls, ExternalSym))
++    OpFlags = X86II::MO_DLLIMPORT;
+   bool HasPICReg = isGlobalRelativeToPICBase(OpFlags);
+   bool NeedsLoad = isGlobalStubReference(OpFlags);
+

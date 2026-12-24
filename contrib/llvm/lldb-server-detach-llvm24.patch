@@ -1,0 +1,90 @@
+[lldb][Windows] Keep the target alive when lldb-server detaches
+
+"process detach" prints success, but the target dies as soon as
+lldb-server exits. To detach, lldb-server calls DebugBreakProcess(),
+which creates a thread in the target. lldb-server suspends that thread,
+as it does with any thread created while the target is stopped, so the
+detach times out after 5 seconds and the timeout is reported as success.
+The target is still being debugged, and Windows kills it together with
+its debugger.
+
+This resumes all threads before detaching, stops suspending new threads
+during the detach, and reports the timeout as an error. Without the
+patch, setting LLDB_USE_LLDB_SERVER=0 avoids the bug.
+
+diff --git a/lldb/source/Plugins/Process/Windows/Common/DebuggerThread.cpp b/lldb/source/Plugins/Process/Windows/Common/DebuggerThread.cpp
+--- a/lldb/source/Plugins/Process/Windows/Common/DebuggerThread.cpp
++++ b/lldb/source/Plugins/Process/Windows/Common/DebuggerThread.cpp
+@@ -228,7 +228,9 @@ Status DebuggerThread::StopDebugging(bool terminate) {
+
+   DWORD wait_result = WaitForSingleObject(m_debugging_ended_event, 5000);
+   if (wait_result != WAIT_OBJECT_0) {
+-    error = Status(GetLastError(), eErrorTypeWin32);
++    error = wait_result == WAIT_TIMEOUT
++                ? Status::FromErrorString("timed out waiting for detach")
++                : Status(GetLastError(), eErrorTypeWin32);
+     LLDB_LOG(log, "error: WaitForSingleObject({0}, 5000) returned {1}",
+              m_debugging_ended_event, wait_result);
+   } else
+diff --git a/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.cpp b/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.cpp
+--- a/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.cpp
++++ b/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.cpp
+@@ -200,6 +200,17 @@ Status NativeProcessWindows::Detach() {
+   Log *log = GetLog(WindowsLog::Process);
+   StateType state = GetState();
+   if (state != eStateExited && state != eStateDetached) {
++    {
++      llvm::sys::ScopedLock lock(m_mutex);
++      std::lock_guard<std::recursive_mutex> guard(m_threads_mutex);
++      m_is_detaching = true;
++      for (uint32_t i = 0; i < m_threads.size(); ++i) {
++        auto thread = static_cast<NativeThreadWindows *>(m_threads[i].get());
++        if (Status result = thread->DoResume(eStateRunning); result.Fail())
++          LLDB_LOG(log, "failed to resume thread {0} for detach: {1}",
++                   thread->GetID(), result);
++      }
++    }
+     error = DetachProcess();
+     if (error.Success())
+       SetState(eStateDetached);
+@@ -881,7 +892,7 @@ void NativeProcessWindows::OnCreateThread(const HostThread &new_thread) {
+                           wp.m_hardware);
+   }
+
+-  if (state == eStateStopped || state == eStateCrashed) {
++  if (!m_is_detaching && (state == eStateStopped || state == eStateCrashed)) {
+     if (Status error = thread->DoStop(); error.Fail()) {
+       Log *log = GetLog(WindowsLog::Thread);
+       LLDB_LOG(log, "failed to suspend newly-created thread {0}: {1}",
+@@ -918,7 +929,8 @@ DllEventAction NativeProcessWindows::OnLoadDll(const ModuleSpec &module_spec,
+   }
+   m_pending_library_events = true;
+
+-  if (!m_initial_stop_seen || !m_client_supports_libraries_read)
++  if (!m_initial_stop_seen || !m_client_supports_libraries_read ||
++      m_is_detaching)
+     return DllEventAction::ContinueDebugLoop;
+
+   // Can't resolve a breakpoint in a system DLL.
+@@ -958,7 +970,8 @@ DllEventAction NativeProcessWindows::OnUnloadDll(lldb::addr_t module_addr,
+   FileSpec unloaded_spec = m_loaded_modules.Remove(module_addr);
+   m_pending_library_events = true;
+
+-  if (!m_initial_stop_seen || !m_client_supports_libraries_read)
++  if (!m_initial_stop_seen || !m_client_supports_libraries_read ||
++      m_is_detaching)
+     return DllEventAction::ContinueDebugLoop;
+
+   if (!unloaded_spec || ProcessDebugger::IsSystemDLL(unloaded_spec.GetPath()))
+diff --git a/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.h b/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.h
+--- a/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.h
++++ b/lldb/source/Plugins/Process/Windows/Common/NativeProcessWindows.h
+@@ -201,6 +201,8 @@ private:
+   /// Set when Halt() / Interrupt() schedules a DebugBreakProcess injection.
+   bool m_pending_halt = false;
+
++  bool m_is_detaching = false;
++
+   /// Whether the process is stopped but the stop has not been reported to the
+   /// delegate yet. Set by DeferStop(), cleared once the stop is reported or the
+   /// process exits.
