@@ -170,6 +170,8 @@ template<bool IsSlabOfLastDeallocationCached>
         p[i] = static_cast<char*>(r.allocate_array<16>(bytes));
         write_pattern(p[i], 48, i);
     }
+    // Empties the cache, which can hold buffers taken from the slab and never allocated.
+    r.release_unused_memory();
     for (u32 i = 0; i < num_arrays; i++)
     {
         fm_assert(has_pattern(p[i], 48, i));
@@ -200,6 +202,63 @@ template<bool IsSlabOfLastDeallocationCached>
     fm_assert((r.num_allocated_buffers<48, 16>() == num_arrays && r.num_committed_slabs<48, 16>() == 1));
     for (u32 i = 0; i < num_arrays; i++)
         r.deallocate_array<16>(p[i], bytes);
+}
+
+template<u32 Size>
+[[fm_noinline]] void test_arrays_taken_from_lowest_free_buffers()
+{
+    using R = slab::memory_resource<void, with_8_kib_slabs>;
+    constexpr const auto& P = R::pool_constants<Size, 16>;
+    constexpr u32 num_arrays = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab;
+    constexpr u32 num_freed = (num_arrays + 2) / 3;
+    constexpr u32 num_freed_in_first_slab = (P.num_buffers_in_first_slab + 2) / 3;
+    constexpr u32 max_per_refill = slab::detail::array_deallocator::max_buffers_per_refill;
+    R r;
+    volatile usize hidden_bytes = Size;
+    const usize bytes = hidden_bytes;
+    char* p[num_arrays];
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        p[i] = static_cast<char*>(r.allocate_array<16>(bytes));
+        write_pattern(p[i], Size, i);
+        fm_assert(i == 0 || p[i] > p[i - 1]);
+    }
+    for (u32 i = 0; i < num_arrays; i++)
+        fm_assert(has_pattern(p[i], Size, i));
+    for (u32 i = 0; i < num_arrays; i += 3)
+        r.deallocate_array<16>(p[i], bytes);
+    r.release_unused_memory();
+    const auto& s = *r.pool_state<Size, 16>();
+    fm_assert(s.num_slabs_created == 3 && s.num_allocated_buffers == num_arrays - num_freed);
+    for (u32 i = 0; i < num_arrays; i += 3)
+    {
+        fm_assert(r.allocate_array<16>(bytes) == p[i]);
+#if fm_ASAN
+        fm_assert(i + 3 >= num_arrays || is_poisoned(p[i + 3]));
+#endif
+        // A refill leaves a slab's last free buffer.
+        fm_assert(i || s.num_allocated_buffers == num_arrays - num_freed +
+                                                  std::min(max_per_refill, num_freed_in_first_slab - 1));
+        write_pattern(p[i], Size, i);
+    }
+    fm_assert(s.num_slabs_created == 3 && s.num_allocated_buffers == num_arrays);
+
+    // With more than 64 buffers in the slab, its two free ones lie in different bitmap words.
+    constexpr u32 last = P.num_buffers_in_first_slab - 1;
+    r.deallocate_array<16>(p[0], bytes);
+    r.deallocate_array<16>(p[last], bytes);
+    r.release_unused_memory();
+    fm_assert(r.allocate_array<16>(bytes) == p[0] && s.num_allocated_buffers == num_arrays - 1);
+    fm_assert(r.allocate_array<16>(bytes) == p[last] && s.num_allocated_buffers == num_arrays);
+    write_pattern(p[0], Size, 0);
+    write_pattern(p[last], Size, last);
+
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        fm_assert(has_pattern(p[i], Size, i));
+        r.deallocate_array<16>(p[i], bytes);
+    }
+    fm_assert(r.num_allocated_buffers() == 0);
 }
 
 // 144 and 160 bytes have a deallocator each and share the 160-byte pool.
@@ -1284,6 +1343,10 @@ void run_slab_allocator_extent_tests()
     test_slab_index_reused_with_other_extent<false>();
     test_given_back_slab_cleared_from_array_deallocators();
     test_freed_arrays_reused_last_freed_first();
+    test_arrays_taken_from_lowest_free_buffers<16>();
+    test_arrays_taken_from_lowest_free_buffers<48>();
+    test_arrays_taken_from_lowest_free_buffers<128>();
+    test_arrays_taken_from_lowest_free_buffers<256>();
     test_arrays_cached_for_other_size_reused_before_creating_slab();
     test_full_reservation_reusing_slabs_of_cached_arrays();
     test_freed_arrays_above_512_bytes_reused_last_freed_first();

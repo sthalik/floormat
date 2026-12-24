@@ -9,6 +9,7 @@
 #include "start-lifetime-as.hpp"
 #include "stl/thread.hpp"
 #include <bit>
+#include <cstring>
 #include <new>
 #if fm_ASAN
 #include <sanitizer/asan_interface.h>
@@ -273,17 +274,81 @@ char* allocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool
     return p;
 }
 
-// Returns allocate_buffer_in_pool_fastpath<NumWords, BufferBytes>(*d.pool, bytes).
+// Returns a buffer of the lowest nonfull slab, and caches up to max_buffers_per_refill - 1 more of its buffers.
+// The slab's last free buffer stays for allocate_buffer_in_pool(), which then finds the next nonfull slab.
 template<u32 NumWords, u32 BufferBytes>
-char* allocate_buffer_in_pool_of_array_deallocator(array_deallocator& d, usize bytes) noexcept
+char* refill_cached_buffers(array_deallocator& d, usize bytes) noexcept
 {
+    constexpr u32 max_buffers = array_deallocator::max_buffers_per_refill;
+    constexpr u64 adjacent_buffer_bits = (u64{1} << max_buffers) - 1;
     pool<thread_model::single_threaded>& pool = *d.pool;
+    pool_state<thread_model::single_threaded>& s = pool.s;
     fm_debug3_assert(!BufferBytes || BufferBytes == pool.P.buffer_bytes);
-    char* const p = take_buffer_from_lowest_nonfull_slab<NumWords>(
-        pool.s, BufferBytes ? BufferBytes : pool.P.buffer_bytes);
-    if (!p) [[unlikely]]
+    fm_debug3_assert(d.next_freed_array_index % array_deallocator::num_cached_buffer_entries == 0);
+    if (!s.free_bitmap_of_lowest_nonfull_slab) [[unlikely]]
         return allocate_buffer_in_pool<NumWords>(pool, bytes);
+    const u32 buffer_bytes = BufferBytes ? BufferBytes : pool.P.buffer_bytes;
+    auto& f = *static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmap_of_lowest_nonfull_slab);
+    char* const first_buffer = s.first_buffer_address_of_lowest_nonfull_slab;
+    void** const buffers = d.cached_buffers;
+    u64 summary = 1;
+    if constexpr (NumWords > 1)
+        summary = f.summary;
+    u32 num_buffers = 0;
+    do
+    {
+        [[assume(summary != 0)]];
+        const u32 w = (u32)std::countr_zero(summary);
+        const u64 summary_of_later_words = summary & (summary - 1);
+        u64 word = f.words[w];
+        [[assume(word != 0)]];
+        const u32 lowest_bit = (u32)std::countr_zero(word);
+        const u64 word_without_adjacent_buffers = word & ~(adjacent_buffer_bits << lowest_bit);
+        // Most refills find max_buffers adjacent free buffers, whose addresses need no bit scan each.
+        if (!num_buffers && (word >> lowest_bit & adjacent_buffer_bits) == adjacent_buffer_bits &&
+            (word_without_adjacent_buffers || summary_of_later_words))
+        {
+            char* const lowest_buffer = first_buffer + (usize)(w * 64 + lowest_bit) * buffer_bytes;
+            for (u32 i = 0; i < max_buffers; i++)
+                buffers[i] = lowest_buffer + (usize)(max_buffers - 1 - i) * buffer_bytes;
+            num_buffers = max_buffers;
+            word = word_without_adjacent_buffers;
+        }
+        else
+        {
+            const u32 num_free_buffers = (u32)std::popcount(word) - !summary_of_later_words;
+            const u32 num_missing_buffers = max_buffers - num_buffers;
+            const u32 end =
+                num_buffers + (num_free_buffers < num_missing_buffers ? num_free_buffers : num_missing_buffers);
+            for (; num_buffers < end; num_buffers++)
+            {
+                [[assume(word != 0)]];
+                const u32 i = w * 64 + (u32)std::countr_zero(word);
+                // The next allocation takes the last cached buffer, so the lowest address goes last.
+                buffers[max_buffers - 1 - num_buffers] = first_buffer + (usize)i * buffer_bytes;
+                word &= word - 1;
+            }
+        }
+        f.words[w] = word;
+        if (word)
+            break;
+        summary = summary_of_later_words;
+    }
+    while (num_buffers < max_buffers);
+    if (!num_buffers) [[unlikely]]
+        return allocate_buffer_in_pool<NumWords>(pool, bytes);
+    if constexpr (NumWords > 1)
+    {
+        f.summary = summary;
+        f.num_allocated_buffers += num_buffers;
+    }
+    s.num_allocated_buffers += num_buffers;
+    char* const p = static_cast<char*>(buffers[max_buffers - 1]);
+    if (num_buffers < max_buffers) [[unlikely]]
+        std::memmove(buffers, buffers + max_buffers - num_buffers, (num_buffers - 1) * sizeof *buffers);
+    d.next_freed_array_index += num_buffers - 1;
     unpoison_memory_region(p, bytes);
+    [[assume(p != nullptr)]];
     return p;
 }
 
@@ -851,8 +916,7 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
                             if (detail::array_size_class_indexes[i] != index)
                                 continue;
                             detail::array_deallocator& d = _array_deallocators[i];
-                            d.allocate_array_buffer =
-                                &detail::allocate_buffer_in_pool_of_array_deallocator<N, B>;
+                            d.allocate_array_buffer = &detail::refill_cached_buffers<N, B>;
                             d.deallocate_array_buffer = &detail::deallocate_buffer_with_array_deallocator<
                                 N, Tunables.is_empty_slab_given_back, B>;
                             d.pool = pool;

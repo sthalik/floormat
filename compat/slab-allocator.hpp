@@ -263,6 +263,8 @@ struct alignas(64) array_deallocator
     // Entries of memory_resource::_cached_arrays per array_deallocator. A power of two, so that
     // next_freed_array_index alone shows whether no array or max_cached_buffers arrays are cached.
     static constexpr u32 num_cached_buffer_entries = 64, max_cached_buffers = num_cached_buffer_entries - 1;
+    // The most buffers one refill_cached_buffers() call takes from a slab, the one it returns included.
+    static constexpr u32 max_buffers_per_refill = 32;
 
     // Called when no buffer is cached. Until the pool exists, it creates the pool.
     char* (*allocate_array_buffer)(array_deallocator&, usize bytes) noexcept = nullptr;
@@ -280,7 +282,8 @@ struct alignas(64) array_deallocator
     void* free_bitmap_of_last_deallocation = nullptr;
     u32 slab_of_last_deallocation = (u32)-1;
     u32 slab_bytes_of_last_deallocation = 0;
-    // Freed arrays that allocate_array() returns next, last freed first. Their free bitmaps show them allocated.
+    // Freed arrays and refill_cached_buffers()'s buffers. allocate_array() returns the last one first. Their free
+    // bitmaps show them allocated.
     void** cached_buffers = nullptr;
     // Where in memory_resource::_cached_arrays the next freed array goes. While none is cached, it's a multiple of
     // num_cached_buffer_entries.
@@ -288,6 +291,8 @@ struct alignas(64) array_deallocator
 };
 // Finding the array_deallocator for a byte count takes more instructions unless this is a power of two up to 128.
 static_assert(sizeof(array_deallocator) == 64);
+static_assert(std::has_single_bit(array_deallocator::num_cached_buffer_entries) &&
+              array_deallocator::max_buffers_per_refill <= array_deallocator::num_cached_buffer_entries);
 
 // Pools of arrays above max_bytes_per_cached_array cache none.
 constexpr inline u32 max_cached_array_bytes_per_pool = 16 << 10, max_bytes_per_cached_array = 8 << 10;
