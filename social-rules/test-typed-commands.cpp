@@ -5,15 +5,22 @@
 
 enum class symbol : u32
 {
-    end, take_command, tell_command, ask_command, listener, person, thing, noun_phrase, adjectives_and_noun, statement,
+    end, take_command, tell_command, ask_command, listener, person, thing, noun_phrase, adjectives_and_noun, statement, modifier,
     name, adjective, noun, verb, the, that, in, was, by, who, tell, ask, take,
 };
 enum class role : u32 { none, object, action, other, first_position };
-enum class condition : u32 { none, is_listener, is_person, is_thing, is_inside, is_believed };
+enum class condition : u32 { none, is_inside, is_believed };
 enum class command_verb : u32 { tell, ask, take };
 
+constexpr u64 unbound = 0;
+constexpr u64 player = 1, alice = 2, bob = 3, carol = 4, dave = 5;
+constexpr u64 red_box = 10, blue_box = 11, key_in_box = 12, key_in_chest = 13, chest = 14, letter = 15, first_extra_person = 100;
+constexpr u64 unknown_person = u64{1} << 63;
+constexpr u64 any_listener = unknown_person + 1, any_person = unknown_person + 2, any_thing = unknown_person + 3;
+constexpr u64 killed = 1, robbed = 2;
+
 struct body_symbol { symbol expected = symbol::end; role child_role = role::none; };
-struct production { symbol head; condition when; std::array<body_symbol, 7> body; };
+struct production { symbol head; condition when; std::array<body_symbol, 7> body; u64 object = unbound; };
 constexpr production productions[] = {
     {symbol::take_command, condition::none, {{{symbol::take}, {symbol::thing, role::object}}}},
     {symbol::tell_command, condition::none, {{{symbol::tell}, {symbol::listener, role::object}, {symbol::statement, role::first_position}}}},
@@ -21,23 +28,18 @@ constexpr production productions[] = {
     {symbol::ask_command, condition::none, {{{symbol::ask}, {symbol::listener, role::object}, {symbol::who}, {symbol::verb, role::action}, {symbol::person, role::other}}}},
     {symbol::statement, condition::none, {{{symbol::person, role::object}, {symbol::verb, role::action}, {symbol::person, role::other}}}},
     {symbol::statement, condition::none, {{{symbol::person, role::other}, {symbol::was}, {symbol::verb, role::action}, {symbol::by}, {symbol::person, role::object}}}},
-    {symbol::listener, condition::is_listener, {{{symbol::noun_phrase, role::object}}}},
-    {symbol::person, condition::is_person, {{{symbol::noun_phrase, role::object}}}},
-    {symbol::thing, condition::is_thing, {{{symbol::noun_phrase, role::object}}}},
+    {symbol::listener, condition::none, {{{symbol::noun_phrase, role::object}}}, any_listener},
+    {symbol::person, condition::none, {{{symbol::noun_phrase, role::object}}}, any_person},
+    {symbol::thing, condition::none, {{{symbol::noun_phrase, role::object}}}, any_thing},
     {symbol::noun_phrase, condition::none, {{{symbol::name, role::object}}}},
     {symbol::noun_phrase, condition::none, {{{symbol::adjectives_and_noun, role::object}}}},
     {symbol::noun_phrase, condition::none, {{{symbol::the}, {symbol::adjectives_and_noun, role::object}}}},
-    {symbol::noun_phrase, condition::is_inside, {{{symbol::noun_phrase, role::object}, {symbol::in}, {symbol::noun_phrase, role::other}}}},
-    {symbol::noun_phrase, condition::is_believed, {{{symbol::noun_phrase, role::object}, {symbol::who}, {symbol::verb, role::action}, {symbol::noun_phrase, role::other}}}},
+    {symbol::noun_phrase, condition::none, {{{symbol::noun_phrase, role::object}, {symbol::modifier, role::object}}}},
+    {symbol::modifier, condition::is_inside, {{{symbol::in}, {symbol::noun_phrase, role::other}}}},
+    {symbol::modifier, condition::is_believed, {{{symbol::who}, {symbol::verb, role::action}, {symbol::noun_phrase, role::other}}}},
     {symbol::adjectives_and_noun, condition::none, {{{symbol::noun, role::object}}}},
     {symbol::adjectives_and_noun, condition::none, {{{symbol::adjective, role::object}, {symbol::adjectives_and_noun, role::object}}}},
 };
-
-constexpr u64 unbound = 0;
-constexpr u64 player = 1, alice = 2, bob = 3, carol = 4, dave = 5;
-constexpr u64 red_box = 10, blue_box = 11, key_in_box = 12, key_in_chest = 13, chest = 14, letter = 15;
-constexpr u64 unknown_person = u64{1} << 63;
-constexpr u64 killed = 1, robbed = 2;
 
 constexpr const char* vocabulary[] = {
     "tell", "ask", "take", "that", "the", "in", "who", "was", "by", "killed", "murdered", "robbed",
@@ -55,7 +57,7 @@ constexpr lexicon_entry known_words[] = {
     {"key", symbol::noun, key_in_box}, {"key", symbol::noun, key_in_chest}, {"chest", symbol::noun, chest}, {"letter", symbol::noun, letter},
 };
 
-template<template<typename, usize> typename F> struct production_row { F<condition, 0> when; F<symbol, 1> head; F<u64, 2> dotted_rule; };
+template<template<typename, usize> typename F> struct production_row { F<condition, 0> when; F<symbol, 1> head; F<u64, 2> dotted_rule; F<u64, 3> object; };
 template<template<typename, usize> typename F> struct body_row { F<u64, 0> dotted_rule; F<symbol, 1> expected; F<role, 2> child_role; F<symbol, 3> head; };
 template<template<typename, usize> typename F> struct lexicon_row { F<symbol, 0> category; F<u64, 1> word; F<u64, 2> value; };
 template<template<typename, usize> typename F> struct word_row { F<u64, 0> first; F<u64, 1> word; };
@@ -68,6 +70,7 @@ template<template<typename, usize> typename F> struct next_word_row { F<u64, 0> 
 template<template<typename, usize> typename F> struct sentence_end_row { F<u64, 0> position; };
 template<template<typename, usize> typename F> struct command_row { F<command_verb, 0> verb; F<u64, 1> object; F<u64, 2> action; F<u64, 3> suspect; F<u64, 4> victim; };
 template<template<typename, usize> typename F> struct object_row { F<u64, 0> id_number; F<bool, 1> is_person; F<bool, 2> is_known; F<bool, 3> is_visible; };
+template<template<typename, usize> typename F> struct candidate_row { F<u64, 0> object; F<u64, 1> expected; };
 template<template<typename, usize> typename F> struct content_row { F<u64, 0> who; F<u64, 1> object; F<u64, 2> container; };
 template<template<typename, usize> typename F> struct claim_row { F<u64, 0> who; F<u64, 1> action; F<u64, 2> suspect; F<u64, 3> victim; F<u64, 4> teller; };
 template<template<typename, usize> typename F> struct reply_row { F<u64, 0> who; F<u64, 1> suspect; };
@@ -76,16 +79,17 @@ struct game
 {
     table<production_row, 32> production_rows;
     table<body_row, 128> bodies;
-    table<lexicon_row, 64> lexicon;
+    table<lexicon_row, 512> lexicon;
     table<bound_production_row, 64> bound_productions;
     table<word_row, 32> words;
     table<item_row, 512> items;
     table<expected_symbol_row, 512> expected_symbols;
     table<phrase_row, 128> phrases;
-    table<next_word_row, 256> next_words;
+    table<next_word_row, 2048> next_words;
     table<sentence_end_row, 1> sentence_ends;
     table<command_row, 16> commands, accepted_commands;
-    table<object_row, 16> objects;
+    table<object_row, 256> objects;
+    table<candidate_row, 512> candidates;
     table<content_row, 8> believed_contents;
     table<claim_row, 32> claims;
     table<reply_row, 8> replies;
@@ -95,7 +99,7 @@ struct game
     {
         auto commit_all = [](auto&... t) { return ((t.commit(), t.latest_count != 0) | ...); };
         return commit_all(production_rows, bodies, lexicon, bound_productions, words, items, expected_symbols, phrases, next_words, sentence_ends,
-                          commands, accepted_commands, objects, believed_contents, claims, replies);
+                          commands, accepted_commands, objects, candidates, believed_contents, claims, replies);
     }
 };
 constexpr cpp_function next_position = [](const game&, u64 position) -> u64 { return position + 1; };
@@ -115,21 +119,19 @@ constexpr auto n = row_of<&game::next_words>();
 constexpr auto z = row_of<&game::sentence_ends>();
 constexpr auto d = row_of<&game::commands>(), a = row_of<&game::accepted_commands>();
 constexpr auto o = row_of<&game::objects>();
+constexpr auto m = row_of<&game::candidates>();
 constexpr auto in = row_of<&game::believed_contents>();
 constexpr auto c = row_of<&game::claims>();
 constexpr auto y = row_of<&game::replies>();
 
 constexpr rule rules[] = {
+    from(o).when(o.is_person == true && o.is_visible == true).set(m.object = o.id_number, m.expected = any_listener),
+    from(o).when(o.is_person == true && o.is_known == true).set(m.object = o.id_number, m.expected = any_person),
+    from(o).when(o.is_person == false && o.is_visible == true).set(m.object = o.id_number, m.expected = any_thing),
+    from(in, o).when(in.who == player && o.id_number == in.container && o.is_visible == true).set(m.object = in.object, m.expected = any_thing),
+
     from(r).when(r.when == condition::none)
-        .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = unbound, q.action = unbound, q.other = unbound),
-    from(r, o).when(r.when == condition::is_listener && o.is_person == true && o.is_visible == true)
-        .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = o.id_number, q.action = unbound, q.other = unbound),
-    from(r, o).when(r.when == condition::is_person && o.is_person == true && o.is_known == true)
-        .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = o.id_number, q.action = unbound, q.other = unbound),
-    from(r, o).when(r.when == condition::is_thing && o.is_person == false && o.is_visible == true)
-        .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = o.id_number, q.action = unbound, q.other = unbound),
-    from(r, in, o).when(r.when == condition::is_thing && in.who == player && o.id_number == in.container && o.is_visible == true)
-        .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = in.object, q.action = unbound, q.other = unbound),
+        .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = r.object, q.action = unbound, q.other = unbound),
     from(r, in).when(r.when == condition::is_inside && in.who == player)
         .set(q.head = r.head, q.dotted_rule = r.dotted_rule, q.object = in.object, q.action = unbound, q.other = in.container),
     from(r, c).when(r.when == condition::is_believed && c.who == player)
@@ -148,7 +150,13 @@ constexpr rule rules[] = {
         .set(i.dotted_rule = next_position(e.dotted_rule), i.first = e.first, i.last = p.last,
              i.object = if_else(b.child_role == role::object, p.value, e.object), i.action = if_else(b.child_role == role::action, p.value, e.action),
              i.other = if_else(b.child_role == role::other, p.value, if_else(b.child_role == role::first_position, p.first, e.other))),
+    from(e, p, b, m).when(p.first == e.last && p.category == e.expected && m.object == p.value && m.expected == e.value && b.dotted_rule == e.dotted_rule)
+        .set(i.dotted_rule = next_position(e.dotted_rule), i.first = e.first, i.last = p.last,
+             i.object = if_else(b.child_role == role::object, p.value, e.object), i.action = if_else(b.child_role == role::action, p.value, e.action),
+             i.other = if_else(b.child_role == role::other, p.value, if_else(b.child_role == role::first_position, p.first, e.other))),
     from(e, x).when(x.category == e.expected && is_same_or_unbound(e.value, x.value))
+        .set(n.position = e.last, n.word = x.word),
+    from(e, x, m).when(x.category == e.expected && m.object == x.value && m.expected == e.value)
         .set(n.position = e.last, n.word = x.word),
 
     from(z, p).when(p.category == symbol::take_command && p.last == z.position)
@@ -196,9 +204,9 @@ constexpr void add_grammar(game& g)
 {
     for (u64 k = 0; k < std::size(productions); k++)
     {
-        const auto& [head, when, body] = productions[k];
+        const auto& [head, when, body, object] = productions[k];
         u64 dotted_rule = k * body.size();
-        g.production_rows.add({when, head, dotted_rule});
+        g.production_rows.add({when, head, dotted_rule, object});
         for (const auto& [expected, child_role] : body)
         {
             g.bodies.add({dotted_rule++, expected, child_role, head});
@@ -228,11 +236,20 @@ constexpr void add_facts(game& g)
     for (const auto& each_content : known_contents)
         g.believed_contents.add(each_content);
 }
-constexpr std::unique_ptr<game> make_game()
+constexpr void add_people(game& g, u64 num_people)
+{
+    for (u64 k = 0; k < num_people; k++)
+    {
+        g.objects.add({first_extra_person + k, true, true, false});
+        g.lexicon.add({symbol::name, std::size(vocabulary) + 1 + k, first_extra_person + k});
+    }
+}
+constexpr std::unique_ptr<game> make_game(u64 num_extra_people = 0)
 {
     auto g = std::make_unique<game>();
     add_grammar(*g);
     add_facts(*g);
+    add_people(*g, num_extra_people);
     return g;
 }
 constexpr void type_words(game& g, const char* text, bool is_compiled, bool is_run_after_each_word)
@@ -290,7 +307,7 @@ constexpr bool has_same_rows(const auto& t1, const auto& t2)
 constexpr bool has_same_phrases(const game& g1, const game& g2)
 {
     return has_same_rows(g1.items, g2.items) && has_same_rows(g1.expected_symbols, g2.expected_symbols) &&
-           has_same_rows(g1.phrases, g2.phrases) && has_same_rows(g1.next_words, g2.next_words);
+           has_same_rows(g1.phrases, g2.phrases);
 }
 constexpr bool has_claim(const game& g, const claim_row<plain>& claim)
 {
@@ -341,10 +358,12 @@ constexpr sentence sentences[] = {
 struct check { const char* name; bool is_ok; };
 constexpr bool is_understood(const sentence& each, bool is_compiled, auto&& report)
 {
-    auto g = make_game(), typed_at_once = make_game();
+    auto g = make_game(), typed_at_once = make_game(), with_more_people = make_game(200);
     type_words(*g, each.text, is_compiled, true);
     type_words(*typed_at_once, each.text, is_compiled, false);
-    bool is_same = has_same_phrases(*g, *typed_at_once), has_words = has_next_words(*g, each.next_words);
+    type_words(*with_more_people, each.text, is_compiled, false);
+    bool is_same = has_same_phrases(*g, *typed_at_once) && has_same_rows(g->next_words, typed_at_once->next_words);
+    bool is_same_with_more_people = has_same_phrases(*g, *with_more_people), has_words = has_next_words(*g, each.next_words);
     u64 num_understood_words = count_understood_words(*g);
     end_sentence(*g, is_compiled);
 
@@ -364,7 +383,8 @@ constexpr bool is_understood(const sentence& each, bool is_compiled, auto&& repo
             has_effect &= g->replies.rows[0].who == bob && g->replies.rows[0].suspect == alice;
     }
     const check checks[] = {
-        {"same rows when typed word by word", is_same}, {"next words", has_words}, {"understood words", num_understood_words == each.num_understood_words},
+        {"same rows when typed word by word", is_same}, {"same phrases when more people are known", is_same_with_more_people},
+        {"next words", has_words}, {"understood words", num_understood_words == each.num_understood_words},
         {"commands", has_commands}, {"no effect before a command is accepted", has_no_effect_yet}, {"effect of the accepted command", has_effect},
     };
     bool is_ok = true;
