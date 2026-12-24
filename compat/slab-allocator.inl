@@ -407,6 +407,52 @@ void deallocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& poo
                                                          IsEmptySlabGivenBack>(pool, p);
 }
 
+// Returns an array cached by the pool, or nullptr when it caches none.
+template<thread_model ThreadModel>
+[[fm_always_inline]] inline char* take_cached_array(pool_state<ThreadModel>& s, usize bytes) noexcept
+{
+    if (!s.num_cached_arrays)
+        return nullptr;
+    else
+    {
+        char* const p = static_cast<char*>(s.cached_arrays[--s.num_cached_arrays]);
+        unpoison_memory_region(p, bytes);
+        [[assume(p != nullptr)]];
+        return p;
+    }
+}
+
+// Caches p and returns true, or returns false when the pool caches max_cached_arrays already.
+template<thread_model ThreadModel>
+[[fm_always_inline]] inline bool try_cache_array(pool<ThreadModel>& pool, void* p) noexcept
+{
+    pool_state<ThreadModel>& s = pool.s;
+    if (s.num_cached_arrays == s.max_cached_arrays)
+        return false;
+    else
+    {
+        poison_memory_region(p, pool.P.buffer_bytes);
+        s.cached_arrays[s.num_cached_arrays++] = p;
+        return true;
+    }
+}
+
+template<u32 NumWords>
+char* allocate_cached_array_or_buffer_in_pool(pool<thread_model::single_threaded>& pool, usize bytes) noexcept
+{
+    if (char* const p = take_cached_array(pool.s, bytes))
+        return p;
+    else
+        [[fm_musttail]] return allocate_buffer_in_pool_fastpath<NumWords, 0>(pool, bytes);
+}
+
+template<u32 NumWords, bool IsEmptySlabGivenBack>
+void cache_array_or_deallocate_buffer_in_pool(pool<thread_model::single_threaded>& pool, void* p) noexcept
+{
+    if (!try_cache_array(pool, p))
+        [[fm_musttail]] return deallocate_buffer_in_pool_fastpath<NumWords, IsEmptySlabGivenBack, 0>(pool, p);
+}
+
 template<typename F>
 decltype(auto) call_with_num_bitmap_words(u32 num_words, F&& f)
 {
@@ -625,6 +671,7 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
 {
     auto& r = *static_cast<memory_resource*>(resource);
     if constexpr (has_array_deallocators)
+    {
         for (const detail::array_deallocator& d : r._array_deallocators)
             if (d.next_freed_array_index % detail::array_deallocator::num_cached_buffer_entries)
             {
@@ -632,6 +679,15 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resour
                 fm_assert(d.deallocate_array_buffer);
                 detail::free_buffers_of_array_deallocators(*d.pool);
             }
+        for (usize bytes = num_pool_pointer_copies * 16 + 1; bytes <= detail::max_bytes_per_cached_array; )
+        {
+            const u32 index = array_size_class_index<16>(bytes);
+            pool_type* const pool = r.find_size_class_pool(index);
+            if (pool && pool->s.num_cached_arrays)
+                detail::free_buffers_of_array_deallocators(*pool);
+            bytes = ((usize)index + 1) * 16 + 1;
+        }
+    }
     u32 i = atomic_exchange(&r._arena.first_pool_needing_empty_slab_check, (u32)-1, memory_order::acquire);
     while (i != (u32)-1)
     {
@@ -803,6 +859,15 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
                             if (!pool->s.num_array_deallocators++)
                                 pool->s.array_deallocators = &d;
                         }
+                        if constexpr (B == 0)
+                            if (index >= num_pool_pointer_copies && index < first_size_class_index(5) &&
+                                P.buffer_bytes <= detail::max_bytes_per_cached_array)
+                            {
+                                pool->allocate_array_buffer = &detail::allocate_cached_array_or_buffer_in_pool<N>;
+                                pool->deallocate_array_buffer = &detail::cache_array_or_deallocate_buffer_in_pool<
+                                    N, Tunables.is_empty_slab_given_back>;
+                                pool->s.max_cached_arrays = detail::num_cacheable_arrays(P.buffer_bytes);
+                            }
                     }
                 });
         }
@@ -1176,6 +1241,13 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
             const u32 buffer_bytes =
                 Align <= 16 ? (index + 1) * 16 : (u32)detail::array_size_class_bytes(bytes, Align);
             fm_debug3_assert(buffer_bytes == pool->P.buffer_bytes);
+            if constexpr (has_array_deallocators && Align <= 16)
+                if (buffer_bytes <= detail::max_bytes_per_cached_array)
+                    if (void* const p = detail::take_cached_array(pool->s, bytes))
+                    {
+                        mark_buffer_allocated(p, pool, bytes, Align);
+                        return assume_aligned<16>(p);
+                    }
             const u32 num_words = detail::num_bitmap_words_per_slab(
                 detail::num_buffers_per_slab(buffer_bytes, Tunables.max_slab_bytes));
             void* const buffer = detail::call_with_num_bitmap_words(num_words, [=](auto n) {
@@ -1306,6 +1378,9 @@ inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize byte
         fm_debug3_assert(pool);
         const u32 buffer_bytes = Align <= 16 ? (index + 1) * 16 : (u32)detail::array_size_class_bytes(bytes, Align);
         fm_debug3_assert(buffer_bytes == pool->P.buffer_bytes);
+        if constexpr (has_array_deallocators && Align <= 16)
+            if (buffer_bytes <= detail::max_bytes_per_cached_array && detail::try_cache_array(*pool, p))
+                return;
         const u32 num_buffers_per_slab = (u32)detail::num_buffers_per_slab(buffer_bytes, Tunables.max_slab_bytes);
         const u32 num_words = detail::num_bitmap_words_per_slab(num_buffers_per_slab);
         detail::call_with_num_bitmap_words(num_words, [=](auto n) {

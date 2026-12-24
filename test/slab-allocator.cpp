@@ -44,35 +44,38 @@ void test_cached_array_freed_twice()
     free_cached_buffers(r);
 }
 
-void deallocate_wrongly_with_cached_arrays(u32 i)
+void deallocate_wrongly_with_cached_arrays(u32 i, usize bytes, usize bytes_of_other_pool)
 {
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static never_destroyed<R> resource;
     R& r = resource.value;
-    char* p[11];
+    using slab::detail::array_deallocator;
+    const u32 num_cached = bytes <= 512 ? array_deallocator::max_cached_buffers
+                                        : slab::detail::num_cacheable_arrays((u32)bytes);
+    char* p[array_deallocator::max_cached_buffers + 3];
     for (char*& x : p)
-        x = static_cast<char*>(r.allocate_array<16>(48));
+        x = static_cast<char*>(r.allocate_array<16>(bytes));
     const auto deallocate_first = [&](u32 n) {
         for (u32 j = 0; j < n; j++)
-            r.deallocate_array<16>(p[j], 48);
+            r.deallocate_array<16>(p[j], bytes);
     };
     switch (i)
     {
     case 0: // an array that went back to its slab
-        deallocate_first(9);
-        r.deallocate_array<16>(p[8], 48);
+        deallocate_first(num_cached + 1);
+        r.deallocate_array<16>(p[num_cached], bytes);
         break;
     case 1: // a cached array that was not the last one freed
         deallocate_first(3);
-        r.deallocate_array<16>(p[0], 48);
+        r.deallocate_array<16>(p[0], bytes);
         break;
     case 2: // not the start of an array
         deallocate_first(3);
-        r.deallocate_array<16>(p[10] + 16, 48);
+        r.deallocate_array<16>(p[std::size(p) - 1] + 16, bytes);
         break;
     case 3: // another pool's size
-        r.deallocate_array<16>(r.allocate_array<16>(64), 64);
-        r.deallocate_array<16>(p[10], 64);
+        r.deallocate_array<16>(r.allocate_array<16>(bytes_of_other_pool), bytes_of_other_pool);
+        r.deallocate_array<16>(p[std::size(p) - 1], bytes_of_other_pool);
         break;
     default:
         break;
@@ -159,7 +162,11 @@ void Test::test_slab_cached_array_freed_twice()
 
 void Test::test_slab_wrong_deallocation_with_cached_arrays(u32 i)
 {
-    deallocate_wrongly_with_cached_arrays(i);
+    static_assert(slab::detail::num_cacheable_arrays(2048) == 8);
+    if (i < 4)
+        deallocate_wrongly_with_cached_arrays(i, 48, 64);
+    else
+        deallocate_wrongly_with_cached_arrays(i - 4, 2048, 2560);
 }
 
 void Test::test_slab_16_byte_buffer_freed_again_after_merge()

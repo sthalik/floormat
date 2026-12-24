@@ -1417,20 +1417,25 @@ void set_needs_empty_slab_check(pool_state<ThreadModel>& s) noexcept
 template<u32 NumWords>
 void free_buffers_of_array_deallocators(const pool_constants& P, pool_state<thread_model::single_threaded>& s) noexcept
 {
+    const auto deallocate_buffers = [&](void* const* buffers, u32 num_buffers) {
+        for (u32 i = 0; i < num_buffers; i++)
+            deallocate_buffer<NumWords>(P, s, buffers[i], P.buffer_bytes, P.buffer_index_multiplier,
+                                        P.slab_bytes, P.num_buffers_per_slab, P.is_slab_of_last_deallocation_cached,
+                                        P.is_empty_slab_given_back);
+    };
     for (u32 i = 0; i < s.num_array_deallocators; i++)
     {
         array_deallocator& d = s.array_deallocators[i];
-        for (u32 j = 0; j < d.next_freed_array_index % array_deallocator::num_cached_buffer_entries; j++)
-            deallocate_buffer<NumWords>(P, s, d.cached_buffers[j], P.buffer_bytes, P.buffer_index_multiplier,
-                                        P.slab_bytes, P.num_buffers_per_slab, P.is_slab_of_last_deallocation_cached,
-                                        P.is_empty_slab_given_back);
+        deallocate_buffers(d.cached_buffers, d.next_freed_array_index % array_deallocator::num_cached_buffer_entries);
         d.next_freed_array_index &= ~(array_deallocator::num_cached_buffer_entries - 1);
     }
+    deallocate_buffers(s.cached_arrays, s.num_cached_arrays);
+    s.num_cached_arrays = 0;
 }
 
 void free_buffers_of_array_deallocators(pool<thread_model::single_threaded>& pool) noexcept
 {
-    if (pool.s.num_array_deallocators)
+    if (pool.s.num_array_deallocators || pool.s.num_cached_arrays)
         call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
             free_buffers_of_array_deallocators<decltype(num_words)::value>(pool.P, pool.s);
         });

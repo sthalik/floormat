@@ -289,6 +289,15 @@ struct alignas(64) array_deallocator
 // Finding the array_deallocator for a byte count takes more instructions unless this is a power of two up to 128.
 static_assert(sizeof(array_deallocator) == 64);
 
+// Pools of arrays above max_bytes_per_cached_array cache none.
+constexpr inline u32 max_cached_array_bytes_per_pool = 16 << 10, max_bytes_per_cached_array = 8 << 10;
+
+// Returns how many freed arrays of more than 512 bytes a pool with buffers of buffer_bytes caches.
+constexpr u32 num_cacheable_arrays(u32 buffer_bytes)
+{
+    return buffer_bytes <= max_bytes_per_cached_array ? max_cached_array_bytes_per_pool / buffer_bytes : 0;
+}
+
 template<>
 struct pool_state<thread_model::single_threaded>
 {
@@ -332,6 +341,11 @@ struct pool_state<thread_model::single_threaded>
     alignas(8) u64 committed_slab_bitmap_pages[(pool_constants::max_emptied_slab_bitmap_end + 4095) / 4096 / 64 + 1] = {};
     // With an arena, holds the pool object, the free bitmaps and the slab bitmaps.
     virtual_memory header_memory;
+    u32 num_cached_arrays = 0;
+    // Above 0 only in a pool of arrays above 512 bytes aligned to at most 16.
+    u32 max_cached_arrays = 0;
+    // Freed arrays that allocate_array() returns next, last freed first. Their free bitmaps show them allocated.
+    void* cached_arrays[num_cacheable_arrays(512)] = {};
 };
 
 struct thread_cache_bin;
@@ -469,10 +483,10 @@ void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool)
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
 
-// Frees the arrays cached by the pool's array deallocators into their slabs.
+// Frees the arrays cached by the pool and its array deallocators into their slabs.
 void free_buffers_of_array_deallocators(pool<thread_model::single_threaded>& pool) noexcept;
 
-// Frees the arrays cached by the pool's array deallocators, and creates a slab when there were none.
+// Frees the arrays cached by the pool and its array deallocators, and creates a slab when there were none.
 // No slab of the pool may have a free buffer.
 template<u32 NumWords>
 void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s);
