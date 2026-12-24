@@ -198,10 +198,7 @@ void* slab_replayer<Resource>::allocate(const replay_event& e)
 template<typename Resource>
 void* slab_replayer<Resource>::reallocate(void* p, const replay_event& e)
 {
-    void* const q = r.template allocate_array<16>(e.bytes);
-    std::memcpy(q, p, std::min(e.bytes, e.old_bytes));
-    r.template deallocate_array<16>(p, e.old_bytes);
-    return q;
+    return r.template reallocate_array<16>(p, e.old_bytes, e.bytes);
 }
 
 template<typename Resource>
