@@ -40,28 +40,44 @@ static_assert(Grid::Cover::octant_count <= 32);
 
 } // namespace
 
-void retreat_finder::begin(Vector2i body, u32 threat_octant)
+ArrayView<const Vector2i> retreat_spot_offset_cache::offsets(Vector2i spacing)
+{
+    fm_debug_assert((spacing > Vector2i{0}).all());
+    if (spacing != _spacing)
+    {
+        _spacing = spacing;
+        const auto n = Vector2i{(int)retreat_radius} / spacing;
+        const auto count = (u32)((2*n.x() + 1)*(2*n.y() + 1));
+        if (arrayCapacity(_offsets) < count)
+            arrayReserve(_offsets, count);
+        arrayClear(_offsets);
+        for (auto y = -n.y(); y <= n.y(); y++)
+            for (auto x = -n.x(); x <= n.x(); x++)
+                if (const auto off = Vector2i{x, y} * spacing; off.dot() <= (int)(retreat_radius*retreat_radius))
+                    arrayAppend(_offsets, off);
+        // std::sort leaves the order of equal elements to the standard library, so the offset breaks
+        // the tie and every library picks the same spot.
+        std::sort(_offsets.begin(), _offsets.end(), [](Vector2i a, Vector2i b) {
+            if (const auto da = a.dot(), db = b.dot(); da != db)
+                return da < db;
+            return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
+        });
+    }
+    return _offsets;
+}
+
+void retreat_finder::begin(retreat_spot_offset_cache& offset_cache, Vector2i body, u32 threat_octant)
 {
     const auto spacing = Math::max(body/2, Vector2i{1});
     if (spacing != _spot_spacing)
     {
         _spot_spacing = spacing;
-        const auto n = Vector2i{(int)retreat_radius} / spacing;
-        const auto count = (u32)((2*n.x() + 1)*(2*n.y() + 1));
-        if (arrayCapacity(_spots) < count)
-            arrayReserve(_spots, count);
+        const auto offsets = offset_cache.offsets(spacing);
+        if (arrayCapacity(_spots) < offsets.size())
+            arrayReserve(_spots, offsets.size());
         arrayClear(_spots);
-        for (auto y = -n.y(); y <= n.y(); y++)
-            for (auto x = -n.x(); x <= n.x(); x++)
-                if (const auto off = Vector2i{x, y} * spacing; off.dot() <= (int)(retreat_radius*retreat_radius))
-                    arrayAppend(_spots, spot{off});
-        // std::sort leaves the order of equal elements to the standard library, so the offset breaks
-        // the tie and every library picks the same spot.
-        std::sort(_spots.begin(), _spots.end(), [](const spot& a, const spot& b) {
-            if (const auto da = a.offset.dot(), db = b.offset.dot(); da != db)
-                return da < db;
-            return a.offset.y() != b.offset.y() ? a.offset.y() < b.offset.y() : a.offset.x() < b.offset.x();
-        });
+        for (auto off : offsets)
+            arrayAppend(_spots, spot{off});
     }
     _rays = 0;
     for (auto& s : _spots)

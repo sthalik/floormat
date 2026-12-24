@@ -13,6 +13,8 @@ namespace floormat::Grid { class GridRegistry; }
 
 namespace floormat::Cover {
 
+class retreat_spot_offset_cache;
+
 // A Dijkstra search that finds no path may visit every node within max_dist. A cover search's scan, its last
 // resort and each retreat pass stop after this many. Only the scan counts reruns without critters.
 constexpr inline u32 max_failed_dijkstra_calls = 8;
@@ -73,6 +75,7 @@ public:
 
     Cover::Point::finder& finder();
     Grid::GridRegistry& pool_registry();
+    Cover::retreat_spot_offset_cache& retreat_spot_offset_cache();
     object_id threat_id() const;
     Optional<int> gun_offset() const;
 

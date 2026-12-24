@@ -1,5 +1,6 @@
 #include "search-astar.hpp"
 #include "critter-script-cover-movement-range.hpp"
+#include "critter-script-cover-retreat-finder.hpp"
 #include "search-octile.hpp"
 #include "search-cache.hpp"
 #include "grid-registry.hpp"
@@ -1089,6 +1090,7 @@ astar::astar() :
 astar::astar(Grid::GridRegistry& reg) :
     _cache{InPlaceInit},
     _border_point_cache{InPlaceInit},
+    _retreat_spot_offset_cache{InPlaceInit},
     _pool_registry{&reg}
 {
     static_assert(sizeof(visited) == Search::cache::node_size);
@@ -1102,6 +1104,7 @@ astar::~astar() noexcept = default;
 Search::cache* astar::cache() { return &*_cache; }
 Grid::GridRegistry& astar::pool_registry() { return *_pool_registry; }
 Cover::border_point_cache& astar::border_point_cache() { return *_border_point_cache; }
+Cover::retreat_spot_offset_cache& astar::retreat_spot_offset_cache() { return *_retreat_spot_offset_cache; }
 
 template<int Debug, bool FindClosestOnFailure>
 path_search_result astar::Dijkstra(world& w, const point from, const point to,

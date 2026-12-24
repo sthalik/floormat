@@ -648,7 +648,7 @@ void cover_script::begin_retreat(critter& C, bool restart)
     // finish_search() in test/cover-point.cpp expects retreat.spot to go back only on a restart.
     fm_debug_assert(st != state::find_retreat);
     const auto octant = Cover::Point::nearest_octant(Vector2(threat_pos - C.position()));
-    retreat.begin(Vector2i(C.bbox_size), octant);
+    retreat.begin(tests.retreat_spot_offset_cache(), Vector2i(C.bbox_size), octant);
     tests.counters.num_retreat_restarts += restart;
     st = state::find_retreat;
     // A search still running then ends without starting another retreat.

@@ -2,6 +2,7 @@
 #include "point.hpp"
 #include "search-result.hpp"
 #include <cr/Array.h>
+#include <cr/ArrayView.h>
 
 namespace floormat { struct critter; }
 namespace floormat::Cover::Script { struct options; struct retreat_progress; }
@@ -9,6 +10,18 @@ namespace floormat::Cover::Script { struct options; struct retreat_progress; }
 namespace floormat::Cover {
 
 class spot_tests;
+
+// Npcs with the same body size try the same offsets, so sorting them once serves all of them.
+class retreat_spot_offset_cache
+{
+    Array<Vector2i> _offsets;
+    Vector2i _spacing;
+
+public:
+    // Returns the multiples of spacing within retreat_radius px of {0, 0}, nearest first. A call with another
+    // spacing overwrites them.
+    ArrayView<const Vector2i> offsets(Vector2i spacing);
+};
 
 class retreat_finder
 {
@@ -42,7 +55,7 @@ public:
     // update's limits ran out, or with done true once both passes ended.
     struct result { path_search_result path; bool done; bool is_exposed = false; };
 
-    void begin(Vector2i body, u32 threat_octant);
+    void begin(retreat_spot_offset_cache& offset_cache, Vector2i body, u32 threat_octant);
     // One update's work of the retreat, within the max_retreat_*_per_update limits. Each of its two passes ends
     // at max_failed_dijkstra_calls counted path_to failures, the first also when _rays runs out.
     result tick(critter& c, spot_tests& t, const Cover::Script::options& o, point threat);

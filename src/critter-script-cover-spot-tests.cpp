@@ -204,6 +204,10 @@ bool spot_tests::is_seen_on_path_impl(critter& c, const Cover::Script::options& 
 
 Cover::Point::finder& spot_tests::finder() { return _finder; }
 Grid::GridRegistry& spot_tests::pool_registry() { return _astar.pool_registry(); }
+Cover::retreat_spot_offset_cache& spot_tests::retreat_spot_offset_cache()
+{
+    return _astar.retreat_spot_offset_cache();
+}
 object_id spot_tests::threat_id() const { return _threat_id; }
 Optional<int> spot_tests::gun_offset() const { return _gun_offset; }
 

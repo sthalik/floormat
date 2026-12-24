@@ -3058,6 +3058,29 @@ void test_cover_script_retreat_is_passable_once_per_spot(point hidden)
     fm_assert_equal(t0.counters.num_dijkstra_calls + 1, t.counters.num_dijkstra_calls);
 }
 
+// Each spacing's offsets come nearest first and without repeats, also after the cache held another spacing's.
+void test_retreat_spot_offset_cache()
+{
+    constexpr auto radius = 5*tile_size_xy;
+    Cover::retreat_spot_offset_cache cache;
+    for (const auto spacing : { Vector2i{12, 12}, Vector2i{35, 15}, Vector2i{12, 12}, Vector2i{7, 60} })
+    {
+        auto count = 0u;
+        for (auto y = -radius; y <= radius; y++)
+            for (auto x = -radius; x <= radius; x++)
+                count += x % spacing.x() == 0 && y % spacing.y() == 0 && x*x + y*y <= radius*radius;
+        const auto offsets = cache.offsets(spacing);
+        fm_assert_equal(count, (u32)offsets.size());
+        fm_assert(offsets[0] == Vector2i{});
+        for (auto i = 1u; i < offsets.size(); i++)
+        {
+            const auto a = offsets[i-1], b = offsets[i];
+            fm_assert(b.x() % spacing.x() == 0 && b.y() % spacing.y() == 0);
+            fm_assert(a.dot() < b.dot() || a.dot() == b.dot() && (a.y() < b.y() || a.y() == b.y() && a.x() < b.x()));
+        }
+    }
+}
+
 // The wall hides retreat spots from tile (7, 1) and 30 px east. A critter stands on the nearer ones, and a wall
 // shots pass on the rest. Once it leaves and the threat moves east, its spots are checked again after all others.
 void test_retreat_finder_rechecks_spot_blocked_by_critter(point hidden)
@@ -3076,7 +3099,8 @@ void test_retreat_finder_rechecks_spot_blocked_by_critter(point hidden)
     Cover::spot_tests t{s.A, s.threat->id, 0};
     const Cover::Script::options o{};
     Cover::retreat_finder retreat;
-    retreat.begin(Vector2i(c.bbox_size), Cover::Point::nearest_octant(Vector2(threat_pos - hidden)));
+    retreat.begin(t.retreat_spot_offset_cache(), Vector2i(c.bbox_size),
+                  Cover::Point::nearest_octant(Vector2(threat_pos - hidden)));
     const auto r0 = retreat.tick(c, t, o, threat_pos);
     fm_assert(!r0.path.is_found() && !r0.done);
     fm_assert_equal(0u, t.counters.num_dijkstra_calls);
@@ -3134,7 +3158,8 @@ void test_retreat_finder_rechecks_only_spots_critters_cut_off(point hidden)
         Cover::spot_tests t{s.A, s.threat->id, 0};
         const Cover::Script::options o{};
         Cover::retreat_finder retreat;
-        retreat.begin(Vector2i(c.bbox_size), Cover::Point::nearest_octant(Vector2(threat_pos - hidden)));
+        retreat.begin(t.retreat_spot_offset_cache(), Vector2i(c.bbox_size),
+                      Cover::Point::nearest_octant(Vector2(threat_pos - hidden)));
         const auto num_spots = retreat.progress().num_spots;
         for (auto k = 0u; !retreat.progress().all; k++)
         {
@@ -5190,6 +5215,7 @@ void Test::test_cover_point3()
     test_cover_script_retreat_circling_threat(hidden);
     test_cover_script_retreat_threat_back_and_forth(hidden);
     test_cover_script_retreat_is_passable_once_per_spot(hidden);
+    test_retreat_spot_offset_cache();
     test_retreat_finder_rechecks_spot_blocked_by_critter(hidden);
     test_retreat_finder_rechecks_only_spots_critters_cut_off(hidden);
     test_cover_script_search_circling_threat(hidden, false);
