@@ -4,6 +4,7 @@
 #include <compare>
 #include <cstdint>
 #include <algorithm>
+#include <source_location>
 #include <type_traits>
 #include <utility>
 using u64 = std::uint64_t; using u32 = std::uint32_t; using i8 = std::int8_t; using usize = std::size_t;
@@ -12,7 +13,8 @@ template<usize I, typename R> constexpr auto field(const R& r) { const auto& [..
 template<typename R> constexpr auto as_tuple(const R& r) { const auto& [...f] = r; return std::make_tuple(f...); }
 enum class op : i8 { literal, column, value, equal, not_equal, both, negate, call, any, column_is_literal, columns_equal, variable };
 struct functions { u64 (*load)(const void*) = nullptr; u64 (*invoke)(const void*, const u64*) = nullptr; int (*list)(const void*, const u64*, u64*) = nullptr;
-  usize (*count)(const void*, bool) = nullptr; std::pair<usize, usize> (*find)(const void*, bool, u64) = nullptr; const void* (*row_at)(const void*, bool, usize) = nullptr; void (*add)(void*, const u64*) = nullptr; };
+  usize (*count)(const void*, bool) = nullptr; std::pair<usize, usize> (*find)(const void*, bool, u64) = nullptr; const void* (*row_at)(const void*, bool, usize) = nullptr; void (*add)(void*, const u64*) = nullptr;
+  bool is_predicate = false, can_make_new_value = false; };
 struct node { op kind{}; i8 col = -1, slot = -1; std::array<i8, 3> arg{-1, -1, -1}; u64 literal = 0; const void* id = nullptr; const functions* fn = nullptr; };
 struct tree { std::array<node, 48> n{}; int count = 0;
   constexpr i8 add(const node& x) { if (count == int(n.size())) rule_error("rule has too many operators"); n[usize(count)] = x; return i8(count++); }
@@ -41,11 +43,17 @@ template<typename L, typename R> requires (is_expr<L> || is_expr<R>) constexpr t
 template<typename L, typename R> requires (is_expr<L> || is_expr<R>) constexpr typed<bool> operator!=(const L& l, const R& r) { check_same_type<L, R>(); return join(op::not_equal, lift(l), lift(r)); }
 constexpr typed<bool> operator&&(const typed<bool>& l, const typed<bool>& r) { return join(op::both, l, r); }
 constexpr typed<bool> operator!(const typed<bool>& x) { typed<bool> e; i8 a = e.add(static_cast<const tree&>(x)); e.add(node{.kind = op::negate, .arg = {a, -1, -1}}); return e; }
+template<typename F> struct function_without_new_values : F {};
+template<typename F> inline constexpr bool can_make_new_value = true;
+template<typename F> inline constexpr bool can_make_new_value<function_without_new_values<F>> = false;
+// For a function that only returns its arguments, constants or values from tables that no rule adds to.
+template<typename F> constexpr function_without_new_values<F> without_new_values(F) { return {}; }
 template<typename F, typename M> struct call_traits;
-template<typename F, typename R, typename S, typename... Ts> struct call_traits<F, R (F::*)(const S&, Ts...) const> { using result = R;
+template<typename F, typename C, typename R, typename S, typename... Ts> struct call_traits<F, R (C::*)(const S&, Ts...) const> { using result = R;
   static constexpr auto apply(const void* w, const u64* a) { return [&]<usize... I>(std::index_sequence<I...>) { return F{}(*static_cast<const S*>(w), Ts(a[I])...); }(std::index_sequence_for<Ts...>{}); }
   template<typename... As> static constexpr bool has_types = std::is_same_v<std::tuple<Ts...>, std::tuple<value_type_of<As>...>>;
-  static constexpr functions fn = [] { functions x; if constexpr (std::is_integral_v<R>) x.invoke = [](const void* w, const u64* a) { return u64(apply(w, a)); };
+  static constexpr functions fn = [] { functions x; x.is_predicate = std::is_same_v<R, bool>; x.can_make_new_value = !x.is_predicate && can_make_new_value<F>;
+    if constexpr (std::is_integral_v<R>) x.invoke = [](const void* w, const u64* a) { return u64(apply(w, a)); };
     else x.list = [](const void* w, const u64* a, u64* out) { int n = 0; auto l = apply(w, a); for (auto v : l) out[n++] = u64(v); return n; }; return x; }(); };
 template<typename F> struct cpp_function { constexpr cpp_function(F) {} using traits = call_traits<F, decltype(&F::operator())>;
   template<typename... As> constexpr auto operator()(const As&... a) const { static_assert(traits::template has_types<As...>, "argument of another type"); using R = traits::result;
@@ -63,6 +71,8 @@ template<auto M> inline constexpr functions table_fn = [] { using S = member_of<
 template<typename Tb> struct row_var : Tb::columns { const void* id = nullptr; const functions* fn = nullptr; };
 template<auto M, typename Tag = decltype([] {})> constexpr auto row_of() { using Tb = member_of<decltype(M)>::table; row_var<Tb> r; r.id = &tag_address<Tag>; r.fn = &table_fn<M>; auto& [...f] = static_cast<Tb::columns&>(r);
   [&]<usize... I>(std::index_sequence<I...>) { ((f...[I].id = r.id, f...[I].table = r.fn, f...[I].width = i8(sizeof...(I)), f...[I].fn = &field_fn<typename Tb::row, I>), ...); }(std::make_index_sequence<sizeof...(f)>{}); return r; }
+// For a column where the world's commit() writes an id, a new one for each combination of the other columns.
+template<typename T> constexpr typed<T> new_id() { typed<T> e; e.add(node{.kind = op::literal, .id = &tag_address<struct new_id_tag>}); return e; }
 template<typename T, typename Tag = decltype([] {})> constexpr value_var<T> each(const typed<list_of<T>>& e) { return {&tag_address<Tag>, e}; }
 template<typename T, typename Tag = decltype([] {})> constexpr variable_of<T> variable() { return {&tag_address<Tag>}; }
 constexpr bool is_row_read(op k) { return k == op::column || k == op::value; }
@@ -74,6 +84,7 @@ constexpr typed<bool> any(const auto& k, const typed<bool>& cond) { typed<bool> 
 struct row_source { const functions* fn = nullptr; const void* id = nullptr; i8 range = -1; };
 struct plan { std::array<i8, 4> order{-1, -1, -1, -1}, key{-1, -1, -1, -1}; std::array<i8, 12> level{}; };
 struct rule { tree t; std::array<row_source, 4> from{}; std::array<plan, 4> plans{}; i8 from_count = 0, conj_count = 0, width = 0; std::array<i8, 12> conj{}; std::array<i8, 8> set{}; const functions* target = nullptr;
+  std::source_location location; bool is_termination_assumed = false;
   struct bound_variable { const void* id = nullptr; node value_node; }; std::array<bound_variable, 8> vars{}; i8 var_count = 0;
   constexpr const node* value_node_of(const void* id) const { for (int k = 0; k < var_count; k++) if (vars[usize(k)].id == id) return &vars[usize(k)].value_node; return nullptr; }
   constexpr void bind_variables(int root) { each_conjunct(t, root, [&](int i) { node& x = t.n[usize(i)]; if (x.kind == op::equal) for (usize k : {0u, 1u}) { auto &v = t[x.arg[k]], &r = t[x.arg[1 - k]];
@@ -96,7 +107,7 @@ struct when_clause { rule r; consteval rule set(const auto&... as) const { rule 
       if (s) rule_error("set() assigns a column twice"); int first = x.t.count; s = i8(x.t.add(as.e) + 1); x.replace_variables(first); x.resolve(s - 1); num_set++; };
     ([&] { if constexpr (requires { as.size(); }) for (auto& y : as) assign(y); else assign(as); }(), ...); if (num_set != x.width) rule_error("set() leaves a column out");
     for (int s = 0; s < x.from_count; s++) if (x.from[usize(s)].fn) x.make_plan(s); x.fuse(); return x; } };
-struct from_clause { rule r; constexpr when_clause when(const typed<bool>& e) const { when_clause w{r}; rule& x = w.r; int root = x.t.add(static_cast<const tree&>(e)); x.bind_variables(root); x.replace_variables(0); for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); x.resolve(root);
+struct from_clause { rule r; constexpr when_clause when(const typed<bool>& e, std::source_location location = std::source_location::current()) const { when_clause w{r}; rule& x = w.r; x.location = location; int root = x.t.add(static_cast<const tree&>(e)); x.bind_variables(root); x.replace_variables(0); for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); x.resolve(root);
     each_conjunct(x.t, root, [&](int i) { if (x.t[i].kind == op::literal && x.t[i].literal) return; auto n = usize(x.conj_count++); if (n == x.conj.size()) rule_error("when() has too many conditions"); x.conj[n] = i8(i); }); return w; } };
 constexpr from_clause from(const auto&... vs) { static_assert(sizeof...(vs) <= 4, "from() takes four rows"); from_clause c; rule& x = c.r; (([&] { auto& s = x.from[usize(x.from_count++)]; s.id = vs.id; if constexpr (requires { vs.range; }) s.range = x.t.add(vs.range); else s.fn = vs.fn; }()), ...);
   for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); return c; }
@@ -188,7 +199,10 @@ template<const auto& Rules, usize R, usize L, usize K> constexpr void level_comp
       int n = c.fn->list(w, a.data(), v.data()); for (int i = 0; i < n; i++) { e.value[slot] = v[usize(i)]; level_compiled<Rules, R, L, K + 1>(w, e); } }
     else { std::pair<usize, usize> f; if constexpr (p.key[K] >= 0) f = s.fn->find(w, K == 0, eval_compiled<Rules, R, p.key[K]>(w, e)); else f = {0, s.fn->count(w, K == 0)};
       for (; f.first != f.second; ++f.first) { e.row[slot] = s.fn->row_at(w, K == 0, f.first); level_compiled<Rules, R, L, K + 1>(w, e); } } } }
-template<const auto& Rules, usize R> constexpr void run_compiled(void* w) { [&]<usize... L>(std::index_sequence<L...>) { ([&] { if constexpr (Rules[R].from[L].fn) if (Rules[R].from[L].fn->count(w, true)) { bindings e; level_compiled<Rules, R, L, 0>(w, e); } }(), ...); }(std::make_index_sequence<usize(Rules[R].from_count)>{}); }
+// For a rule that stops for a reason check_termination() can't see, such as a condition inside a C++ function.
+constexpr rule assume_termination(rule r) { r.is_termination_assumed = true; return r; }
+#include "termination.hpp"
+template<const auto& Rules, usize R> constexpr void run_compiled(void* w) { static_assert(sizeof(terminating_rules<Rules>)); [&]<usize... L>(std::index_sequence<L...>) { ([&] { if constexpr (Rules[R].from[L].fn) if (Rules[R].from[L].fn->count(w, true)) { bindings e; level_compiled<Rules, R, L, 0>(w, e); } }(), ...); }(std::make_index_sequence<usize(Rules[R].from_count)>{}); }
 template<typename Row> struct rows_view { const Row *b, *e; constexpr auto begin() const { return b; } constexpr auto end() const { return e; } constexpr rows_view with_first(u64 v) const { auto [f, l] = find_first(b, usize(e - b), v); return {b + f, b + l}; } };
 template<typename Tb> constexpr auto view(const Tb& t, bool latest) { auto* p = (latest ? t.latest : t.rows).get(); return rows_view<typename Tb::row>{p, p + (latest ? t.latest_count : t.count)}; }
 template<auto... Ms> constexpr void run_loops(auto& w, auto body) { static_assert(std::is_empty_v<decltype(body)>, "a rule body can't capture");

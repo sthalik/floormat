@@ -3,6 +3,7 @@
 #include <compare>
 #include <cstdint>
 #include <cstdio>
+#include <source_location>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -17,6 +18,7 @@ void rule_error(const char* message) { std::puts(message); __builtin_trap(); }
 namespace typed_form {
 #include "typed-expressions.hpp"
 #define RULES auto rules = std::tuple{
+constexpr auto without_new_values(auto f) { return f; }
 #include "random-rules.inl"
 #undef RULES
 void rule_error(const char* message) { std::puts(message); __builtin_trap(); }

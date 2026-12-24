@@ -103,9 +103,9 @@ struct game
     }
 };
 constexpr cpp_function next_position = [](const game&, u64 position) -> u64 { return position + 1; };
-constexpr cpp_function if_else = [](const game&, bool is_first, u64 x, u64 y) -> u64 { return is_first ? x : y; };
+constexpr cpp_function if_else = without_new_values([](const game&, bool is_first, u64 x, u64 y) -> u64 { return is_first ? x : y; });
 constexpr cpp_function is_same_or_unbound = [](const game&, u64 x, u64 y) { return x == y || x == unbound || y == unbound; };
-constexpr cpp_function bound_value = [](const game&, u64 x, u64 y) -> u64 { return x != unbound ? x : y; };
+constexpr cpp_function bound_value = without_new_values([](const game&, u64 x, u64 y) -> u64 { return x != unbound ? x : y; });
 
 constexpr auto r = row_of<&game::production_rows>();
 constexpr auto b = row_of<&game::bodies>();

@@ -11,7 +11,7 @@ struct social
 };
 struct critter_list { std::array<u64, 3> v; constexpr auto begin() const { return v.begin(); } constexpr auto end() const { return v.end(); } };
 constexpr cpp_function can_tell = [](const social& w, u64 a, u64 b, u64 s) { return w.can_tell(a, b, s); };
-constexpr cpp_function critters_near = [](const social&, u64 a) { return critter_list{{a % 12 + 1, (a + 4) % 12 + 1, (a + 7) % 12 + 1}}; };
+constexpr cpp_function critters_near = without_new_values([](const social&, u64 a) { return critter_list{{a % 12 + 1, (a + 4) % 12 + 1, (a + 7) % 12 + 1}}; });
 constexpr auto c = row_of<&social::claims>();
 constexpr auto k = row_of<&social::claims>();
 constexpr auto n = row_of<&social::claims>();

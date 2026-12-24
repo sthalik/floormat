@@ -144,7 +144,7 @@ struct social
 };
 
 constexpr cpp_function one_more = [](const social&, u32 n) -> u32 { return n + 1; };
-constexpr cpp_function larger_of = [](const social&, u32 a, u32 b) -> u32 { return a > b ? a : b; };
+constexpr cpp_function larger_of = without_new_values([](const social&, u32 a, u32 b) -> u32 { return a > b ? a : b; });
 constexpr cpp_function is_less = [](const social&, u32 a, u32 b) -> bool { return a < b; };
 constexpr cpp_function teller_of = [](const social& w, u32 claim) -> u64 { return w.origins[w.origins[claim].tellers_claim].who; };
 constexpr cpp_function has_passed_through = [](const social& w, u32 claim, u64 person) -> bool {
@@ -178,18 +178,19 @@ consteval rule tell(const typed<bool>& when)
 {
     return from(c, a).when(a.who == c.who && when)
         .set(told.who = a.other, told.event = c.event, told.suspect = c.suspect, told.num_tellers = one_more(c.num_tellers),
-             told.tellers_claim = c.row_id, told.identity = 0u, told.row_id = 0u);
+             told.tellers_claim = c.row_id, told.identity = 0u, told.row_id = new_id<u32>());
 }
 constexpr auto is_told_already = any(k, k.who == a.other && k.event == c.event && k.suspect == c.suspect);
 constexpr auto is_told_already_by_teller = any(k, k.who == a.other && k.event == c.event && k.suspect == c.suspect && teller_of(k.row_id) == c.who);
 
 constexpr rule tell_first[] = { tell(!is_told_already) };
 constexpr rule tell_first_twice_removed[] = { tell(!is_told_already && is_less(c.num_tellers, 2u)) };
-constexpr rule tell_once_per_teller[] = { tell(!has_passed_through(c.row_id, a.other) && !is_told_already_by_teller) };
-constexpr rule tell_along_every_path[] = { tell(!has_passed_through(c.row_id, a.other)) };
+// These stop because has_passed_through() keeps every chain of tellers shorter than the number of people.
+constexpr rule tell_once_per_teller[] = { assume_termination(tell(!has_passed_through(c.row_id, a.other) && !is_told_already_by_teller)) };
+constexpr rule tell_along_every_path[] = { assume_termination(tell(!has_passed_through(c.row_id, a.other))) };
 
 constexpr rule need_two_eyewitnesses[] = {
-    tell(!has_passed_through(c.row_id, a.other) && !is_told_already_by_teller),
+    tell_once_per_teller[0],
     from(c, d).when(d.who == c.who && d.event == c.event && d.suspect == c.suspect && eyewitness_behind(c.row_id) != eyewitness_behind(d.row_id))
         .set(sure.who = c.who, sure.event = c.event, sure.suspect = c.suspect),
 };
@@ -198,19 +199,20 @@ consteval rule identify(const typed<u32>& num_tellers)
 {
     return from(c, i).when(i.who == c.who && i.unknown == c.suspect)
         .set(told.who = c.who, told.event = c.event, told.suspect = i.person, told.num_tellers = num_tellers,
-             told.tellers_claim = c.tellers_claim, told.identity = i.row_id, told.row_id = 0u);
+             told.tellers_claim = c.tellers_claim, told.identity = i.row_id, told.row_id = new_id<u32>());
 }
 consteval rule conclude(const typed<bool>& when)
 {
     return from(c, d, b).when(d.who == c.who && d.event == c.event && is_less(c.row_id, d.row_id) && when)
         .set(learned.who = c.who, learned.unknown = unknown_in(b), learned.person = person_in(b),
              learned.num_tellers = larger_of(c.num_tellers, d.num_tellers),
-             learned.first_claim = c.row_id, learned.second_claim = d.row_id, learned.row_id = 0u);
+             learned.first_claim = c.row_id, learned.second_claim = d.row_id, learned.row_id = new_id<u32>());
 }
 constexpr rule identify_from_identity_alone[] = { identify(lift(i.num_tellers)) };
 constexpr rule identify_from_both[] = { identify(larger_of(c.num_tellers, i.num_tellers)) };
 constexpr rule compare_statements[] = {
-    conclude(!any(j, j.who == c.who && j.unknown == unknown_in(b) && j.person == person_in(b))),
+    // This stops because bindings_between() only finds people who are already in a claim.
+    assume_termination(conclude(!any(j, j.who == c.who && j.unknown == unknown_in(b) && j.person == person_in(b)))),
     identify(larger_of(c.num_tellers, i.num_tellers)),
 };
 constexpr rule compare_statements_unchecked[] = {
@@ -226,7 +228,12 @@ template<const auto& Rules> constexpr int run_until_no_new_rows(social& w, bool 
         if (!w.has_new_rows())
             return num_runs;
         [&]<usize... R>(std::index_sequence<R...>) {
-            ((is_compiled ? run_compiled<Rules, R>(&w) : run(&w, Rules[R])), ...);
+            if (!is_compiled)
+                (run(&w, Rules[R]), ...);
+            else if constexpr (check_termination(Rules).is_proven())
+                (run_compiled<Rules, R>(&w), ...);
+            else
+                rule_error("these rules may never stop");
         }(std::make_index_sequence<std::size(Rules)>{});
         w.commit();
     }
@@ -358,4 +365,4 @@ constexpr bool stops_without_check()
 }
 static_assert(concludes_from_two_statements(false) && concludes_from_two_statements(true));
 static_assert(concludes_nothing_from_other_tellers(false) && concludes_nothing_from_other_tellers(true));
-static_assert(!stops_without_check());
+static_assert(!stops_without_check() && !check_termination(compare_statements_unchecked).is_proven());
