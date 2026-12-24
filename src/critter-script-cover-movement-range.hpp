@@ -25,10 +25,11 @@ class movement_range
         bool operator==(const cache_key&) const;
     };
 
-    // Returns the first of the (2n + 1)² cells around the cell of from that dist and passable then hold.
+    // Returns the first of the (2n + 1)² cells around the cell of from that dist then holds.
     // A negative max_dist marks reached cells with 0 in dist without computing distances.
     Vector2i compute_reachable_cells(world& w, Grid::Pass::Pool& pool, Grid::Object::Pool* objects, point from,
-                                     std::array<object_id, 2> excluded_blocker_ids, int n, int max_dist);
+                                     std::array<object_id, 2> excluded_blocker_ids, int n, int max_dist,
+                                     ArrayView<u16> dist);
     // Critters don't count as blockers when excluded_blocker_ids is empty.
     ArrayView<const point> reachable_lattice_points_impl(world& w, Grid::GridRegistry& pools, point from,
                                                          Optional<std::array<object_id, 2>> excluded_blocker_ids,
@@ -36,13 +37,9 @@ class movement_range
                                                          u32 max_walk_dist);
 
     // The points the last call returned, for _key's arguments, while world::max_pass_gen(), or max_collider_gen()
-    // when critters block, over the chunks it read returns _key->collider_gen. The others are scratch arrays.
+    // when critters block, over the chunks it read returns _key->collider_gen.
     Array<point> cached_points;
-    Array<u16> dist;
-    Array<u8> passable;
-    Array<u64> heap;
     Array<bool> entry_blocked;
-    Array<u8> cell_labels; // 1 for a reached cell, else 0. trace_borders() sets cells on a border to 2 or 3.
     Optional<cache_key> _key;
 
 public:
