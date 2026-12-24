@@ -211,6 +211,7 @@ if(MSVC)
         -wd4324  # warning C4324: 'x': structure was padded due to alignment specifier
     )
     add_link_options(-DYNAMICBASE -NXCOMPAT)
+    add_link_options("$<$<NOT:$<CONFIG:Debug>>:-PDBALTPATH:%_PDB%>")
     if(CMAKE_SIZEOF_VOID_P GREATER 4)
         add_link_options(-HIGHENTROPYVA)
     else()
@@ -259,6 +260,18 @@ add_definitions(
 )
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-fast-math.cmake")
+
+# GCC uses the last entry that matches, so the longer prefixes come last.
+set(fm_path_options
+    "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/="
+    "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/./="
+    "-fmacro-prefix-map=${CMAKE_BINARY_DIR}/=build/")
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang$")
+    # -fmacro-prefix-map implies -ffile-reproducible, which writes __FILE__ with backslashes.
+    list(APPEND fm_path_options -fno-file-reproducible)
+endif()
+add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<CONFIG:Debug>>>:${fm_path_options}>")
+unset(fm_path_options)
 
 add_subdirectory(external)
 
@@ -440,6 +453,43 @@ fm_install_assets()
 fm_install_data_files("${CMAKE_CURRENT_SOURCE_DIR}/doc/saves" save "*.dat" PATTERN "quicksave.dat" EXCLUDE)
 
 fm_run_hook(fm-userconfig-post)
+
+if(MSVC)
+    # CMake passes clang-cl paths with backslashes, and a prefix map replaces only the part it matches.
+    # With an entry for its whole directory, __FILE__ has forward slashes only.
+    function(fm_map_directories dir)
+        get_property(subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+        foreach(subdir IN LISTS subdirs)
+            fm_map_directories("${subdir}")
+        endforeach()
+
+        string(REGEX REPLACE "([][+.*?()^$|\\])" "\\\\\\1" regex "${CMAKE_SOURCE_DIR}")
+        set(regex "^${regex}/(.*[^./])$")
+        set(includes "$<LIST:FILTER,$<TARGET_PROPERTY:INCLUDE_DIRECTORIES>,INCLUDE,${regex}>")
+        get_property(targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(target IN LISTS targets)
+            get_property(type TARGET "${target}" PROPERTY TYPE)
+            if(type MATCHES "^(INTERFACE_LIBRARY|UTILITY)$")
+                continue()
+            endif()
+            get_property(sources TARGET "${target}" PROPERTY SOURCES)
+            string(GENEX_STRIP "${sources}" sources)
+            set(dirs "")
+            foreach(source IN LISTS sources)
+                cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${dir}" NORMALIZE)
+                cmake_path(GET source PARENT_PATH source)
+                list(APPEND dirs "${source}")
+            endforeach()
+            list(REMOVE_DUPLICATES dirs)
+            list(FILTER dirs INCLUDE REGEX "${regex}")
+            list(TRANSFORM dirs REPLACE "${regex}" "-fmacro-prefix-map=\\0/=\\1/")
+            list(APPEND dirs "$<LIST:TRANSFORM,${includes},REPLACE,${regex},-fmacro-prefix-map=\\0/=\\1/>")
+            target_compile_options("${target}" PRIVATE
+                "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<CONFIG:Debug>>>:${dirs}>")
+        endforeach()
+    endfunction()
+    fm_map_directories("${CMAKE_SOURCE_DIR}")
+endif()
 
 add_test(floormat-testsuite "${CMAKE_INSTALL_PREFIX}/bin/floormat-test")
 
