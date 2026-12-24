@@ -1042,6 +1042,7 @@ Containers::Optional<Containers::Array<Containers::String>> list(const Container
     /* readdir() should fail only if the directory pointer is invalid, which
        we already checked above -- so the error handling is done oly for stat()
        below */
+    // XXX BUG: a readdir() error looks like the end of the directory, so a partial list is returned. - Claude
     while((entry = readdir(directory)) != nullptr) {
         if((flags >= ListFlag::SkipDirectories) && entry->d_type == DT_DIR)
             continue;
@@ -1184,6 +1185,8 @@ Containers::Optional<std::size_t> size(std::FILE* const f) {
     /** @todo implementation for non-seekable platforms elsewhere? */
     #endif
 
+    // XXX BUG: a file that reports size 0 but has content, like /proc/self/cmdline, reads as empty. - Claude
+    // XXX BUG: 32-bit builds truncate sizes of 4 GB and more, so read() returns part of the file. - Claude
     std::fseek(f, 0, SEEK_END);
     #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
     const std::size_t size =
@@ -1580,6 +1583,7 @@ bool copy(const Containers::StringView from, const Containers::StringView to) {
     }
     #endif
 
+    // XXX BUG: if both paths name the same file, opening it for writing empties it. - Claude
     #ifndef CORRADE_TARGET_WINDOWS
     std::FILE* const out = std::fopen(Containers::String::nullTerminatedView(to).data(), "wb");
     #else
@@ -1657,6 +1661,7 @@ void MapDeleter::operator()(const char* const data, const std::size_t size) {
     #ifdef CORRADE_TARGET_UNIX
     if(data && munmap(const_cast<char*>(data), size) == -1)
         Error{} << "Path: can't unmap memory-mapped file";
+    // XXX BUG: 0 is a valid descriptor, so a file opened while stdin is closed is never closed. - Claude
     if(_fd)
         close(_fd);
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
@@ -1682,6 +1687,7 @@ Containers::Optional<Containers::Array<char, MapDeleter>> map(const Containers::
     }
 
     /* Get file size */
+    // XXX BUG: if lseek() fails here or in mapRead(), mmap() gets SIZE_MAX and reports the wrong error. - Claude
     const off_t currentPos = lseek(fd, 0, SEEK_CUR);
     const std::size_t size = std::size_t(lseek(fd, 0, SEEK_END));
     lseek(fd, currentPos, SEEK_SET);
