@@ -24,6 +24,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -629,14 +630,38 @@ void test_system_directories()
         fm_assert(Path::homeDirectory() == "/home/hýždě"_s);
 #ifndef __APPLE__
         fm_assert(Path::configurationDirectory("Floormat"_s) == "/home/hýždě/.config/floormat"_s);
+        for (const char* const value : { "", "config" })
+        {
+            const EnvironmentVariable ignored_config{"XDG_CONFIG_HOME", value};
+            fm_assert(Path::configurationDirectory("Floormat"_s) == "/home/hýždě/.config/floormat"_s);
+        }
         const EnvironmentVariable other_config{"XDG_CONFIG_HOME", "/config"};
         fm_assert(Path::configurationDirectory("Floormat"_s) == "/config/floormat"_s);
 #endif
     }
+
+    // A container may run under a user without an entry in the password database.
+    const passwd* const user = ::getpwuid(::getuid());
+    const String user_home{user ? user->pw_dir : ""};
+    for (const char* const no_home : { (const char*)nullptr, "", "home" })
     {
-        const EnvironmentVariable home{"HOME", nullptr}, config{"XDG_CONFIG_HOME", nullptr};
-        check_fails([] { return Path::homeDirectory(); }, "Path::homeDirectory(): $HOME not available\n"_s);
-        check_fails([] { return Path::configurationDirectory("Floormat"_s); }, "Path::configurationDirectory(): "_s);
+        const EnvironmentVariable home{"HOME", no_home}, config{"XDG_CONFIG_HOME", nullptr};
+        if (user_home.hasPrefix('/'))
+        {
+#ifdef __APPLE__
+            const String expected = Path::join({user_home, "Library/Application Support"_s, "Floormat"_s});
+#else
+            const String expected = Path::join({user_home, ".config"_s, "floormat"_s});
+#endif
+            fm_assert(Path::homeDirectory() == user_home);
+            fm_assert(Path::configurationDirectory("Floormat"_s) == expected);
+        }
+        else
+        {
+            check_fails([] { return Path::homeDirectory(); }, "Path::homeDirectory(): neither $HOME nor "_s);
+            check_fails([] { return Path::configurationDirectory("Floormat"_s); },
+                        "Path::configurationDirectory(): neither $"_s);
+        }
     }
 #endif
 
