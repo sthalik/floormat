@@ -1,5 +1,6 @@
 #include "scenery.hpp"
 #include "scenery-proto.hpp"
+#include "object-ref.hpp"
 #include "tile-constants.hpp"
 #include "anim-atlas.hpp"
 #include "rotation.inl"
@@ -79,19 +80,19 @@ generic_scenery::generic_scenery(object_id id, class chunk& c, const generic_sce
 
 // ---------- door_scenery ----------
 
-void door_scenery::update(const bptr<object>&, usize&, const Ns& dt)
+void update_door(door_ref door, const Ns& dt)
 {
-    if (!active)
+    if (!door.is_active())
         return;
 
-    auto& anim = *atlas;
+    auto& anim = *door.atlas();
     const auto nframes = (int)anim.info().nframes;
-    const auto n = (int)alloc_frame_time(dt, delta, atlas->frame_duration(), 1);
+    const auto n = (int)object::alloc_frame_time(dt, door.delta(), anim.frame_duration(), 1);
     if (n == 0)
         return;
-    const i8 dir = closing ? 1 : -1;
-    const int fr = frame + dir*n;
-    active = fr > 0 && fr < nframes-1;
+    const i8 dir = door.is_closing() ? 1 : -1;
+    const int fr = door.frame() + dir*n;
+    door.set_active(fr > 0 && fr < nframes-1);
     pass_mode p;
     if (fr <= 0)
         p = pass_mode::pass;
@@ -99,42 +100,46 @@ void door_scenery::update(const bptr<object>&, usize&, const Ns& dt)
         p = pass_mode::blocked;
     else
         p = pass_mode::see_through;
-    set_bbox(offset, bbox_offset, bbox_size, p);
+    door.set_bbox(door.offset(), door.bbox_offset(), door.bbox_size(), p);
     const auto new_frame = (u16)Math::clamp(fr, 0, nframes-1);
     //Debug{} << "frame" << new_frame << nframes-1;
-    frame = new_frame;
-    if (!active)
+    door.frame() = new_frame;
+    if (!door.is_active())
     {
-        closing = false;
-        delta = 0;
+        door.set_closing(false);
+        door.delta() = 0;
     }
     //if ((p == pass_mode::pass) != (old_pass == pass_mode::pass)) Debug{} << "update: need reposition" << (frame == 0 ? "-1" : "1");
 }
 
-i32 door_scenery::depth_offset() const
+i32 door_depth_offset(const_door_ref door)
 {
     constexpr Vector2i off_closed{0, 0}, off_opened{tile_size_xy+1, 0}, off_swing{0, 0};
-    const auto swing_frame = atlas->info().action_frame;
-    const auto vecʹ =
-        frame == atlas->info().nframes-1 ? off_closed : frame >= swing_frame ? off_swing : off_opened;
-    const auto vec = rotate_point(vecʹ, rotation::W, r);
+    const auto& info = door.atlas()->info();
+    const auto swing_frame = info.action_frame;
+    const auto frame = door.frame();
+    const auto vecʹ = frame == info.nframes-1 ? off_closed : frame >= swing_frame ? off_swing : off_opened;
+    const auto vec = rotate_point(vecʹ, rotation::W, door.r());
     return vec.sum();
 }
 
-bool door_scenery::can_activate(usize) const { return interactive; }
-
-bool door_scenery::activate(usize)
+bool activate_door(door_ref door)
 {
-    if (active)
+    if (door.is_active())
         return false;
-    const auto nframes = (int)atlas->info().nframes;
-    fm_assert(frame == 0 || frame == nframes-1);
-    closing = frame == 0;
+    const auto nframes = (int)door.atlas()->info().nframes;
+    fm_assert(door.frame() == 0 || door.frame() == nframes-1);
+    door.set_closing(door.frame() == 0);
     // The missing-atlas stand-in has 1 frame.
-    frame = (u16)Math::clamp(frame + (closing ? 1 : -1), 0, nframes-1);
-    active = true;
+    door.frame() = (u16)Math::clamp(door.frame() + (door.is_closing() ? 1 : -1), 0, nframes-1);
+    door.set_active(true);
     return true;
 }
+
+void door_scenery::update(const bptr<object>&, usize&, const Ns& dt) { update_door(door_ref{*this}, dt); }
+i32 door_scenery::depth_offset() const { return door_depth_offset(const_door_ref{*this}); }
+bool door_scenery::can_activate(usize) const { return const_door_ref{*this}.is_interactive(); }
+bool door_scenery::activate(usize) { return activate_door(door_ref{*this}); }
 
 door_scenery::operator scenery_proto() const
 {

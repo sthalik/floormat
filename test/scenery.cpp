@@ -3,6 +3,7 @@
 #include "compat/borrowed-ptr.hpp"
 #include "compat/nanosecond.hpp"
 #include "src/scenery-proto.hpp"
+#include "src/object-ref.hpp"
 #include "src/scenery.hpp"
 #include "src/world.hpp"
 #include "serialize/scenery.hpp"
@@ -62,17 +63,16 @@ void test_scenery_door_fps_zero()
     auto proto = loader.scenery("door1");
     proto.atlas = loader.anim_atlas("test-8x8", loader.ANIM_PATH);
     proto.frame = 0;
-    const auto eʹ = w.make_scenery(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
-    fm_assert(eʹ->scenery_type() == scenery_type::door);
-    auto& e = static_cast<door_scenery&>(*eʹ);
-    e.active = true;
-    auto index = e.index();
-    e.update(eʹ, index, Second);
-    fm_assert(e.frame == 0 && e.active);
+    const auto doorʹ = w.make_scenery(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
+    fm_assert(doorʹ->scenery_type() == scenery_type::door);
+    const door_ref door{static_cast<door_scenery&>(*doorʹ)};
+    door.set_active(true);
+    update_door(door, Second);
+    fm_assert(door.frame() == 0 && door.is_active());
 
-    e.active = false;
-    fm_assert(e.activate(index));
-    fm_assert(e.frame == 0 && e.active);
+    door.set_active(false);
+    fm_assert(activate_door(door));
+    fm_assert(door.frame() == 0 && door.is_active());
 }
 
 void test_scenery_door_placeholder()
@@ -82,19 +82,18 @@ void test_scenery_door_placeholder()
     proto.atlas = loader.make_placeholder_anim_atlas(loader.INVALID, {.fps = 30, .nframes = 2});
     proto.frame = 1;
     proto.pass = pass_mode::blocked;
-    const auto eʹ = w.make_scenery(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
-    fm_assert(eʹ->scenery_type() == scenery_type::door);
-    auto& e = static_cast<door_scenery&>(*eʹ);
-    fm_assert(e.is_dynamic());
-    auto index = e.index();
+    const auto doorʹ = w.make_scenery(w.make_id(), {{0, 0, 0}, {8, 8}}, move(proto));
+    fm_assert(doorʹ->scenery_type() == scenery_type::door);
+    const door_ref door{static_cast<door_scenery&>(*doorʹ)};
+    fm_assert(doorʹ->is_dynamic());
 
-    fm_assert(e.activate(index));
-    e.update(eʹ, index, Second);
-    fm_assert(e.frame == 0 && e.pass == pass_mode::pass && !e.active);
+    fm_assert(activate_door(door));
+    update_door(door, Second);
+    fm_assert(door.frame() == 0 && door.pass() == pass_mode::pass && !door.is_active());
 
-    fm_assert(e.activate(index));
-    e.update(eʹ, index, Second);
-    fm_assert(e.frame == 1 && e.pass == pass_mode::blocked && !e.active);
+    fm_assert(activate_door(door));
+    update_door(door, Second);
+    fm_assert(door.frame() == 1 && door.pass() == pass_mode::blocked && !door.is_active());
 }
 
 } // namespace

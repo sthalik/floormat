@@ -57,6 +57,15 @@ private:
     door_scenery(object_id id, class chunk& c, const door_scenery_proto& p, const scenery_proto& p0);
 };
 
+template<typename C> class object_ref;
+using door_ref = object_ref<door_scenery>;
+using const_door_ref = object_ref<const door_scenery>;
+
+void update_door(door_ref door, const Ns& dt);
+i32 door_depth_offset(const_door_ref door);
+// Returns false if the door is already moving.
+bool activate_door(door_ref door);
+
 template<> struct object_type_<scenery> : std::integral_constant<object_type, object_type::scenery> {};
 template<> struct object_type_<generic_scenery> : std::integral_constant<object_type, object_type::scenery> {};
 template<> struct object_type_<door_scenery> : std::integral_constant<object_type, object_type::scenery> {};

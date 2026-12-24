@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "compat/borrowed-ptr.inl"
 #include "src/object-components.hpp"
+#include "src/object-ref.hpp"
 #include "src/component-table.inl"
 #include "src/critter-script.hpp"
 #include "src/world.hpp"
@@ -264,6 +265,37 @@ void test_archetypes()
     }
 }
 
+void test_door_ref()
+{
+    static_assert(sizeof(door_ref) == sizeof(void*));
+    static_assert(std::is_same_v<decltype(std::declval<door_ref>().frame()), u16&>);
+    static_assert(std::is_same_v<decltype(std::declval<const_door_ref>().frame()), const u16&>);
+
+    auto w = world();
+    const auto doorʹ = w.make_scenery(w.make_id(), {{}, {4, 4}}, scenery_proto(loader.scenery("door1")));
+    auto& e = static_cast<door_scenery&>(*doorʹ);
+    const door_ref door{e};
+    const const_door_ref const_door{e};
+
+    fm_assert(&door.coord() == &e.coord && &door.offset() == &e.offset && &door.z_offset() == &e.z_offset);
+    fm_assert(&door.bbox_offset() == &e.bbox_offset && &door.bbox_size() == &e.bbox_size && &door.pass() == &e.pass);
+    fm_assert(&door.atlas() == &e.atlas && &door.r() == &e.r);
+    fm_assert(&door.frame() == &e.frame && &door.delta() == &e.delta);
+
+    for (auto flags = 0u; flags < 1u << 4; flags++)
+    {
+        const bool is_ephemeral = flags & 1, is_active = flags & 2, is_interactive = flags & 4, is_closing = flags & 8;
+        door.set_ephemeral(is_ephemeral);
+        door.set_active(is_active);
+        door.set_interactive(is_interactive);
+        door.set_closing(is_closing);
+        fm_assert(e.ephemeral == is_ephemeral && e.active == is_active);
+        fm_assert(e.interactive == is_interactive && e.closing == is_closing);
+        fm_assert(const_door.is_ephemeral() == is_ephemeral && const_door.is_active() == is_active);
+        fm_assert(const_door.is_interactive() == is_interactive && const_door.is_closing() == is_closing);
+    }
+}
+
 struct call_counts
 {
     u32 num_inits = 0, num_destroys = 0, num_deletes = 0;
@@ -349,6 +381,7 @@ void test_moved_scripts()
 void test_object_components()
 {
     test_archetypes();
+    test_door_ref();
     test_moved_scripts();
 }
 
