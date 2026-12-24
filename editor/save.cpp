@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "imgui-raii.hpp"
 #include "floormat/main.hpp"
+#include "floormat/settings.hpp"
 #include "src/world.hpp"
 #include "loader/loader.hpp"
 #include "compat/debug.hpp"
@@ -22,14 +23,11 @@ namespace {
 constexpr auto stock_save_dir = "save"_s, driver_save_dir = "driver-saves"_s;
 constexpr auto quicksave_file = "quicksave.dat"_s, quicksave_tmp = "quicksave.tmp"_s;
 
-// Returns an empty string when the home directory can't be found.
-StringView user_save_directory()
+// Returns an empty string when `user_data_dir` is empty.
+String user_save_directory(StringView user_data_dir)
 {
-    static const String dir = [] {
-        const auto home = Path::homeDirectory();
-        return home ? Path::join(*home, ".floormat/save"_s) : String{};
-    }();
-    return dir;
+    // Path::join would return "save", the stock saves' directory.
+    return user_data_dir ? Path::join(user_data_dir, "save"_s) : String{};
 }
 
 bool ensure_directory(StringView dir)
@@ -47,7 +45,7 @@ bool ensure_directory(StringView dir)
 
 void app::do_quicksave()
 {
-    const auto dir = user_save_directory();
+    const auto dir = user_save_directory(M->settings().user_data_dir);
     if (!ensure_directory(dir))
         return;
     const auto file = Path::join(dir, quicksave_file), tmp = Path::join(dir, quicksave_tmp);
@@ -63,7 +61,7 @@ void app::do_quicksave()
 
 void app::do_quickload()
 {
-    const auto file = Path::join(user_save_directory(), quicksave_file);
+    const auto file = Path::join(user_save_directory(M->settings().user_data_dir), quicksave_file);
     if (!Path::exists(file))
         fm_warn("no quicksave");
     else
@@ -86,9 +84,10 @@ void app::load_world_file(StringView path)
     std::fputs("done\n", stderr); std::fflush(stderr);
 }
 
-String app::resolve_load_game_path(StringView name)
+String app::resolve_load_game_path(StringView name, StringView user_data_dir)
 {
-    for (const auto dir : { user_save_directory(), stock_save_dir, loader.startup_directory() })
+    const auto user_save_dir = user_save_directory(user_data_dir);
+    for (const auto dir : { StringView{user_save_dir}, stock_save_dir, loader.startup_directory() })
     {
         // Path::join returns an absolute `name` unchanged.
         auto path = Path::join(dir, name);
@@ -131,7 +130,8 @@ void app::draw_load_pane(float main_menu_height)
     if (auto _ = begin_window("Load save file"_s, &is_open))
     {
         using LF = Path::ListFlag;
-        for (const auto dir : { user_save_directory(), stock_save_dir, driver_save_dir })
+        const auto user_save_dir = user_save_directory(M->settings().user_data_dir);
+        for (const auto dir : { StringView{user_save_dir}, stock_save_dir, driver_save_dir })
         {
             const auto _ = push_id(dir);
             if (!Path::exists(dir))
