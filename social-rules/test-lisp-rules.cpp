@@ -253,6 +253,7 @@ constexpr cpp_function only_suspect = [](const social& w, u64 who, u32 event) ->
 constexpr auto guess_names = floormat::lisp::make_names<&social::claims, &social::guesses, &social::doubted, &nobody,
                                                         &is_unknown, &only_suspect>();
 constexpr auto combine_claims_text = read_literal(R"(
+    ; only an example. It combines any two claims about an event that can name the same people, related or not.
     (<- (guesses $who $event $suspect $tellers)
         (claims $who $event $suspect $tellers)
         (claims $who $event $other $others)
