@@ -480,6 +480,21 @@ template<thread_model ThreadModel> void destroy_pool(pool<ThreadModel>* pool) no
 // Objects and arrays above Tunables.max_array_extent_bytes are large.
 [[nodiscard]] void* allocate_large_buffer(usize bytes, usize alignment) noexcept;
 void deallocate_large_buffer(void* p, usize bytes) noexcept;
+#ifndef FM_NO_DEBUG3
+struct allocated_buffer
+{
+    // The buffer's pool, or its memory_resource when it has none.
+    void* owner;
+    // Both are 0 for a buffer of a slab, since any arguments selecting its pool may free it.
+    u64 bytes : 58, alignment_shift : 6;
+};
+
+// Aborts when a buffer is already allocated at p.
+void add_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept;
+// Both abort unless this very buffer is allocated at p.
+void remove_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept;
+void check_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept;
+#endif
 
 #ifndef FM_NO_DEBUG3
 // Sets calling_thread_id to the calling thread's id while it lives, and aborts when another thread's check set it.
@@ -511,12 +526,14 @@ u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcep
 namespace floormat::slab {
 
 template<typename T, typename Resource> class std_allocator;
+template<typename T, typename Resource> class allocator;
 
 // TODO: convert between a buffer's address and its u32 index, so callers can store 4-byte references.
 template<typename Tag, tunables Tunables = tunables{}>
 class memory_resource final
 {
     template<typename T, typename Resource> friend class std_allocator;
+    template<typename T, typename Resource> friend class allocator;
 
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
@@ -551,7 +568,8 @@ class memory_resource final
     static void give_back_empty_slabs_of_pools(void* resource) noexcept;
     // Stored in arena::give_back_empty_slabs_of_all_pools.
     static void give_back_empty_slabs_of_all_pools(void* resource, bool should_wait_for_held_locks) noexcept;
-    [[nodiscard]] void* allocate_without_slabs(usize bytes, usize alignment) noexcept;
+    // The pool is null for a buffer that belongs to none.
+    [[nodiscard]] void* allocate_without_slabs(pool_type* pool, usize bytes, usize alignment) noexcept;
     template<usize Align> [[fm_noinline]] [[nodiscard]] void* allocate_array_fastpath(usize bytes) noexcept;
     template<usize Align> [[fm_noinline]] void deallocate_array_fastpath(void* p, usize bytes) noexcept;
     template<usize Align> [[fm_noinline]] [[nodiscard]] void* allocate_array_slowpath(usize bytes) noexcept;
@@ -560,7 +578,7 @@ class memory_resource final
     // A nonzero BufferBytes must be the pool's buffer_bytes.
     template<u32 NumWords, u32 BufferBytes = 0> static constexpr auto allocate_array_buffer_function();
     template<u32 NumWords, u32 BufferBytes = 0> static constexpr auto deallocate_array_buffer_function();
-    void deallocate_without_slabs(void* p, usize bytes, usize alignment) noexcept;
+    void deallocate_without_slabs(pool_type* pool, void* p, usize bytes, usize alignment) noexcept;
     // Returns the calling thread's bin for pool, or nullptr when it has none.
     [[fm_always_inline]] static detail::thread_cache_bin* find_thread_cache_bin(pool_type& pool) noexcept;
     [[fm_always_inline]] static char* allocate_buffer_with_thread_cache(pool_type& pool, usize bytes) noexcept;
@@ -570,6 +588,20 @@ class memory_resource final
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;
+#ifndef FM_NO_DEBUG3
+    detail::allocated_buffer allocated_buffer_with(pool_type* pool, usize bytes, usize alignment) noexcept;
+    template<usize Align> pool_type* find_array_pool(usize bytes) const noexcept;
+#endif
+    // Only Debug records the allocated buffers. The last three abort unless the buffer at p is allocated and
+    // the other arguments match its allocation. A null pool means the buffer has none.
+    [[fm_always_inline]] void mark_buffer_allocated(const void* p, pool_type* pool, usize bytes,
+                                                    usize alignment) noexcept;
+    template<usize Align> [[fm_always_inline]] void mark_array_allocated(const void* p, usize bytes) noexcept;
+    [[fm_always_inline]] void mark_buffer_freed(const void* p, pool_type* pool, usize bytes,
+                                                usize alignment) noexcept;
+    template<usize Align> [[fm_always_inline]] void mark_array_freed(const void* p, usize bytes) noexcept;
+    template<usize Size, usize Align, typename T>
+    [[fm_always_inline]] void check_object_allocated(const void* p) noexcept;
 
     detail::arena _arena{Tunables};
     // A pool_type* per size_class_index(), then one per pool_per_type_index value, or null_pool_pointers
