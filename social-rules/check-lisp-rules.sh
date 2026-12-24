@@ -55,6 +55,23 @@ converters)
         "$out/random-texts.exe" 100 $first > "$out/texts-$first.inl"
         run_test converters-$first test-same-converted-rules . "-DTEXTS=\"$out/texts-$first.inl\"" &
     done; wait ;;
+machine-code)
+    export flags out
+    for level in O2 O3; do for rule in $(seq 0 23); do for is_lisp in 0 1; do
+        echo "$level $rule $is_lisp"
+    done; done; done | xargs -P ${jobs:-4} -L 1 sh -c 'name=$out/$0-$1-$2
+        timeout 100 clang++ $flags -$0 -DRULE_INDEX=$1 -DIS_LISP=$2 -c test-same-machine-code.cpp -o "$name.o" 2> "$name.build" || exit 0
+        llvm-objdump -dr --no-show-raw-insn --no-leading-addr -M intel "$name.o" | grep -v "file format" > "$name.asm"'
+    num_same=0
+    for level in O2 O3; do for rule in $(seq 0 23); do
+        if [ -s "$out/$level-$rule-0.asm" ] && cmp -s "$out/$level-$rule-0.asm" "$out/$level-$rule-1.asm"
+        then
+            num_same=$((num_same + 1))
+        else
+            echo "rule $rule at -$level: no machine code, or not the same"
+        fi
+    done; done
+    echo "machine code: $num_same of 48 the same" ;;
 defects-1)
     defect end-of-list-ignored rule-builder.hpp 's/if \(column < row\.table->num_parameters\)\n            add_comparison\(list, op::equal/if (false)\n            add_comparison(list, op::equal/'
     defect list-order-unchecked rule-builder.hpp 's/if \(!can_order_lists\(\)\)/if (false)/'

@@ -86,6 +86,9 @@ constexpr char lisp_text[] = R"(
             (claims $who $event $_s $_)
             (not (claims $_ (next_event $event) $_ $_))
             (= $event 1)))
+    ; the new row gets an id, which this world's commit() leaves at 0
+    (<- (doubted (new-id) 7 $who)
+        (enemies $who $_))
     ; a list that names its first two values
     (<- (claims $l $event $suspect [$t $x . $earlier])
         (claims $t $event $suspect [$x . $earlier])
@@ -173,6 +176,7 @@ constexpr rule cpp_rules[]{
         .set(friends.who = feeling.who, friends.other = other_feeling.who),
     from(claim).when(claim.event == u32{1} && !any(other_claim, other_claim.event == u32{2}))
         .set(claim.who = claim.who, claim.event = u32{2}, claim.suspect = claim.suspect, claim.teller = nobody, claim.tellers_teller = nobody),
+    from(foes).when(lift(true)).set(doubt.who = new_id<u64>(), doubt.event = u32{7}, doubt.person = foes.who),
     tell(foes.other, claim.teller, claim.teller != nobody && foes.who == claim.who && foes.other != claim.teller && claim.tellers_teller == nobody, foes),
     from(claim).when(claim.suspect != nobody && !(claim.teller != claim.suspect && claim.tellers_teller != claim.suspect))
         .set(doubt.who = claim.who, doubt.event = u32{8}, doubt.person = claim.suspect),
