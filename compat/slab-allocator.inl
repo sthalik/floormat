@@ -273,6 +273,20 @@ char* allocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool
     return p;
 }
 
+// Returns allocate_buffer_in_pool_fastpath<NumWords, BufferBytes>(*d.pool, bytes).
+template<u32 NumWords, u32 BufferBytes>
+char* allocate_buffer_in_pool_of_array_deallocator(array_deallocator& d, usize bytes) noexcept
+{
+    pool<thread_model::single_threaded>& pool = *d.pool;
+    fm_debug3_assert(!BufferBytes || BufferBytes == pool.P.buffer_bytes);
+    char* const p = take_buffer_from_lowest_nonfull_slab<NumWords>(
+        pool.s, BufferBytes ? BufferBytes : pool.P.buffer_bytes);
+    if (!p) [[unlikely]]
+        return allocate_buffer_in_pool<NumWords>(pool, bytes);
+    unpoison_memory_region(p, bytes);
+    return p;
+}
+
 // Frees p, offset_in_slab bytes into slab k, and returns true, or returns false having changed nothing when
 // deallocate_buffer() must run. The caller passes P's members of the same names, so constants can replace them.
 template<u32 NumWords, bool IsEmptySlabGivenBack>
@@ -442,8 +456,20 @@ template<typename Tag, tunables Tunables>
 constexpr memory_resource<Tag, Tunables>::memory_resource() noexcept
 {
     _arena.give_back_empty_slabs = &give_back_empty_slabs_of_pools;
-    if constexpr (has_slabs && is_multi_threaded)
+    if constexpr (has_thread_cache)
         _arena.give_back_empty_slabs_of_all_pools = &give_back_empty_slabs_of_all_pools;
+    else if constexpr (has_array_deallocators)
+    {
+        // Cached arrays can keep slabs in use while no pool needs an empty slab check.
+        _arena.give_back_empty_slabs_of_all_pools = [](void* resource, bool) noexcept {
+            give_back_empty_slabs_of_pools(resource);
+        };
+        for (detail::array_deallocator& d : _array_deallocators)
+        {
+            d.allocate_array_buffer = &create_pool_and_allocate_array_buffer;
+            d.resource = this;
+        }
+    }
     _arena.resource = this;
 }
 
@@ -594,6 +620,10 @@ template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_pools(void* resource) noexcept
 {
     auto& r = *static_cast<memory_resource*>(resource);
+    if constexpr (has_array_deallocators)
+        for (const detail::array_deallocator& d : r._array_deallocators)
+            if (d.num_cached_buffers)
+                detail::free_buffers_of_array_deallocators(*d.pool);
     u32 i = atomic_exchange(&r._arena.first_pool_needing_empty_slab_check, (u32)-1, memory_order::acquire);
     while (i != (u32)-1)
     {
@@ -757,6 +787,8 @@ auto memory_resource<Tag, Tunables>::find_or_create_pool(u32 index, usize bytes,
                             if (detail::array_size_class_indexes[i] != index)
                                 continue;
                             detail::array_deallocator& d = _array_deallocators[i];
+                            d.allocate_array_buffer =
+                                &detail::allocate_buffer_in_pool_of_array_deallocator<N, B>;
                             d.deallocate_array_buffer = &detail::deallocate_buffer_with_array_deallocator<
                                 N, Tunables.is_empty_slab_given_back, B>;
                             d.pool = pool;
@@ -879,6 +911,48 @@ inline void memory_resource<Tag, Tunables>::free_cached_buffers_of_calling_threa
     {
         detail::free_buffers_of_thread_cache_bin(pool, *bin);
         detail::return_empty_owned_slabs_to_pool(pool, *bin);
+    }
+}
+
+template<typename Tag, tunables Tunables>
+inline char*
+memory_resource<Tag, Tunables>::allocate_buffer_with_array_deallocator(detail::array_deallocator& d,
+                                                                       usize bytes) noexcept
+{
+    if (!d.num_cached_buffers) [[likely]]
+    {
+        char* const p = d.allocate_array_buffer(d, bytes);
+        [[assume(p != nullptr)]];
+        return p;
+    }
+    else
+    {
+        char* const p = static_cast<char*>(d.cached_buffers[--d.num_cached_buffers]);
+        detail::unpoison_memory_region(p, bytes);
+        [[assume(p != nullptr)]];
+        return p;
+    }
+}
+
+template<typename Tag, tunables Tunables>
+char* memory_resource<Tag, Tunables>::create_pool_and_allocate_array_buffer(detail::array_deallocator& d,
+                                                                            usize bytes) noexcept
+{
+    return static_cast<char*>(static_cast<memory_resource*>(d.resource)->template allocate_array_slowpath<16>(bytes));
+}
+
+template<typename Tag, tunables Tunables>
+inline void
+memory_resource<Tag, Tunables>::deallocate_buffer_with_array_deallocator(detail::array_deallocator& d,
+                                                                         void* p) noexcept
+{
+    fm_debug3_assert(d.pool);
+    if (d.num_cached_buffers == detail::array_deallocator::max_cached_buffers) [[likely]]
+        d.deallocate_array_buffer(d, p);
+    else
+    {
+        detail::poison_memory_region(p, d.pool->P.buffer_bytes);
+        d.cached_buffers[d.num_cached_buffers++] = p;
     }
 }
 
@@ -1069,6 +1143,14 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
     else
     {
         const auto _ = check_thread_collision();
+        if constexpr (has_array_deallocators && Align <= 16)
+            if (bytes <= num_pool_pointer_copies * 16)
+            {
+                void* const p =
+                    allocate_buffer_with_array_deallocator(_array_deallocators[(bytes + 15) / 16], bytes);
+                mark_array_allocated<Align>(p, bytes);
+                return assume_aligned<16>(p);
+            }
         const u32 index = array_size_class_index<Align>(bytes);
         pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
         if (!pool) [[unlikely]]
@@ -1114,9 +1196,15 @@ void* memory_resource<Tag, Tunables>::allocate_array_fastpath(usize bytes) noexc
         const auto _ = check_thread_collision();
         if (Align <= 16 && bytes <= num_pool_pointer_copies * 16) [[likely]]
         {
-            pool_type* const pool = find_array_size_class_pool(bytes);
-            if (pool) [[likely]]
-                return assume_aligned<(Align < 16 ? 16 : Align)>(pool->allocate_array_buffer(*pool, bytes));
+            if constexpr (has_array_deallocators)
+                return assume_aligned<16>(
+                    allocate_buffer_with_array_deallocator(_array_deallocators[(bytes + 15) / 16], bytes));
+            else
+            {
+                pool_type* const pool = find_array_size_class_pool(bytes);
+                if (pool) [[likely]]
+                    return assume_aligned<(Align < 16 ? 16 : Align)>(pool->allocate_array_buffer(*pool, bytes));
+            }
         }
         else if (bytes <= detail::max_array_size_class_bytes) [[likely]]
         {
@@ -1198,6 +1286,9 @@ inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize byte
     else
     {
         const auto _ = check_thread_collision();
+        if constexpr (has_array_deallocators && Align <= 16)
+            if (bytes <= num_pool_pointer_copies * 16)
+                return deallocate_buffer_with_array_deallocator(_array_deallocators[(bytes + 15) / 16], p);
         const u32 index = array_size_class_index<Align>(bytes);
         pool_type* const pool = Align <= 16 ? find_size_class_pool(index) : find_pool(index);
         fm_debug3_assert(pool);
@@ -1234,9 +1325,7 @@ void memory_resource<Tag, Tunables>::deallocate_array_fastpath(void* p, usize by
         {
             if constexpr (has_array_deallocators)
             {
-                detail::array_deallocator& d = _array_deallocators[(bytes + 15) / 16];
-                fm_debug3_assert(d.pool);
-                return d.deallocate_array_buffer(d, p);
+                return deallocate_buffer_with_array_deallocator(_array_deallocators[(bytes + 15) / 16], p);
             }
             else
             {
@@ -1346,7 +1435,11 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
             return detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
         }
         else
+        {
+            if constexpr (has_array_deallocators)
+                detail::free_buffers_of_array_deallocators(*pool);
             return pool->s.num_allocated_buffers;
+        }
     }
 }
 
@@ -1365,7 +1458,11 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
             ret += detail::num_allocated_buffers_with_thread_owned_slabs(*pool);
         }
         else
+        {
+            if constexpr (has_array_deallocators)
+                detail::free_buffers_of_array_deallocators(*pool);
             ret += pool->s.num_allocated_buffers;
+        }
     });
     return ret;
 }
@@ -1387,6 +1484,8 @@ u32 memory_resource<Tag, Tunables>::num_committed_slabs() noexcept requires (has
             free_cached_buffers_of_calling_thread(*pool);
             detail::lock_pool(pool->s);
         }
+        else if constexpr (has_array_deallocators)
+            detail::free_buffers_of_array_deallocators(*pool);
         const u32 ret = pool->s.num_slabs_created - pool->s.num_given_back_slabs;
         if constexpr (has_thread_cache)
             detail::unlock_pool(pool->s);

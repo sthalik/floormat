@@ -1270,9 +1270,33 @@ void set_needs_empty_slab_check(pool_state<ThreadModel>& s) noexcept
 }
 
 template<u32 NumWords>
+void free_buffers_of_array_deallocators(const pool_constants& P, pool_state<thread_model::single_threaded>& s) noexcept
+{
+    for (u32 i = 0; i < s.num_array_deallocators; i++)
+    {
+        array_deallocator& d = s.array_deallocators[i];
+        for (u32 j = 0; j < d.num_cached_buffers; j++)
+            deallocate_buffer<NumWords>(P, s, d.cached_buffers[j], P.buffer_bytes, P.buffer_index_multiplier,
+                                        P.slab_bytes, P.num_buffers_per_slab, P.is_slab_of_last_deallocation_cached,
+                                        P.is_empty_slab_given_back);
+        d.num_cached_buffers = 0;
+    }
+}
+
+void free_buffers_of_array_deallocators(pool<thread_model::single_threaded>& pool) noexcept
+{
+    if (pool.s.num_array_deallocators)
+        call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
+            free_buffers_of_array_deallocators<decltype(num_words)::value>(pool.P, pool.s);
+        });
+}
+
+template<u32 NumWords>
 void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s)
 {
-    create_slab<NumWords>(P, s);
+    free_buffers_of_array_deallocators<NumWords>(P, s);
+    if (!s.free_bitmap_of_lowest_nonfull_slab)
+        create_slab<NumWords>(P, s);
 }
 
 template<u32 NumWords>
@@ -1460,6 +1484,8 @@ void destroy_pool(pool<ThreadModel>* pool) noexcept
         if (s.arena && atomic_load(&s.thread_cache_key, memory_order::relaxed) != (u32)-1)
             free_buffers_of_thread_cache_bins(*pool);
     }
+    else
+        free_buffers_of_array_deallocators(*pool);
     fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);
     if (!s.arena)
         delete pool;
