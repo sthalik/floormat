@@ -45,6 +45,29 @@ consteval fixed_point_fraction::fixed_point_fraction(double value):
     fm_assert(value >= 0 && value <= 1);
 }
 
+// When memory is short, these changes make a memory_resource hold less of it, at the cost of speed.
+//
+// 1. Call release_unused_memory() after freeing a lot. It gives back all it can, whatever the tunables are.
+//    Without it, pools give back emptied slabs only when a new slab or large array finds no free extent to reuse.
+//    Under multi_threaded, each thread has to call it, because it empties only the calling thread's caches.
+// 2. Set bytes_until_superpages to no_superpages. Otherwise one live extent keeps its whole 2 MiB page committed.
+// 3. Set all of these to 0. The arena then gives back free extents each time it allocates or frees one.
+//    - emptied_slab_byte_reclaim_threshold
+//    - freed_byte_decommit_threshold
+//    - min_committed_free_byte_high_watermark
+//    - committed_free_byte_high_watermark_fraction
+//    - committed_free_byte_low_watermark_fraction
+//    - decommit_delay_in_passes
+//    - uncoalesced_byte_coalesce_threshold
+//    - min_decommitted_extent_bytes
+// 4. Set max_slab_bytes and max_first_slab_bytes to 8 KiB, the smallest allowed. Each buffer size in use takes at
+//    least one slab, and a slab stays committed until all its buffers are free.
+// 5. Under single_threaded, set is_slab_of_last_deallocation_cached to false. That also turns off the caches of
+//    freed arrays. A cached array keeps its slab from being given back.
+// 6. Under multi_threaded, set max_kept_empty_owned_slab_bytes to 0. The constant max_thread_cache_bytes in
+//    slab-allocator.hpp limits how many bytes of freed buffers each thread caches per pool.
+//
+// is_free_extent_decommitted_lazily can stay true. The system takes those pages back when it needs memory.
 struct tunables
 {
     static constexpr u32 no_superpages = (u32)-1;
