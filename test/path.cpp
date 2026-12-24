@@ -23,6 +23,8 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -712,6 +714,27 @@ void test_size()
 #endif
 }
 
+void set_modification_time(StringView path, int64_t ns)
+{
+#ifdef _WIN32
+    ScratchBuffer<wchar_t> buffer;
+    const HANDLE handle = CreateFileW(utf8_to_utf16(buffer, path), FILE_WRITE_ATTRIBUTES,
+                                      FILE_SHARE_READ|FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    fm_assert(handle != INVALID_HANDLE_VALUE);
+    const auto intervals = uint64_t(ns / 100 + 116444736000000000);
+    const FILETIME time{ DWORD(intervals), DWORD(intervals >> 32) };
+    fm_assert(SetFileTime(handle, nullptr, nullptr, &time));
+    fm_assert(CloseHandle(handle));
+#else
+    constexpr int64_t second = 1'000'000'000;
+    timespec time{};
+    time.tv_sec = time_t(ns / second);
+    time.tv_nsec = long(ns % second);
+    const timespec times[2] { time, time };
+    fm_assert(::utimensat(AT_FDCWD, String::nullTerminatedView(path).data(), times, 0) == 0);
+#endif
+}
+
 void check_modified_now(StringView path)
 {
     constexpr int64_t second = 1'000'000'000;
@@ -730,6 +753,17 @@ void test_last_modification()
         check_modified_now(path);
         check_modified_now((path + "X"_s).exceptSuffix(1));
     }
+    fm_assert(Path::lastModification(test_dir()));
+
+    // 2026-10-25 00:30 and 01:30 UTC are both 02:30 in central Europe, where clocks go back at 01:00 UTC.
+    for (const int64_t seconds : { 1792888200, 1792891800 })
+    {
+        const String path = in_test_dir("modified"_s);
+        const int64_t ns = seconds * 1'000'000'000 + 123'456'700;
+        set_modification_time(path, ns);
+        fm_assert(Path::lastModification(path) == ns);
+    }
+
     check_fails([] { return Path::lastModification("nonexistent"_s); },
                 "Path::lastModification(): can't stat nonexistent: error 2 ("_s);
 }

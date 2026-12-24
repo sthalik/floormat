@@ -1208,21 +1208,12 @@ Containers::Optional<std::size_t> size(const Containers::StringView filename) {
 }
 
 Containers::Optional<std::int64_t> lastModification(const Containers::StringView filename) {
-    #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN) || (defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT))
+    /* Unix, Emscripten */
     #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
     /* GCC 4.8 complains about missing initializers if {} is used. The struct
        is initialized by stat() anyway so it's okay to keep it uninitialized */
     struct stat result;
-    if(stat(Containers::String::nullTerminatedView(filename).data(), &result) != 0)
-    #elif (defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT))
-    /* _wstat() fails with EOVERFLOW on a file of 2 GB or more */
-    struct _stat64 result;
-    ScratchBuffer<wchar_t> buffer;
-    if(_wstat64(utf8_to_utf16(buffer, filename), &result) != 0)
-    #else
-    #error
-    #endif
-    {
+    if(stat(Containers::String::nullTerminatedView(filename).data(), &result) != 0) {
         Error err;
         err << "Path::lastModification(): can't stat" << filename << Debug::nospace << ":";
         Utility::Implementation::printErrnoErrorString(err, errno);
@@ -1235,8 +1226,7 @@ Containers::Optional<std::int64_t> lastModification(const Containers::StringView
        nonstandard) st_mtimespec, but HFS+ has only second precision anyway:
        https://developer.apple.com/library/archive/technotes/tn/tn1150.html#HFSPlusDates
        Emscripten defines st_mtime but sets tv_nsec to zero:
-       https://github.com/kripken/emscripten/blob/52ff847187ee30fba48d611e64b5d10e2498fe0f/src/library_syscall.js#L66
-       Windows doesn't have either, we get seconds there at best. */
+       https://github.com/kripken/emscripten/blob/52ff847187ee30fba48d611e64b5d10e2498fe0f/src/library_syscall.js#L66 */
     return
         #ifdef CORRADE_TARGET_APPLE
         std::int64_t(result.st_mtimespec.tv_sec)*1000000000 + std::int64_t(result.st_mtimespec.tv_nsec)
@@ -1246,6 +1236,31 @@ Containers::Optional<std::int64_t> lastModification(const Containers::StringView
         std::int64_t(result.st_mtime)*1000000000
         #endif
         ;
+
+    /* Windows (not Store/Phone) */
+    #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
+    /* _wstat64() converts the time to local time and back, which can put it
+       hours off. Directories can be opened only with backup semantics. */
+    ScratchBuffer<wchar_t> buffer;
+    const HANDLE file = CreateFileW(utf8_to_utf16(buffer, filename),
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    FILETIME time;
+    const bool success = file != INVALID_HANDLE_VALUE && GetFileTime(file, nullptr, nullptr, &time);
+    const DWORD error = GetLastError();
+    if(file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    if(!success) {
+        Error err;
+        err << "Path::lastModification(): can't stat" << filename << Debug::nospace << ":";
+        Utility::Implementation::printWindowsErrorString(err, error);
+        return {};
+    }
+
+    /* FILETIME counts 100 ns intervals since 1601-01-01 UTC, which is
+       11644473600 seconds before the Unix epoch */
+    return (std::int64_t(std::uint64_t(time.dwHighDateTime) << 32 | time.dwLowDateTime) - 116444736000000000)*100;
+
+    /* Other not implemented */
     #else
     Error{} << "Path::lastModification(): not implemented on this platform";
     static_cast<void>(filename);
