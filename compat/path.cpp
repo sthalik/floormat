@@ -703,12 +703,11 @@ Containers::Optional<Containers::String> executableLocation() {
        use lstat because the /proc/self/exe symlink is not a real symlink and
        so stat::st_size returns 0. POSIX, WHAT THE HELL. */
     constexpr const char self[]{"/proc/self/exe"};
-    /** @todo use a String when it can grow on its own */
-    Containers::Array<char> path;
-    arrayResize(path, NoInit, 4);
+    ScratchBuffer<char> path;
+    path.resize(NoInit, 1024);
     ssize_t size;
     while((size = readlink(self, path.data(), path.size())) == ssize_t(path.size()))
-        arrayResize(path, NoInit, path.size()*2);
+        path.resize(NoInit, path.size()*2);
     /* If this fails, /proc/self/exe is inaccessible. This might happen with
        overly restrictive VMs such as used to be the case with Docker on Mac in
        ~2024 (seemingly fixed since, but couldn't trace it to any actual
@@ -724,14 +723,9 @@ Containers::Optional<Containers::String> executableLocation() {
         return {};
     }
 
-    /* readlink() doesn't put the null terminator into the array, do it
-       ourselves. The above loop guarantees that path.size() is always larger
-       than size -- if it would be equal, we'd try once more with a larger
-       buffer */
-    CORRADE_INTERNAL_ASSERT(size && std::size_t(size) < path.size());
-    path[size] = '\0';
-    const auto deleter = path.deleter();
-    return Containers::String{path.release(), std::size_t(size), deleter};
+    /* readlink() doesn't null-terminate the path */
+    CORRADE_INTERNAL_ASSERT(size);
+    return Containers::String{path.data(), std::size_t(size)};
 
     /* OSX, iOS */
     #elif defined(CORRADE_TARGET_APPLE)
@@ -787,12 +781,9 @@ Containers::Optional<Containers::String> executableLocation() {
 Containers::Optional<Containers::String> currentDirectory() {
     /* POSIX. Needs a shitty loop because ... ugh. */
     #ifdef CORRADE_TARGET_UNIX
-    /** @todo use a String when it can grow on its own, and then call getcwd()
-        with path.size() + 1 again */
-    Containers::Array<char> path;
-    arrayResize(path, NoInit, 4);
-    char* success;
-    while(!(success = getcwd(path.data(), path.size()))) {
+    ScratchBuffer<char> path;
+    path.resize(NoInit, 1024);
+    while(!getcwd(path.data(), path.size())) {
         /* Unexpected error, exit. Can be for example ENOENT when current
            working directory gets deleted while the program is running. */
         if(errno != ERANGE) {
@@ -803,15 +794,10 @@ Containers::Optional<Containers::String> currentDirectory() {
         }
 
         /* Otherwise try again with larger buffer */
-        arrayResize(path, NoInit, path.size()*2);
+        path.resize(NoInit, path.size()*2);
     }
 
-    /* Success, transfer to a string with a growable deleter and an appropriate
-       size, assuming getcwd() put the null terminator at the end */
-    const auto deleter = path.deleter();
-    const std::size_t size = std::strlen(path.data());
-    CORRADE_INTERNAL_ASSERT(size < path.size());
-    return Containers::String{path.release(), size, deleter};
+    return Containers::String{path.data()};
 
     /* Windows (not RT) */
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
