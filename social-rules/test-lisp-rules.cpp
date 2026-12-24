@@ -266,13 +266,21 @@ constexpr auto combine_claims_text = read_literal(R"(
 constexpr auto combine_claims = make_rules<guess_names, combine_claims_text>();
 
 struct heard_claim { u64 suspect, teller, tellers_teller; };
-constexpr social make_guesses(std::initializer_list<heard_claim> claims, bool is_compiled)
+template<const auto& Rules = combine_claims> constexpr social make_guesses(std::initializer_list<heard_claim> claims, bool is_compiled)
 {
     social w;
     for (const auto& x : claims)
         w.claims.add({bob, bob_killed, x.suspect, x.teller, x.tellers_teller});
     w.commit();
-    return is_compiled ? run_rules_compiled<combine_claims>(std::move(w)) : run_rules(std::move(w), combine_claims);
+    return is_compiled ? run_rules_compiled<Rules>(std::move(w)) : run_rules(std::move(w), Rules);
+}
+constexpr bool has_guess(const social& w, const heard_claim& x)
+{
+    for (usize i = 0; i < w.guesses.count; i++)
+        if (const auto& r = w.guesses.rows[i];
+            r.suspect == x.suspect && r.teller == x.teller && r.tellers_teller == x.tellers_teller)
+            return true;
+    return false;
 }
 // Every claim also matches itself, so the guesses are the claims and new_guesses.
 constexpr bool has_only_new_guesses(std::initializer_list<heard_claim> claims, std::initializer_list<heard_claim> new_guesses)
@@ -284,16 +292,8 @@ constexpr bool has_only_new_guesses(std::initializer_list<heard_claim> claims, s
             return false;
         for (const auto& list : {claims, new_guesses})
             for (const auto& x : list)
-            {
-                bool is_found = false;
-                for (usize i = 0; i < w.guesses.count; i++)
-                {
-                    const auto& r = w.guesses.rows[i];
-                    is_found |= r.suspect == x.suspect && r.teller == x.teller && r.tellers_teller == x.tellers_teller;
-                }
-                if (!is_found)
+                if (!has_guess(w, x))
                     return false;
-            }
     }
     return true;
 }
@@ -328,6 +328,51 @@ constexpr bool is_doubt_kept_after_later_claim(bool is_compiled)
         && w.doubted.rows[0].person == alice;
 }
 static_assert(is_doubt_kept_after_later_claim(false) && is_doubt_kept_after_later_claim(true));
+
+constexpr auto combine_three_claims_text = read_literal(R"(
+    (<- (guesses $who $event $suspect $tellers)
+        (claims $who $event $suspect $tellers)
+        (claims $who $event $other $others)
+        (claims $who $event $third $thirds)
+        (unify $suspect $other)
+        (unify $tellers $others)
+        (unify $suspect $third)
+        (unify $tellers $thirds))
+)");
+constexpr auto combine_three_claims = make_rules<guess_names, combine_three_claims_text>();
+constexpr auto extend_guesses_text = read_literal(R"(
+    (<- (guesses $who $event $suspect $tellers)
+        (claims $who $event $suspect $tellers))
+    (<- (guesses $who $event $suspect $tellers)
+        (guesses $who $event $suspect $tellers)
+        (claims $who $event $other $others)
+        (unify $suspect $other)
+        (unify $tellers $others))
+)");
+constexpr auto extend_guesses = make_rules<guess_names, extend_guesses_text>();
+
+// Returns whether the rules guess that dave heard from erin that alice did it.
+template<const auto& Rules> constexpr bool is_alice_guessed(std::initializer_list<heard_claim> claims, bool is_compiled)
+{
+    return has_guess(make_guesses<Rules>(claims, is_compiled), {alice, dave, erin});
+}
+constexpr std::initializer_list<heard_claim> one_person_named_in_each =
+    {{alice, unknown_person(1), unknown_person(2)}, {unknown_person(3), dave, unknown_person(4)}, {unknown_person(5), unknown_person(6), erin}};
+static_assert(!is_alice_guessed<combine_claims>(one_person_named_in_each, false));
+static_assert(!is_alice_guessed<combine_claims>(one_person_named_in_each, true));
+static_assert(is_alice_guessed<combine_three_claims>(one_person_named_in_each, false));
+static_assert(is_alice_guessed<combine_three_claims>(one_person_named_in_each, true));
+static_assert(is_alice_guessed<extend_guesses>(one_person_named_in_each, false));
+static_assert(is_alice_guessed<extend_guesses>(one_person_named_in_each, true));
+
+// The killer would have to be alice in the first two claims and dave in the last. A stored guess doesn't say
+// that the killer was taken for alice, so only extend_guesses combines all three.
+constexpr std::initializer_list<heard_claim> killer_is_alice_or_dave =
+    {{killer, dave, somebody}, {alice, another, somebody}, {unknown_person(7), killer, erin}};
+static_assert(!is_alice_guessed<combine_three_claims>(killer_is_alice_or_dave, false));
+static_assert(!is_alice_guessed<combine_three_claims>(killer_is_alice_or_dave, true));
+static_assert(is_alice_guessed<extend_guesses>(killer_is_alice_or_dave, false));
+static_assert(is_alice_guessed<extend_guesses>(killer_is_alice_or_dave, true));
 
 constexpr auto introduce_text = read_literal(R"(
     (<- (acquainted $a $c)
