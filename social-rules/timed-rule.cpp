@@ -14,7 +14,7 @@
 enum class source : u32 { sight, gossip };
 template<template<typename, usize> typename F> struct claim_row { F<u64, 0> who; F<u32, 1> event; F<u64, 2> suspect; F<source, 3> from; F<u64, 4> teller; };
 template<template<typename, usize> typename F> struct friend_row { F<u64, 0> who; F<u64, 1> other; };
-struct social { table<claim_row, 4400> claims; table<friend_row, 256> acquainted; bool can_tell(u64, u64, u64) const; };
+struct social { table<claim_row> claims; table<friend_row> acquainted; bool can_tell(u64, u64, u64) const; };
 [[gnu::noinline]] bool social::can_tell(u64 x, u64 y, u64 z) const { asm volatile(""); return y != z && x != y; }
 constexpr cpp_function can_tell = [](const social& w, u64 a, u64 b, u64 s) { return w.can_tell(a, b, s); };
 constexpr auto c = row_of<&social::claims>();
@@ -44,7 +44,7 @@ static void tell_friend(social& w, const auto& c, const auto& a)
     if (c.from != source::sight)
         return;
 #if HAS_CHECK
-    auto [k, last] = rows_with_first(w.claims.rows.data(), w.claims.count, a.other);
+    auto [k, last] = rows_with_first(w.claims.rows.get(), w.claims.count, a.other);
     for (; k != last; ++k)
         if (k->event == c.event)
             return;
@@ -65,18 +65,35 @@ static void tell_friend(social& w, const auto& c, const auto& a)
     for (usize j = 0; j < w.claims.latest_count; j++)
     {
         auto& c = w.claims.latest[j];
-        for (auto [a, last] = rows_with_first(w.acquainted.rows.data(), w.acquainted.count, c.who); a != last; ++a)
+        for (auto [a, last] = rows_with_first(w.acquainted.rows.get(), w.acquainted.count, c.who); a != last; ++a)
             tell_friend(w, c, *a);
     }
     for (usize j = 0; j < w.acquainted.latest_count; j++)
     {
         auto& a = w.acquainted.latest[j];
-        for (auto [c, last] = rows_with_first(w.claims.rows.data(), w.claims.count, a.who); c != last; ++c)
+        for (auto [c, last] = rows_with_first(w.claims.rows.get(), w.claims.count, a.who); c != last; ++c)
             tell_friend(w, *c, a);
     }
 #endif
 }
 static social w, start;
+static void copy_rows(auto& to, usize& num_copied, const auto& from, usize count)
+{
+    reserve_rows(to, 0, count);
+    std::copy_n(from.get(), count, to.get());
+    num_copied = count;
+}
+static void copy_table(auto& to, const auto& from)
+{
+    copy_rows(to.rows, to.count, from.rows, from.count);
+    copy_rows(to.latest, to.latest_count, from.latest, from.latest_count);
+    to.fresh_count = 0;
+}
+static void copy_world(social& to, const social& from)
+{
+    copy_table(to.claims, from.claims);
+    copy_table(to.acquainted, from.acquainted);
+}
 static void add_claim(u64 who, u64 event, source from, u64 teller) { w.claims.add({who, u32(event), 999999, from, teller}); }
 int main(int argc, char** argv)
 {
@@ -107,14 +124,14 @@ int main(int argc, char** argv)
     run_once(w);
     std::printf("%zu rows ", w.claims.fresh_count);
     w.claims.fresh_count = 0;
-    start = w;
+    copy_world(start, w);
     auto run_times = [&](int count) {
         auto from = std::chrono::steady_clock::now();
         for (int j = 0; j < count; j++)
         {
             asm volatile("" ::: "memory");
             if (mode != 'r')
-                w = start;
+                copy_world(w, start);
             if (mode != 'c')
                 run_once(w);
             if (mode == 'm')

@@ -1,3 +1,4 @@
+#include "reserve-rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -19,26 +20,30 @@ template<typename Row, typename V> constexpr std::pair<usize, usize> find_first(
 }
 
 template<typename T, usize> using plain = T;
-template<template<template<typename, usize> typename> typename Fields, usize N> struct table
+template<template<template<typename, usize> typename> typename Fields> struct table
 {
     using row = Fields<plain>;
     template<template<typename, usize> typename F> using fields = Fields<F>;
-    std::array<row, N> rows{}, fresh{}, latest{};
+    using row_array = floormat::HeapArray<row[]>;
+    row_array rows, fresh, latest;
     usize count = 0, fresh_count = 0, latest_count = 0;
 
-    static constexpr void put(std::array<row, N>& a, usize& n, row r)
+    static constexpr void put(row_array& a, usize& n, row r)
     {
-        auto b = a.data(), e = b + n, p = std::partition_point(b, e, [&](auto& x) { return as_tuple(x) < as_tuple(r); });
-        if (p != e && as_tuple(*p) == as_tuple(r))
+        auto is_less = [&](auto& x) { return as_tuple(x) < as_tuple(r); };
+        auto at = usize(std::partition_point(a.get(), a.get() + n, is_less) - a.get());
+        if (at != n && as_tuple(a[at]) == as_tuple(r))
             return;
-        std::move_backward(p, e, e + 1);
-        *p = r;
+        reserve_rows(a, n, n + 1);
+        std::move_backward(a.get() + at, a.get() + n, a.get() + n + 1);
+        a[at] = r;
         n++;
     }
     constexpr void add(row r) { put(fresh, fresh_count, r); }
     constexpr void commit()
     {
         latest_count = 0;
+        reserve_rows(latest, 0, fresh_count);
         for (usize i = 0; i < fresh_count; i++)
         {
             auto n = count;
@@ -268,7 +273,7 @@ template<typename K, typename... Es> struct any_row : expression
         const auto& t = w.*K::member;
         std::pair<usize, usize> f{0, t.count};
         if constexpr (key.condition_index >= 0)
-            f = find_first(t.rows.data(), t.count, eval_key<key>(conditions.e, w, e));
+            f = find_first(t.rows.get(), t.count, eval_key<key>(conditions.e, w, e));
         for (; f.first != f.second; ++f.first)
             if (conditions.template eval<key.condition_index>(w, extended_environment<E, typename K::bound>{e, {&t.rows[f.first]}}))
                 return true;
@@ -380,7 +385,7 @@ template<typename... Vs, typename... Es, typename... As> struct rule<std::tuple<
             else
             {
                 const auto& t = w.*V::member;
-                const auto* b = K == 0 ? t.latest.data() : t.rows.data();
+                const auto* b = K == 0 ? t.latest.get() : t.rows.get();
                 std::pair<usize, usize> f{0, K == 0 ? t.latest_count : t.count};
                 if constexpr (p.keys[K].condition_index >= 0)
                     f = find_first(b, f.second, eval_key<p.keys[K]>(when.e, w, e));

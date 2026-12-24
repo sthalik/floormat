@@ -1,9 +1,10 @@
 cd "$(dirname "$0")"; out=$(mktemp -d)
+. ./include-flags.sh
 rows='enum class source : u32 { sight, gossip };
 template<template<typename, usize> typename F> struct claim_row { F<u64, 0> who; F<u32, 1> event; F<u64, 2> suspect; F<source, 3> from; F<u64, 4> teller; };
 template<template<typename, usize> typename F> struct friend_row { F<u64, 0> who; F<u64, 1> other; };
 struct critter_list { std::array<u64, 2> v; constexpr auto begin() const { return v.begin(); } constexpr auto end() const { return v.end(); } };
-struct social { table<claim_row, 8> claims; table<friend_row, 8> acquainted; };
+struct social { table<claim_row> claims; table<friend_row> acquainted; };
 constexpr cpp_function can_tell = [](const social&, u64 a, u64 b, u64 s) { return a != b && b != s; };
 constexpr cpp_function critters_near = [](const social&, u64 a) { return critter_list{{a, a + 1}}; };
 constexpr auto c = row_of<&social::claims>(); constexpr auto k = row_of<&social::claims>(); constexpr auto n = row_of<&social::claims>(); constexpr auto a = row_of<&social::acquainted>(); constexpr auto z = row_of<&social::acquainted>();'
@@ -15,7 +16,7 @@ try_rule() {
         f=$out/$engine-$name
         if [ $engine = operator-tree ]; then use='constexpr rule rules[] = {R}; constexpr int f() { social w; run_compiled<rules, 0>(&w); return 0; }'; else use='constexpr auto rules = std::tuple{R}; constexpr int f() { social w; run_rules<rules>(w); return 0; }'; fi
         { echo "#include \"$engine.hpp\""; echo "$rows"; echo "#define R $from.when($when).set($set)"; echo "$use static_assert(f() == 0);"; } > "$f.cpp"
-        timeout 60 clang++ -std=c++26 -fno-rtti -I. -fsyntax-only -Wno-missing-braces -Wno-undefined-internal -ferror-limit=1 "$f.cpp" > "$f.log" 2>&1; x=$?
+        timeout 60 clang++ $include_flags -std=c++26 -fno-rtti -I. -fsyntax-only -Wno-missing-braces -Wno-undefined-internal -ferror-limit=1 "$f.cpp" > "$f.log" 2>&1; x=$?
         message=$(grep -m1 -oE "static assertion failed[^:]*: .*|no member named.*|call to consteval function.*|value of type.*|error: .*" "$f.log" | sed 's/static assertion failed.*[^:]: //' | cut -c1-90)
         inner=$(grep -m1 -oE 'rule_error\("[^"]*"\)' "$f.log")
         echo "$name | $engine | $([ $x = 0 ] && echo COMPILES || echo "$(wc -l < "$f.log") lines") | $message $inner"

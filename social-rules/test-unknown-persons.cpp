@@ -9,9 +9,9 @@ constexpr u64 unknown_bit = u64{1} << 63;
 constexpr u64 unknown_culprit(u32 event) { return unknown_bit | event; }
 struct social
 {
-    table<claim_row, 64> claims;
-    table<friend_row, 16> acquainted;
-    table<identified_row, 64> identified;
+    table<claim_row> claims;
+    table<friend_row> acquainted;
+    table<identified_row> identified;
     constexpr void learn_identity(u64 who, u64 unknown, u64 person, u64 teller)
     {
         identified.add({who, unknown, person, source::gossip, teller});

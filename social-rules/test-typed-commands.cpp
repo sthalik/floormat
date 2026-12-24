@@ -77,22 +77,22 @@ template<template<typename, usize> typename F> struct reply_row { F<u64, 0> who;
 
 struct game
 {
-    table<production_row, 32> production_rows;
-    table<body_row, 128> bodies;
-    table<lexicon_row, 512> lexicon;
-    table<bound_production_row, 64> bound_productions;
-    table<word_row, 32> words;
-    table<item_row, 512> items;
-    table<expected_symbol_row, 512> expected_symbols;
-    table<phrase_row, 128> phrases;
-    table<next_word_row, 2048> next_words;
-    table<sentence_end_row, 1> sentence_ends;
-    table<command_row, 16> commands, accepted_commands;
-    table<object_row, 256> objects;
-    table<candidate_row, 512> candidates;
-    table<content_row, 8> believed_contents;
-    table<claim_row, 32> claims;
-    table<reply_row, 8> replies;
+    table<production_row> production_rows;
+    table<body_row> bodies;
+    table<lexicon_row> lexicon;
+    table<bound_production_row> bound_productions;
+    table<word_row> words;
+    table<item_row> items;
+    table<expected_symbol_row> expected_symbols;
+    table<phrase_row> phrases;
+    table<next_word_row> next_words;
+    table<sentence_end_row> sentence_ends;
+    table<command_row> commands, accepted_commands;
+    table<object_row> objects;
+    table<candidate_row> candidates;
+    table<content_row> believed_contents;
+    table<claim_row> claims;
+    table<reply_row> replies;
     u64 num_words = 0;
 
     constexpr bool commit()
@@ -358,7 +358,7 @@ constexpr sentence sentences[] = {
 struct check { const char* name; bool is_ok; };
 constexpr bool is_understood(const sentence& each, bool is_compiled, auto&& report)
 {
-    auto g = make_game(), typed_at_once = make_game(), with_more_people = make_game(200);
+    auto g = make_game(), typed_at_once = make_game(), with_more_people = make_game(1000);
     type_words(*g, each.text, is_compiled, true);
     type_words(*typed_at_once, each.text, is_compiled, false);
     type_words(*with_more_people, each.text, is_compiled, false);
@@ -379,8 +379,8 @@ constexpr bool is_understood(const sentence& each, bool is_compiled, auto&& repo
         has_effect = g->claims.count == std::size(known_claims) + is_told && g->replies.count == is_asked;
         if (is_told)
             has_effect &= has_claim(*g, {expected.object, expected.action, expected.suspect, expected.victim, player});
-        if (is_asked)
-            has_effect &= g->replies.rows[0].who == bob && g->replies.rows[0].suspect == alice;
+        if (is_asked && has_effect)
+            has_effect = g->replies.rows[0].who == bob && g->replies.rows[0].suspect == alice;
     }
     const check checks[] = {
         {"same rows when typed word by word", is_same}, {"same phrases when more people are known", is_same_with_more_people},

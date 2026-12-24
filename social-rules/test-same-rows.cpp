@@ -6,6 +6,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include "reserve-rows.hpp"
 namespace array_form {
 #include "operator-tree.hpp"
 #define RULES rule rules[] = {

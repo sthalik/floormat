@@ -1,3 +1,4 @@
+#include "reserve-rows.hpp"
 #include <array>
 #include <tuple>
 #include <compare>
@@ -55,7 +56,7 @@ template<typename Row> constexpr std::pair<usize, usize> find_first(const Row* b
 template<auto M> inline constexpr functions table_fn = [] { using S = member_of<decltype(M)>::owner; using Row = member_of<decltype(M)>::table::row; functions x;
   x.count = [](const void* w, bool latest) -> usize { auto& t = static_cast<const S*>(w)->*M; return latest ? t.latest_count : t.count; };
   x.row_at = [](const void* w, bool latest, usize i) -> const void* { auto& t = static_cast<const S*>(w)->*M; return latest ? &t.latest[i] : &t.rows[i]; };
-  x.find = [](const void* w, bool latest, u64 v) { auto& t = static_cast<const S*>(w)->*M; return latest ? find_first(t.latest.data(), t.latest_count, v) : find_first(t.rows.data(), t.count, v); };
+  x.find = [](const void* w, bool latest, u64 v) { auto& t = static_cast<const S*>(w)->*M; return latest ? find_first(t.latest.get(), t.latest_count, v) : find_first(t.rows.get(), t.count, v); };
   x.add = [](void* w, const u64* v) { [&]<usize... I>(std::index_sequence<I...>) { (static_cast<S*>(w)->*M).add(Row{decltype(field<I>(Row{}))(v[I])...}); }(std::make_index_sequence<std::tuple_size_v<decltype(as_tuple(Row{}))>>{}); }; return x; }();
 template<typename Tb> struct row_var : Tb::columns { const void* id = nullptr; const functions* fn = nullptr; };
 template<auto M, typename Tag = decltype([] {})> constexpr auto row_of() { using Tb = member_of<decltype(M)>::table; row_var<Tb> r; r.id = &tag_address<Tag>; r.fn = &table_fn<M>; auto& [...f] = static_cast<Tb::columns&>(r);
@@ -116,12 +117,40 @@ constexpr void run_level(void* w, const rule& r, const plan& p, usize k, binding
     for (; first != last; ++first) { e.row[slot] = s.fn->row_at(w, k == 0, first); run_level(w, r, p, k + 1, e); } } }
 constexpr void run(void* w, const rule& r) { for (usize l = 0; l < usize(r.from_count); l++) if (auto* fn = r.from[l].fn; fn && fn->count(w, true)) { bindings e; run_level(w, r, r.plans[l], 0, e); } }
 template<typename T, usize> using plain = T;
-template<template<template<typename, usize> typename> typename Fields, usize N> struct table { using row = Fields<plain>; using columns = Fields<column>;
-  std::array<row, N> rows{}, fresh{}, latest{}; usize count = 0, fresh_count = 0, latest_count = 0;
-  static constexpr void put(std::array<row, N>& a, usize& n, row r) { auto b = a.data(), e = b + n, p = std::partition_point(b, e, [&](auto& x) { return as_tuple(x) < as_tuple(r); });
-    if (p != e && as_tuple(*p) == as_tuple(r)) return; std::move_backward(p, e, e + 1); *p = r; n++; }
-  constexpr void add(row r) { put(fresh, fresh_count, r); }
-  constexpr void commit() { latest_count = 0; for (usize i = 0; i < fresh_count; i++) { auto n = count; put(rows, count, fresh[i]); if (count != n) latest[latest_count++] = fresh[i]; } fresh_count = 0; } };
+template<template<template<typename, usize> typename> typename Fields> struct table
+{
+    using row = Fields<plain>;
+    using columns = Fields<column>;
+    using row_array = floormat::HeapArray<row[]>;
+    row_array rows, fresh, latest;
+    usize count = 0, fresh_count = 0, latest_count = 0;
+
+    static constexpr void put(row_array& a, usize& n, row r)
+    {
+        auto is_less = [&](auto& x) { return as_tuple(x) < as_tuple(r); };
+        auto at = usize(std::partition_point(a.get(), a.get() + n, is_less) - a.get());
+        if (at != n && as_tuple(a[at]) == as_tuple(r))
+            return;
+        reserve_rows(a, n, n + 1);
+        std::move_backward(a.get() + at, a.get() + n, a.get() + n + 1);
+        a[at] = r;
+        n++;
+    }
+    constexpr void add(row r) { put(fresh, fresh_count, r); }
+    constexpr void commit()
+    {
+        latest_count = 0;
+        reserve_rows(latest, 0, fresh_count);
+        for (usize i = 0; i < fresh_count; i++)
+        {
+            auto n = count;
+            put(rows, count, fresh[i]);
+            if (count != n)
+                latest[latest_count++] = fresh[i];
+        }
+        fresh_count = 0;
+    }
+};
 template<const auto& Rules, usize R, int I> [[gnu::always_inline]] constexpr u64 eval_compiled(const void* w, bindings& e) { static constexpr node x = Rules[R].t[I]; auto arg = [&]<usize K>() __attribute__((always_inline)) { return eval_compiled<Rules, R, x.arg[K]>(w, e); };
   if constexpr (x.kind == op::literal) return x.literal; else if constexpr (x.kind == op::column) return x.fn->load(e.row[x.slot]); else if constexpr (x.kind == op::value) return e.value[x.slot];
   else if constexpr (x.kind == op::column_is_literal) return x.fn->load(e.row[x.slot]) == x.literal;
@@ -140,6 +169,6 @@ template<const auto& Rules, usize R, usize L, usize K> constexpr void level_comp
       for (; f.first != f.second; ++f.first) { e.row[slot] = s.fn->row_at(w, K == 0, f.first); level_compiled<Rules, R, L, K + 1>(w, e); } } } }
 template<const auto& Rules, usize R> constexpr void run_compiled(void* w) { [&]<usize... L>(std::index_sequence<L...>) { ([&] { if constexpr (Rules[R].from[L].fn) if (Rules[R].from[L].fn->count(w, true)) { bindings e; level_compiled<Rules, R, L, 0>(w, e); } }(), ...); }(std::make_index_sequence<usize(Rules[R].from_count)>{}); }
 template<typename Row> struct rows_view { const Row *b, *e; constexpr auto begin() const { return b; } constexpr auto end() const { return e; } constexpr rows_view with_first(u64 v) const { auto [f, l] = find_first(b, usize(e - b), v); return {b + f, b + l}; } };
-template<typename Tb> constexpr auto view(const Tb& t, bool latest) { auto* p = (latest ? t.latest : t.rows).data(); return rows_view<typename Tb::row>{p, p + (latest ? t.latest_count : t.count)}; }
+template<typename Tb> constexpr auto view(const Tb& t, bool latest) { auto* p = (latest ? t.latest : t.rows).get(); return rows_view<typename Tb::row>{p, p + (latest ? t.latest_count : t.count)}; }
 template<auto... Ms> constexpr void run_loops(auto& w, auto body) { static_assert(std::is_empty_v<decltype(body)>, "a rule body can't capture");
   [&]<usize... L>(std::index_sequence<L...>) { auto pass = [&]<usize P>() { if (((L == P && (w.*Ms).latest_count) || ...)) body(w, view(w.*Ms, L == P)...); }; (pass.template operator()<L>(), ...); }(std::make_index_sequence<sizeof...(Ms)>{}); }

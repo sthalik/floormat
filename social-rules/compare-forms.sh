@@ -1,5 +1,6 @@
 cd "$1" || exit 1
-X="/usr/bin/clang++ -std=c++26 -fno-rtti -Wno-missing-braces -Wno-undefined-internal"
+. ./include-flags.sh
+X="/usr/bin/clang++ $include_flags -std=c++26 -fno-rtti -Wno-missing-braces -Wno-undefined-internal"
 S="-fsanitize=undefined,bounds,address -fno-omit-frame-pointer -fno-optimize-sibling-calls"
 instructions() { grep instructions "$1" | cut -d, -f1; }
 unit() {

@@ -3,29 +3,31 @@
 [[noreturn]] void rule_error(const char* message) { std::puts(message); __builtin_trap(); }
 template<template<typename, usize> typename F> struct trust_row { F<u64, 0> who; F<u32, 1> trust; };
 template<template<typename, usize> typename F> struct height_row { F<std::int32_t, 0> height; F<u64, 1> who; };
-struct state { table<trust_row, 8> trust, copied; table<height_row, 8> heights, wanted, found; };
+struct state { table<trust_row> trust, copied; table<height_row> heights, wanted, found; };
 constexpr auto t = row_of<&state::trust>(), n = row_of<&state::copied>();
 constexpr auto h = row_of<&state::heights>(), w = row_of<&state::wanted>(), f = row_of<&state::found>();
 constexpr rule rules[] = {
     from(t).when(t.who == t.who).set(n.who = t.who, n.trust = t.trust),
     from(w, h).when(h.height == w.height).set(f.height = h.height, f.who = h.who),
 };
-template<u64 NumRows, bool IsCommitted> constexpr bool add_rows()
+constexpr bool has_all_rows_after_growing(u64 num_rows, bool is_committed_each_time)
 {
-    table<height_row, 4> added;
-    for (u64 k = 0; k < NumRows; k++)
+    table<height_row> added;
+    for (u64 k = 0; k < num_rows; k++)
     {
-        added.add({0, k});
-        added.add({0, k});
-        if (IsCommitted)
+        u64 who = k * 7 % num_rows;
+        added.add({0, who});
+        added.add({0, who});
+        if (is_committed_each_time)
             added.commit();
     }
     added.commit();
-    return IsCommitted || added.count == NumRows;
+    for (u64 k = 0; k < added.count; k++)
+        if (added.rows[k].who != k)
+            return false;
+    return added.count == num_rows && added.latest_count == (is_committed_each_time ? 0 : num_rows);
 }
-template<u64 NumRows, bool IsCommitted> concept can_add_rows = requires { typename std::bool_constant<add_rows<NumRows, IsCommitted>()>; };
-static_assert(add_rows<4, false>() && add_rows<4, true>());
-static_assert(!can_add_rows<5, false> && !can_add_rows<5, true>);
+static_assert(has_all_rows_after_growing(100, false) && has_all_rows_after_growing(100, true));
 int main()
 {
     static state s;

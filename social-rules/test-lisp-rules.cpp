@@ -81,34 +81,39 @@ constexpr bool has_same_claims(const social& a, const social& b)
     return a.claims.count == b.claims.count;
 }
 
-constexpr auto friends = make_mutual_friends(5);
-constexpr auto line = make_line_of_friends(alice), line_without_enemy = make_line_of_friends(frank);
-constexpr auto two_levels = run_rules(friends, tell_two_levels);
+constexpr social friends() { return make_mutual_friends(5); }
+constexpr social line() { return make_line_of_friends(alice); }
+constexpr social line_without_enemy() { return make_line_of_friends(frank); }
+constexpr social two_levels() { return run_rules(friends(), tell_two_levels); }
 
-static_assert(two_levels.claims.count == 17);
-static_assert(has_same_claims(two_levels, run_rules_compiled<tell_two_levels>(friends)));
-static_assert(has_same_claims(two_levels, run_rules(friends, tell_with_rest)));
-static_assert(has_same_claims(two_levels, run_rules_compiled<tell_with_rest>(friends)));
-static_assert(has_same_claims(two_levels, run_rules(friends, tell_by_column_name)));
-static_assert(run_rules(friends, tell_first_time_only).claims.count == 5);
-static_assert(run_rules_compiled<tell_first_time_only>(friends).claims.count == 5);
-static_assert(run_rules(friends, tell_neighbours).claims.count == 2);
+static_assert(two_levels().claims.count == 17);
+static_assert(has_same_claims(two_levels(), run_rules_compiled<tell_two_levels>(friends())));
+static_assert(has_same_claims(two_levels(), run_rules(friends(), tell_with_rest)));
+static_assert(has_same_claims(two_levels(), run_rules_compiled<tell_with_rest>(friends())));
+static_assert(has_same_claims(two_levels(), run_rules(friends(), tell_by_column_name)));
+static_assert(run_rules(friends(), tell_first_time_only).claims.count == 5);
+static_assert(run_rules_compiled<tell_first_time_only>(friends()).claims.count == 5);
+static_assert(run_rules(friends(), tell_neighbours).claims.count == 2);
 
 constexpr bool is_bob_the_last_to_hear(const social& w)
 {
     auto& r = w.claims.rows[0];
     return w.claims.count == 3 && r.who == bob && r.teller == carol && r.tellers_teller == dave;
 }
-static_assert(is_bob_the_last_to_hear(run_rules(line, tell_two_levels)));
-static_assert(is_bob_the_last_to_hear(run_rules(line, tell_with_rest)));
+static_assert(is_bob_the_last_to_hear(run_rules(line(), tell_two_levels)));
+static_assert(is_bob_the_last_to_hear(run_rules(line(), tell_with_rest)));
 
-constexpr auto line_doubted = run_rules(line, doubt_enemies).doubted;
-static_assert(line_doubted.count == 1 && line_doubted.rows[0].who == bob && line_doubted.rows[0].person == dave);
-static_assert(run_rules_compiled<doubt_enemies>(line).doubted.count == 1);
-static_assert(run_rules(line_without_enemy, doubt_enemies).doubted.count == 0);
-static_assert(run_rules(friends, notice_same_eyewitness).heard_twice.count == 4);
-static_assert(run_rules_compiled<notice_same_eyewitness>(friends).heard_twice.count == 4);
-static_assert(run_rules(line, notice_same_eyewitness).heard_twice.count == 0);
+constexpr bool is_dave_doubted_only_by_bob(const social& w)
+{
+    auto& r = w.doubted.rows[0];
+    return w.doubted.count == 1 && r.who == bob && r.person == dave;
+}
+static_assert(is_dave_doubted_only_by_bob(run_rules(line(), doubt_enemies)));
+static_assert(run_rules_compiled<doubt_enemies>(line()).doubted.count == 1);
+static_assert(run_rules(line_without_enemy(), doubt_enemies).doubted.count == 0);
+static_assert(run_rules(friends(), notice_same_eyewitness).heard_twice.count == 4);
+static_assert(run_rules_compiled<notice_same_eyewitness>(friends()).heard_twice.count == 4);
+static_assert(run_rules(line(), notice_same_eyewitness).heard_twice.count == 0);
 
 constexpr bool has_message(std::string_view text, std::string_view expected)
 {
@@ -140,7 +145,7 @@ constexpr auto misspelt = lisp::make_rules<names, R"(
         (aquainted ?t ?l))
 )">();
 #elif MISTAKE == 3
-static_assert(two_levels.claims.count == 18);
+static_assert(two_levels().claims.count == 18);
 #elif MISTAKE == 4
 constexpr auto wrong_type = lisp::make_rules<names, R"(
     (<- (claims ?l ?suspect ?event [?t])

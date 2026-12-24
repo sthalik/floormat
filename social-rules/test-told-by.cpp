@@ -75,10 +75,10 @@ constexpr binding_list unify(const statement& a, const statement& b)
 
 struct social
 {
-    table<claim_row, 256> claims;
-    table<friend_row, 64> acquainted;
-    table<identified_row, 256> identified;
-    table<convinced_row, 32> convinced;
+    table<claim_row> claims;
+    table<friend_row> acquainted;
+    table<identified_row> identified;
+    table<convinced_row> convinced;
     std::array<origin, 512> origins{};
     u32 num_ids = 1;
 
@@ -137,7 +137,8 @@ struct social
     }
     constexpr void show_all_rows_as_new()
     {
-        claims.latest = claims.rows;
+        reserve_rows(claims.latest, 0, claims.count);
+        std::copy_n(claims.rows.get(), claims.count, claims.latest.get());
         claims.latest_count = claims.count;
     }
 };

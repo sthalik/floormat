@@ -4,9 +4,9 @@ template<template<typename, usize> typename F> struct friend_row { F<u64, 0> who
 template<template<typename, usize> typename F> struct identified_row { F<u64, 0> who; F<u64, 1> unknown; F<u64, 2> person; F<source, 3> from; F<u64, 4> teller; };
 struct social
 {
-    table<claim_row, 4096> claims;
-    table<friend_row, 256> acquainted;
-    table<identified_row, 256> identified;
+    table<claim_row> claims;
+    table<friend_row> acquainted;
+    table<identified_row> identified;
     constexpr bool can_tell(u64 a, u64 b, u64 s) const { return b != s && (a * 7 + b * 3 + s) % 5 != 0; }
 };
 struct critter_list { std::array<u64, 3> v; constexpr auto begin() const { return v.begin(); } constexpr auto end() const { return v.end(); } };

@@ -10,7 +10,7 @@
 enum class source : u32 { sight, gossip };
 template<template<typename, usize> typename F> struct claim_row { F<u64, 0> who; F<u32, 1> event; F<u64, 2> suspect; F<source, 3> from; F<u64, 4> teller; };
 template<template<typename, usize> typename F> struct friend_row { F<u64, 0> who; F<u64, 1> other; };
-struct social { table<claim_row, 256> claims; table<friend_row, 256> acquainted; bool can_tell(u64, u64, u64) const; };
+struct social { table<claim_row> claims; table<friend_row> acquainted; bool can_tell(u64, u64, u64) const; };
 constexpr cpp_function can_tell = [](const social& w, u64 a, u64 b, u64 s) { return w.can_tell(a, b, s); };
 constexpr auto c = row_of<&social::claims>();
 constexpr auto k = row_of<&social::claims>();

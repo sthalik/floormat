@@ -1,8 +1,9 @@
 out=$1
+. ./include-flags.sh
 check()
 {
     log=$out/$1.txt; shift
-    timeout 4m clang++ -std=c++26 -fno-rtti -Wno-missing-braces -Wno-undefined-internal -fconstexpr-steps=2000000000 \
+    timeout 4m clang++ $include_flags -std=c++26 -fno-rtti -Wno-missing-braces -Wno-undefined-internal -fconstexpr-steps=2000000000 \
         -fsyntax-only "$@" > "$log" 2>&1
     echo "$log exit $?, $(grep -c error: "$log") errors"
     grep -A3 "error:" "$log" | grep -v "^ *|\|^ *[0-9]* |" | cut -c1-230 | head -9

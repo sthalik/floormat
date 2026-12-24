@@ -1,7 +1,8 @@
 cd "$1" || exit 1
-X="/usr/bin/clang++ -std=c++26 -fno-rtti -Wno-missing-braces -Wno-undefined-internal"
+. ./include-flags.sh
+X="/usr/bin/clang++ $include_flags -std=c++26 -fno-rtti -Wno-missing-braces -Wno-undefined-internal"
 if [ "$2" = build ]; then
-    mkdir insert-each && cp timed-rule.cpp insert-each/ && cp operator-tree-insert-each.hpp insert-each/operator-tree.hpp
+    mkdir insert-each && cp timed-rule.cpp reserve-rows.hpp insert-each/ && cp operator-tree-insert-each.hpp insert-each/operator-tree.hpp
     $X -O1 -g -fsanitize=undefined test-same-rows.cpp -o same-rows & $X -O2 -DFORM=2 -DHAS_CHECK=0 insert-each/timed-rule.cpp -o t-each &
     $X -O2 -DFORM=2 -DHAS_CHECK=0 timed-rule.cpp -o t-merge & wait
     ./same-rows; echo "same rows exit $?"

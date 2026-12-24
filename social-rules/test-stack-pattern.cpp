@@ -67,9 +67,9 @@ template<typename... Cs, typename... Ts> constexpr typed<bool> operator==(const 
 
 struct social
 {
-    table<claim_row, 256> claims;
-    table<pair_row, 64> acquainted, enemies;
-    table<result_row, 64> doubted, heard_twice;
+    table<claim_row> claims;
+    table<pair_row> acquainted, enemies;
+    table<result_row> doubted, heard_twice;
     constexpr void commit()
     {
         claims.commit();
