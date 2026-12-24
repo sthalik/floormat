@@ -59,6 +59,7 @@
 
 /* For executableLocation() on FreeBSD */
 #ifdef CORRADE_TARGET_FREEBSD
+#include <climits> /* PATH_MAX */
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #endif
@@ -748,15 +749,23 @@ Containers::Optional<Containers::String> executableLocation() {
 
     /* FreeBSD */
     #elif defined(CORRADE_TARGET_FREEBSD)
-    /* Get path size, it's returned excluding the null terminator */
-    std::size_t size;
+    /* The kernel looks the path up again on each call, so a size queried
+       first could be too small after a rename */
+    char path[PATH_MAX];
+    std::size_t size = sizeof(path);
     constexpr int mib[4]{CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
-    sysctl(mib, 4, nullptr, &size, nullptr, 0);
+    if(sysctl(mib, 4, path, &size, nullptr, 0) == -1) {
+        const int error = errno;
+        Error err;
+        err << "Path::executableLocation(): can't get executable location:";
+        Utility::Implementation::printErrnoErrorString(err, error);
+        return {};
+    }
 
-    /* Allocate a string of proper size and retreive the path into it */
-    Containers::String path{NoInit, size};
-    sysctl(mib, 4, path.data(), &size, nullptr, 0);
-    return path;
+    /* The size includes a null terminator which the String handles on its own,
+       so subtract it */
+    CORRADE_INTERNAL_ASSERT(size);
+    return Containers::String{path, size - 1};
 
     /* Windows (not RT) */
     #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
