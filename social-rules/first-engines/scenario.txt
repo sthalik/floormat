@@ -1,0 +1,36 @@
+enum class source : u32 { sight, gossip };
+struct claim { u64 who; u32 event; u64 suspect; source from; u64 teller; auto operator<=>(const claim&) const = default; };
+struct arrival { u64 who; int place; auto operator<=>(const arrival&) const = default; };
+struct acquaintance { u64 a, b; auto operator<=>(const acquaintance&) const = default; };
+constexpr u64 killer_ = 1, witness = 2, behind_wall = 3, hermit = 4, villager_a = 5, villager_b = 6, villager_c = 7, newcomer = 8;
+template<bool Any> constexpr int scenario() {
+  int pos[9] = {0, 0, 2, 4, 50, 100, 101, 102, 900}; int calls = 0;
+  table<claim, 32> claims; table<arrival, 4> arrived; table<acquaintance, 8> acquainted;
+  auto is_near = [&](u64 a, u64 b) { int d = pos[a] - pos[b]; return a != b && d <= 5 && d >= -5; };
+  auto critters_near = cpp_rows{[&](auto&& yield, u64 who) { calls++; for (u64 i = 1; i < 9; i++) if (is_near(i, who)) yield(i); }};
+  auto can_tell = cpp_test{[&](u64 who, u64 other, u64 suspect) { calls++; return other != suspect && is_near(who, other); }};
+  auto update = [&] { claims.commit(); arrived.commit(); acquainted.commit(); calls = 0;
+    { auto [who, other, event, suspect] = vars<u64, u64, u32, u64>();  // near the scene
+      derive(claims, other, event, suspect, source::gossip, who).template when<Any>(
+        claims(who, event, suspect, source::sight, anything), critters_near(other, who), can_tell(who, other, suspect)); }
+    { auto [who, other, event, suspect] = vars<u64, u64, u32, u64>();  // on reaching a populated area
+      derive(claims, other, event, suspect, source::gossip, who).template when<Any>(
+        arrived(who, anything), claims(who, event, suspect, source::sight, anything), critters_near(other, who), can_tell(who, other, suspect)); }
+    { auto [who, other, event, suspect] = vars<u64, u64, u32, u64>();  // a friend, old or new
+      derive(claims, other, event, suspect, source::gossip, who).template when<Any>(
+        claims(who, event, suspect, source::sight, anything), acquainted(who, other), can_tell(who, other, suspect)); }
+    arrived = {}; };
+  auto has_heard = [&](u64 id) { for (usize i = 0; i < claims.count; i++) if (claims.rows[i].who == id) return true; return false; };
+  auto count_near = [&](u64 who) { int n = 0; for (u64 i = 1; i < 9; i++) n += is_near(i, who); return n; };
+  claims.add({witness, 7, killer_, source::sight, witness}); update(); update();
+  if (!has_heard(behind_wall) || has_heard(killer_) || has_heard(hermit) || has_heard(villager_a)) return 1;
+  for (int x : {25, 50, 75, 100}) { pos[witness] = x; if (count_near(witness) >= 3) arrived.add({witness, x}); update();
+    if (has_heard(hermit) || has_heard(villager_a)) return 2; }
+  update(); if (!has_heard(villager_a) || !has_heard(villager_b) || !has_heard(villager_c) || has_heard(hermit)) return 3;
+  pos[newcomer] = 99; update(); update(); if (has_heard(newcomer) || calls != 0) return 4;       // nothing new, nothing runs
+  acquainted.add({witness, newcomer}); acquainted.add({witness, hermit}); update(); update();
+  if (has_heard(hermit)) return 5;                                                             // a friend far away isn't told
+  return has_heard(newcomer) ? 0 : 6;
+}
+static_assert(scenario<true>() == 0);   // any table triggers: the new friend hears old news
+static_assert(scenario<false>() == 6);  // only the first table triggers: the new friend is missed
