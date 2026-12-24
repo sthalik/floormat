@@ -20,7 +20,9 @@ constexpr inline int seed_search_radius = 2*tile_size_xy;
 struct cache
 {
     // Caps the bytes of one search's cells and nodes together.
-    static constexpr usize max_size_bytes = sizeof nullptr == 4 ? 4uz << 28 : 4uz << 30;
+    static constexpr usize max_size_bytes = sizeof nullptr > 4 ? 4uz << 30 :
+                                            fm_ASAN ? 4uz << 27 : // 32-bit ASan can run out of free 1 GiB ranges.
+                                            4uz << 28;
     static constexpr u32 node_size = 16;
 
     Vector2ui size;
