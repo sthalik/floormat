@@ -127,11 +127,14 @@ constexpr void run(void* w, const rule& r) { for (usize l = 0; l < usize(r.from_
 template<typename T, usize> using plain = T;
 template<template<template<typename, usize> typename> typename Fields, usize N> struct table { using row = Fields<plain>; using columns = Fields<column>;
   std::array<row, N> rows{}, fresh{}, latest{}; usize count = 0, fresh_count = 0, latest_count = 0;
+  // The name of this function contains the type of the table.
+  [[noreturn]] static constexpr void stop_when_full() { rule_error(__PRETTY_FUNCTION__); }
   static constexpr void put(std::array<row, N>& a, usize& n, row r) { auto b = a.data(), e = b + n, p = std::partition_point(b, e, [&](auto& x) { return as_tuple(x) < as_tuple(r); });
-    if (p != e && as_tuple(*p) == as_tuple(r)) return; std::move_backward(p, e, e + 1); *p = r; n++; }
+    if (p != e && as_tuple(*p) == as_tuple(r)) return; if (n == N) stop_when_full(); std::move_backward(p, e, e + 1); *p = r; n++; }
   constexpr void add(row r) { put(fresh, fresh_count, r); }
   constexpr void commit() { latest_count = 0; auto first = rows.begin(), last = first + std::ptrdiff_t(count);
     for (usize i = 0; i < fresh_count; i++) { auto key = as_tuple(fresh[i]); first = std::partition_point(first, last, [&](auto& x) { return as_tuple(x) < key; }); if (first == last || as_tuple(*first) != key) latest[latest_count++] = fresh[i]; }
+    if (latest_count > N - count) stop_when_full();
     auto end = rows.begin() + std::ptrdiff_t(count); count += latest_count; fresh_count = 0;
     for (auto i = std::ptrdiff_t(latest_count); i--; ) { auto key = as_tuple(latest[usize(i)]); auto at = std::partition_point(rows.begin(), end, [&](auto& x) { return as_tuple(x) < key; }); std::move_backward(at, end, end + i + 1); at[i] = latest[usize(i)]; end = at; } } };
 template<const auto& Rules, usize R, int I> [[gnu::always_inline]] constexpr u64 eval_compiled(const void* w, bindings& e) { static constexpr node x = Rules[R].t[I]; auto arg = [&]<usize K>() __attribute__((always_inline)) { return eval_compiled<Rules, R, x.arg[K]>(w, e); };

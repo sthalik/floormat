@@ -10,6 +10,22 @@ constexpr rule rules[] = {
     from(t).when(t.who == t.who).set(n.who = t.who, n.trust = t.trust),
     from(w, h).when(h.height == w.height).set(f.height = h.height, f.who = h.who),
 };
+template<u64 NumRows, bool IsCommitted> constexpr bool add_rows()
+{
+    table<height_row, 4> added;
+    for (u64 k = 0; k < NumRows; k++)
+    {
+        added.add({0, k});
+        added.add({0, k});
+        if (IsCommitted)
+            added.commit();
+    }
+    added.commit();
+    return IsCommitted || added.count == NumRows;
+}
+template<u64 NumRows, bool IsCommitted> concept can_add_rows = requires { typename std::bool_constant<add_rows<NumRows, IsCommitted>()>; };
+static_assert(add_rows<4, false>() && add_rows<4, true>());
+static_assert(!can_add_rows<5, false> && !can_add_rows<5, true>);
 int main()
 {
     static state s;
