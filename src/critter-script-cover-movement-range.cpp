@@ -8,6 +8,7 @@
 #include "compat/assert.hpp"
 #include "compat/floor-divmod.hpp"
 #include "compat/function-view.hpp"
+#include "compat/scratch-buffer.inl"
 #include <algorithm>
 #include <functional>
 #include <cr/GrowableArray.h>
@@ -100,7 +101,6 @@ bool movement_range::cache_key::operator==(const cache_key&) const = default;
 movement_range::movement_range()
 {
     arrayReserve(cached_points, 16);
-    arrayReserve(heap, 16);
 }
 
 ArrayView<const point> movement_range::border(world& w, Grid::GridRegistry& pools, point from,
@@ -132,10 +132,12 @@ ArrayView<const point> movement_range::border(world& w, Grid::GridRegistry& pool
     const auto n = max_walk_dist/div + 1, side = 2*n + 1;
     const auto count = (u32)(side*side);
     const auto g = Vector3i(from).xy();
-    const auto origin = compute_reachable_cells(w, pool, nullptr, from, {}, n, max_walk_dist);
-    if (arrayCapacity(cell_labels) < count)
-        arrayReserve(cell_labels, count + count/2);
-    arrayResize(cell_labels, NoInit, count);
+    ScratchBuffer<u16> dist;
+    dist.resize(NoInit, count);
+    const auto origin = compute_reachable_cells(w, pool, nullptr, from, {}, n, max_walk_dist, dist);
+    // 1 for a reached cell, else 0. trace_borders() sets cells on a border to 2 or 3.
+    ScratchBuffer<u8> cell_labels;
+    cell_labels.resize(NoInit, count);
 
     for (const auto r : { R, R*3/4, R/2 })
     {
@@ -196,10 +198,12 @@ ArrayView<const point> movement_range::reachable_lattice_points_impl(
     // No path inside the window is longer than one diagonal step per cell, so the Dijkstra search isn't cut short.
     fm_assert(side*side*2*div < (u16)-1);
     const auto max_dist = max_walk_dist == (u32)-1 ? -1 : (int)Math::min(max_walk_dist, (u32)(u16)-2);
+    ScratchBuffer<u16> dist;
+    dist.resize(NoInit, (u32)(side*side));
     const auto origin =
         excluded_blocker_ids
-            ? compute_reachable_cells(w, objects.pass_pool(), &objects, from, *excluded_blocker_ids, n, max_dist)
-            : compute_reachable_cells(w, objects.pass_pool(), nullptr, from, {}, n, max_dist);
+            ? compute_reachable_cells(w, objects.pass_pool(), &objects, from, *excluded_blocker_ids, n, max_dist, dist)
+            : compute_reachable_cells(w, objects.pass_pool(), nullptr, from, {}, n, max_dist, dist);
     const auto g = Vector3i(from).xy();
     const auto k = (int)(radius/spacing);
     for (auto j = -k; j <= k; j++)
@@ -211,7 +215,7 @@ ArrayView<const point> movement_range::reachable_lattice_points_impl(
             const auto pos = g + d;
             const auto cell = Vector2i{cell_of(pos.x(), div), cell_of(pos.y(), div)} - origin;
             fm_debug_assert(cell.x() >= 0 && cell.y() >= 0 && cell.x() < side && cell.y() < side);
-            if (dist[cell.y()*side + cell.x()] != (u16)-1)
+            if (dist[(u32)(cell.y()*side + cell.x())] != (u16)-1)
                 arrayAppend(cached_points, from + d);
         }
     return cached_points;
@@ -219,7 +223,7 @@ ArrayView<const point> movement_range::reachable_lattice_points_impl(
 
 Vector2i movement_range::compute_reachable_cells(world& w, Grid::Pass::Pool& pool, Grid::Object::Pool* objects,
                                                  point from, std::array<object_id, 2> excluded_blocker_ids, int n,
-                                                 int max_dist)
+                                                 int max_dist, ArrayView<u16> dist)
 {
     const auto div = (int)pool.params().div_size(), dc = (int)pool.params().div_count;
     const auto R = max_dist;
@@ -228,12 +232,9 @@ Vector2i movement_range::compute_reachable_cells(world& w, Grid::Pass::Pool& poo
     const auto g = Vector3i(from).xy();
     const auto origin = Vector2i{cell_of(g.x(), div), cell_of(g.y(), div)} - Vector2i{n};
     const auto z = from.chunk3().z;
-    if (arrayCapacity(dist) < count)
-        arrayReserve(dist, count + count/2);
-    if (arrayCapacity(passable) < count)
-        arrayReserve(passable, count + count/2);
-    arrayResize(dist, NoInit, count);
-    arrayResize(passable, NoInit, count);
+    fm_debug_assert(dist.size() == count);
+    ScratchBuffer<u8> passable;
+    passable.resize(NoInit, count);
 
     // TODO: much later, factions may decide which critters block, and a player standing in a doorway may be
     // pushed away.
@@ -287,19 +288,19 @@ Vector2i movement_range::compute_reachable_cells(world& w, Grid::Pass::Pool& poo
 
     const auto diag = (int)std::lrint(div*Math::sqrt(2.));
     const auto open = [&](int x, int y) {
-        return x >= 0 && y >= 0 && x < side && y < side && passable[y*side + x];
+        return x >= 0 && y >= 0 && x < side && y < side && passable[(u32)(y*side + x)];
     };
-    arrayClear(heap);
+    ScratchBuffer<u64> heap;
     // A bit is coarser than a point, so the cell of from is reached whatever its bit.
     dist[n*side + n] = 0;
-    arrayAppend(heap, (u64)(n*side + n));
+    heap.push_back((u64)(n*side + n));
     const auto visit_cells = [&]<bool HasDistanceLimit>() {
-        while (!heap.isEmpty())
+        while (!heap.empty())
         {
             if constexpr (HasDistanceLimit)
                 std::pop_heap(heap.begin(), heap.end(), std::greater<>{});
             const auto key = heap.back();
-            arrayRemoveSuffix(heap, 1);
+            heap.pop_back();
             const auto d = (int)(key >> 32), i = (int)(u32)key;
             if (d > dist[i])
                 continue;
@@ -317,7 +318,7 @@ Vector2i movement_range::compute_reachable_cells(world& w, Grid::Pass::Pool& poo
                     if (HasDistanceLimit && nd > R || nd >= dist[j])
                         continue;
                     dist[j] = (u16)nd;
-                    arrayAppend(heap, (u64)nd << 32 | (u32)j);
+                    heap.push_back((u64)nd << 32 | (u32)j);
                     if constexpr (HasDistanceLimit)
                         std::push_heap(heap.begin(), heap.end(), std::greater<>{});
                 }
