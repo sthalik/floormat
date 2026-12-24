@@ -614,6 +614,7 @@ void test_system_directories()
 {
 #ifdef _WIN32
     check_system_path(Path::homeDirectory());
+    fm_assert(Path::homeDirectory() == Path::fromNativeSeparators(std::getenv("USERPROFILE")));
     const auto configuration = Path::configurationDirectory("Floormat Tést"_s);
     check_system_path(configuration);
     fm_assert(Path::isDirectory(Path::path(*configuration)));

@@ -869,13 +869,13 @@ Containers::Optional<Containers::String> homeDirectory() {
     wchar_t* path = nullptr;
     /* This could fail for example with E_INVALIDARG for system accounts
        without a home folder */
-    const HRESULT result = SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &path);
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &path);
     /* The guard copies the pointer, so it's created only after the call. The
        string has to be freed even if the call fails. */
     Containers::ScopeGuard guard{path, CoTaskMemFree};
     if(result != S_OK) {
         Error err;
-        err << "Path::homeDirectory(): can't retrieve FOLDERID_Documents:";
+        err << "Path::homeDirectory(): can't retrieve FOLDERID_Profile:";
         Utility::Implementation::printWindowsErrorString(err, HRESULT_FACILITY(result) == FACILITY_WIN32 ? HRESULT_CODE(result) : DWORD(result));
         return {};
     }
