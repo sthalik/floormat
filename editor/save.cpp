@@ -4,6 +4,7 @@
 #include "floormat/settings.hpp"
 #include "src/world.hpp"
 #include "loader/loader.hpp"
+#include "serialize/savegame.hpp"
 #include "compat/debug.hpp"
 #include "compat/format.inl"
 #include "compat/path.hpp"
@@ -21,13 +22,20 @@ using namespace floormat::imgui;
 namespace {
 
 constexpr auto stock_save_dir = "save"_s, driver_save_dir = "driver-saves"_s;
-constexpr auto quicksave_file = "quicksave.dat"_s, quicksave_tmp = "quicksave.tmp"_s;
 
 // Returns an empty string when `user_data_dir` is empty.
 String user_save_directory(StringView user_data_dir)
 {
     // Path::join would return "save", the stock saves' directory.
     return user_data_dir ? Path::join(user_data_dir, "save"_s) : String{};
+}
+
+String quicksave_path(StringView dir, u16 version, StringView extension)
+{
+    char name[32];
+    const auto len = snformat(name, "quicksave-{}{}", version, extension);
+    fm_assert(len < sizeof name);
+    return Path::join(dir, StringView{name, len});
 }
 
 bool ensure_directory(StringView dir)
@@ -48,7 +56,8 @@ void app::do_quicksave()
     const auto dir = user_save_directory(M->settings().user_data_dir);
     if (!ensure_directory(dir))
         return;
-    const auto file = Path::join(dir, quicksave_file), tmp = Path::join(dir, quicksave_tmp);
+    const auto file = quicksave_path(dir, Serialize::proto_version, ".dat"_s),
+               tmp = quicksave_path(dir, Serialize::proto_version, ".tmp"_s);
     auto& world = M->world();
     world.collect(true);
     if (Path::exists(tmp))
@@ -61,11 +70,11 @@ void app::do_quicksave()
 
 void app::do_quickload()
 {
-    const auto file = Path::join(user_save_directory(M->settings().user_data_dir), quicksave_file);
-    if (!Path::exists(file))
-        fm_warn("no quicksave");
-    else
-        load_world_file(file);
+    const auto dir = user_save_directory(M->settings().user_data_dir);
+    for (auto version = Serialize::proto_version; version >= Serialize::proto_version_min; version--)
+        if (const auto file = quicksave_path(dir, version, ".dat"_s); Path::exists(file))
+            return load_world_file(file);
+    fm_warn("no quicksave");
 }
 
 void app::load_world_file(StringView path)

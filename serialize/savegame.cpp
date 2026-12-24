@@ -1,3 +1,4 @@
+#include "savegame.hpp"
 #include "binary-writer.inl"
 #include "binary-reader.inl"
 #include "compat/defs.hpp"
@@ -56,6 +57,8 @@ using floormat::Serialize::binary_reader;
 using floormat::Serialize::binary_writer;
 using floormat::Serialize::atlas_type;
 using floormat::Serialize::maybe_byteswap;
+using floormat::Serialize::proto_version;
+using floormat::Serialize::proto_version_min;
 
 namespace {
 
@@ -145,27 +148,7 @@ struct flag_field
 
 using proto_t  = u16;
 
-// ---------- proto versions ----------
-// 19: see old-savegame.cpp
-// 20: complete rewrite
-// 21: oops, forgot the object counter
-// 22: add object::speed
-// 23: switch object::delta to 32-bit
-// 24: switch object::offset_frac from Vector2us to u16
-// 25: add hole objects
-// 26: add checksum
-// 27: add light radius
-// 28: no longer tolerate bbox_size as an odd number
-// 29: add critter::anim_speed
-// 30: allow bbox_size as an odd number
-// 31: drop critter::offset_frac, store object::delta in ns
-// 32: add world frame number and game time
-// 33: move anim and scenery atlases under art/
-// 34: store chunk z as unsigned points above chunk_z_min, move z_offset from hole to object
-static constexpr proto_t proto_version = 34;
-
 static constexpr usize string_max          = 512;
-static constexpr proto_t proto_version_min  = 20;
 static constexpr i32 tile_size_z_before_proto_34 = 192;
 static constexpr auto file_magic            = ".floormat.save"_s;
 static constexpr auto chunk_magic           = (u16)0xadde;
