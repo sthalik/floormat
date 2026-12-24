@@ -1,0 +1,8 @@
+template<typename A> struct value_type { using type = A; };
+template<typename T, usize I, typename Tag> struct value_type<var<T, I, Tag>> { using type = T; };
+template<typename R, typename... As> consteval void check_columns() {
+  using C = decltype(columns(std::declval<const R&>())); static_assert(sizeof...(As) == std::tuple_size_v<C>, "a goal needs one argument per column");
+  if constexpr (sizeof...(As) == std::tuple_size_v<C>) []<usize... I>(std::index_sequence<I...>) {
+    static_assert(((std::is_same_v<As, anything_t> || std::is_same_v<typename value_type<As>::type, std::tuple_element_t<I, C>>) && ...), "an argument has another type than its column"); }(std::index_sequence_for<As...>{}); }
+template<typename T> struct exactly { template<std::same_as<T> U> operator U() const; };
+template<typename V> struct yield_probe { void operator()(std::same_as<typename V::type> auto) const; };
