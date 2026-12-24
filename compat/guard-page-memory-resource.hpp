@@ -25,10 +25,10 @@ public:
     fm_DISABLE_MOVE_COPY(guard_page_memory_resource);
 
     // alignment must be a power of two, at most max_alignment.
-    [[nodiscard]] void* allocate(usize bytes, usize alignment) noexcept;
+    [[nodiscard]] void* allocate(usize bytes, usize alignment, const void* owner = nullptr) noexcept;
     // p must be a live buffer. Aborts when another object allocated it,
-    // or when bytes or alignment differ from what allocate() got.
-    void deallocate(void* p, usize bytes, usize alignment) noexcept;
+    // or when the other arguments differ from what allocate() got.
+    void deallocate(void* p, usize bytes, usize alignment, const void* owner = nullptr) noexcept;
     u32 num_allocated_buffers() const noexcept;
 };
 

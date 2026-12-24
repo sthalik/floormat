@@ -1,6 +1,7 @@
 #pragma once
 #undef FM_NO_DEBUG
 #include "compat/assert.hpp"
+#include "compat/defs.hpp"
 
 namespace floormat {
 
@@ -118,6 +119,8 @@ void test_slab_buffer_freed_twice_multi_threaded();
 void test_slab_buffer_freed_twice_single_threaded();
 void test_slab_large_buffer_freed_inside_arena();
 void test_slab_two_threads_allocating_single_threaded();
+constexpr inline u32 num_slab_wrong_deallocations = 146 + 2 * fm_ASAN;
+[[noreturn]] void test_slab_wrong_deallocation(u32 i);
 void test_slide();
 void test_sorted_string_map();
 void test_spatial_index();

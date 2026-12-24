@@ -3,6 +3,7 @@
 #include "thread-id.hpp"
 #include "virtual-memory.hpp"
 #include <bit>
+#include <cstdlib>
 #include <new>
 
 namespace floormat::slab::detail {
@@ -1490,6 +1491,95 @@ void deallocate_large_buffer(void* p, usize bytes) noexcept
 }
 
 #ifndef FM_NO_DEBUG3
+namespace {
+
+constexpr u32 num_address_bits = 48, num_table_level_bits = 15, num_last_table_level_bits = 14;
+static_assert(num_address_bits == 2 * num_table_level_bits + num_last_table_level_bits + std::countr_zero(16u));
+
+// Entry i points to the entries for the addresses from i << 33. Both levels below are kept until exit.
+constinit void* allocated_buffer_table[1 << num_table_level_bits] = {};
+
+template<typename T>
+T* find_or_create_table_level(void** pointer, usize num_entries) noexcept
+{
+    void* level = atomic_load(pointer, memory_order::acquire);
+    if (!level)
+    {
+        void* const new_level = std::calloc(num_entries, sizeof(T));
+        if (!new_level)
+            fm_abort("slab::memory_resource: calloc of %zu bytes failed", num_entries * sizeof(T));
+        if (atomic_compare_exchange(pointer, level, new_level, memory_order::acq_rel))
+            level = new_level;
+        else
+            std::free(new_level);
+    }
+    return static_cast<T*>(level);
+}
+
+// Returns null when no buffer can start at p.
+allocated_buffer* find_allocated_buffer(const void* p) noexcept
+{
+    constexpr u32 num_entries = 1 << num_table_level_bits, num_last_entries = 1 << num_last_table_level_bits;
+    const u64 i = (u64)(uptr)p / 16;
+    if ((uptr)p % 16 != 0 || i >= u64{1} << (num_address_bits - 4))
+        return nullptr;
+    void** const level = find_or_create_table_level<void*>(
+        &allocated_buffer_table[i >> (num_table_level_bits + num_last_table_level_bits)], num_entries);
+    auto* const last_level = find_or_create_table_level<allocated_buffer>(
+        &level[(i >> num_last_table_level_bits) % num_entries], num_last_entries);
+    return &last_level[i % num_last_entries];
+}
+
+// found.owner is null when no buffer is allocated at p.
+void check_deallocation(const void* p, const allocated_buffer& found, const allocated_buffer& buffer) noexcept
+{
+    if (!found.owner)
+        fm_abort("slab::memory_resource: no buffer is allocated at %p", p);
+    else if (found.owner != buffer.owner)
+        fm_abort("slab::memory_resource: the buffer at %p is from another pool or memory_resource", p);
+    else if (found.bytes != buffer.bytes || found.alignment_shift != buffer.alignment_shift)
+        fm_abort("slab::memory_resource: the buffer at %p has %zu bytes aligned to %zu, deallocated as %zu aligned "
+                 "to %zu", p, (usize)found.bytes, usize{1} << found.alignment_shift, (usize)buffer.bytes,
+                 usize{1} << buffer.alignment_shift);
+}
+
+} // namespace
+
+void add_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept
+{
+    allocated_buffer* const entry = find_allocated_buffer(p);
+    fm_assert(entry && buffer.owner);
+    if (atomic_exchange(&entry->owner, buffer.owner, memory_order::acquire))
+        fm_abort("slab::memory_resource: the buffer at %p was allocated twice", p);
+    entry->bytes = buffer.bytes;
+    entry->alignment_shift = buffer.alignment_shift;
+}
+
+void remove_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept
+{
+    allocated_buffer found{};
+    if (allocated_buffer* const entry = find_allocated_buffer(p))
+    {
+        // Read before the exchange, since another thread may write them once it allocates p again.
+        found.bytes = entry->bytes;
+        found.alignment_shift = entry->alignment_shift;
+        found.owner = atomic_exchange(&entry->owner, nullptr, memory_order::release);
+    }
+    check_deallocation(p, found, buffer);
+}
+
+void check_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept
+{
+    allocated_buffer found{};
+    if (allocated_buffer* const entry = find_allocated_buffer(p))
+    {
+        found.bytes = entry->bytes;
+        found.alignment_shift = entry->alignment_shift;
+        found.owner = atomic_load(&entry->owner, memory_order::relaxed);
+    }
+    check_deallocation(p, found, buffer);
+}
+
 thread_collision_check::thread_collision_check(u64& calling_thread_id) noexcept:
     _calling_thread_id{calling_thread_id}
 {

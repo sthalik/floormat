@@ -226,7 +226,7 @@ u32 guard_page_memory_resource::num_allocated_buffers() const noexcept
     return num;
 }
 
-void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcept
+void* guard_page_memory_resource::allocate(usize bytes, usize alignment, const void* owner) noexcept
 {
     const mapping_layout L{bytes, alignment};
     char* const start = map_at_random_address(L, [this] {
@@ -238,7 +238,7 @@ void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcep
         return value;
     });
     char* const p = start + L.buffer_offset;
-    const buffer_header h{(u64)(uptr)this ^ _impl->cookie, bytes & ((u64{1} << 58) - 1),
+    const buffer_header h{(u64)(uptr)owner ^ _impl->cookie, bytes & ((u64{1} << 58) - 1),
                           (u64)std::countr_zero(alignment) & 63};
 #if fm_ASAN
     __asan_unpoison_memory_region(p - sizeof h, sizeof h);
@@ -257,20 +257,23 @@ void* guard_page_memory_resource::allocate(usize bytes, usize alignment) noexcep
     return p;
 }
 
-void guard_page_memory_resource::deallocate(void* p, usize bytes, usize alignment) noexcept
+void guard_page_memory_resource::deallocate(void* p, usize bytes, usize alignment, const void* owner) noexcept
 {
+    fm_assert(p);
     buffer_header h;
     char* const header = static_cast<char*>(p) - sizeof h;
+    _lock.lock();
 #if fm_ASAN
     __asan_unpoison_memory_region(header, sizeof h);
 #endif
     std::memcpy(&h, header, sizeof h);
-    if (!_impl || h.owner_xor_cookie != ((u64)(uptr)this ^ _impl->cookie)) [[unlikely]]
-        fm_abort("guard_page_memory_resource: %p is no live buffer of this object", p);
+    if (!_impl || h.owner_xor_cookie != ((u64)(uptr)owner ^ _impl->cookie)) [[unlikely]]
+        fm_abort("guard_page_memory_resource: %p is no live buffer of this object and owner", p);
     else if (h.bytes != bytes || usize{1} << h.alignment_shift != alignment) [[unlikely]]
         fm_abort("guard_page_memory_resource: the buffer at %p has %zu bytes aligned to %zu, deallocated as %zu "
                  "aligned to %zu", p, (usize)h.bytes, usize{1} << h.alignment_shift, bytes, alignment);
-    _lock.lock();
+    // Another thread deallocating p before the pages are unmapped must not find the owner.
+    std::memset(header, 0, sizeof h);
     _num_allocated_buffers--;
     _lock.unlock();
     const mapping_layout L{bytes, alignment};
