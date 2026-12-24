@@ -134,6 +134,19 @@ constexpr wrong_deallocation<R> wrong_deallocations[] = {
     {"array with the byte count of a large buffer", [](R& r) {
         r.template deallocate_array<16>(r.template allocate_array<16>(100), large_buffer_bytes);
     }},
+    {"array reallocated within its size class after its deallocation", [](R& r) {
+        void* const p = r.template allocate_array<16>(100);
+        r.template deallocate_array<16>(p, 100);
+        (void)r.template reallocate_array<16>(p, 100, 110);
+    }},
+    {"array reallocated with the byte count of another size class", [](R& r) {
+        (void)r.template reallocate_array<16>(r.template allocate_array<16>(100), 1000, 1010);
+    }},
+    {"array after its reallocation to another size class", [](R& r) {
+        void* const p = r.template allocate_array<16>(100);
+        (void)r.template reallocate_array<16>(p, 100, 1000);
+        r.template deallocate_array<16>(p, 100);
+    }},
     {"extent twice", [](R& r) {
         void* const p = r.template allocate_array<16>(extent_bytes);
         r.template deallocate_array<16>(p, extent_bytes);

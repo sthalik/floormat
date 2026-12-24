@@ -121,7 +121,7 @@ void test_slab_cached_array_freed_twice();
 void test_slab_wrong_deallocation_with_cached_arrays(u32 i);
 void test_slab_large_buffer_freed_inside_arena();
 void test_slab_two_threads_allocating_single_threaded();
-constexpr inline u32 num_slab_wrong_deallocations = 146 + 2 * fm_ASAN;
+constexpr inline u32 num_slab_wrong_deallocations = 158 + 2 * fm_ASAN;
 [[noreturn]] void test_slab_wrong_deallocation(u32 i);
 void test_slide();
 void test_sorted_string_map();

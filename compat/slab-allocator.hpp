@@ -762,6 +762,10 @@ public:
         requires (std::has_single_bit(Align) && Align <= max_alignment);
     template<usize Align> [[fm_always_inline]] void deallocate_array(void* p, usize bytes) noexcept
         requires (std::has_single_bit(Align) && Align <= max_alignment);
+    // Returns the array p resized from old_bytes to bytes. Under buffer_source::slabs, that is p itself when both
+    // sizes have the same size class. Otherwise the contents move to a new array and p is freed.
+    template<usize Align> [[nodiscard]] void* reallocate_array(void* p, usize old_bytes, usize bytes) noexcept
+        requires (std::has_single_bit(Align) && Align <= max_alignment);
 
     // Gives back empty slabs and decommits free extents except their end pages and the 2 MiB pages they hold in
     // part. Slabs holding buffers cached by other threads, or owned by them, stay.

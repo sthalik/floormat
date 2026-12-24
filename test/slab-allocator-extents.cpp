@@ -800,6 +800,43 @@ template<slab::thread_model Model>
     fm_assert(has_num_allocated_buffers_in_each_class(r, 0));
 }
 
+template<slab::tunables Tunables, usize Align>
+[[fm_noinline]] void test_arrays_reallocated()
+{
+    using R = slab::memory_resource<void, Tunables>;
+    constexpr bool has_slabs = Tunables.buffer_source == slab::buffer_source::slabs;
+    constexpr u32 sizes[] = {
+        1, 16, 17, 100, 110, 112, 113, 500, 512, 513, 640, 5000, 5120, 5121, 8192, 8193, 32000, 32768,
+        32769, 40'000, 100'000,
+    };
+    // Returns 0 for a size that comes from no pool.
+    const auto pool_buffer_bytes = [](usize bytes) -> usize {
+        const usize ret = bytes <= 32768 ? slab::detail::array_size_class_bytes(bytes, Align) : 0;
+        return ret <= Tunables.max_slab_bytes ? ret : 0;
+    };
+    R r;
+    u32 serial = 0;
+    for (const u32 old_bytes : sizes)
+        for (const u32 bytes : sizes)
+        {
+            char* const p = static_cast<char*>(r.template allocate_array<Align>(old_bytes));
+            write_pattern(p, old_bytes, ++serial);
+            char* const q = static_cast<char*>(r.template reallocate_array<Align>(p, old_bytes, bytes));
+            fm_assert((uptr)q % Align == 0 && r.num_allocated_buffers() == 1);
+            fm_assert(has_pattern(q, std::min(old_bytes, bytes), serial));
+            const usize buffer_bytes = pool_buffer_bytes(bytes);
+            if (has_slabs)
+                fm_assert((q == p) == (buffer_bytes && buffer_bytes == pool_buffer_bytes(old_bytes)));
+#if fm_ASAN
+            fm_assert(!is_poisoned(q + bytes - 1));
+            fm_assert(!has_slabs || bytes >= buffer_bytes || is_poisoned(q + bytes));
+#endif
+            write_pattern(q, bytes, serial);
+            r.template deallocate_array<Align>(q, bytes);
+            fm_assert(r.num_allocated_buffers() == 0);
+        }
+}
+
 template<slab::tunables Tunables>
 [[fm_noinline]] void test_arrays_of_two_sizes_sharing_pool()
 {
@@ -1372,6 +1409,13 @@ void run_slab_allocator_extent_tests()
     test_arrays_of_two_sizes_sharing_pool<without_guard_pages(single_threaded)>();
     test_arrays_of_two_sizes_sharing_pool<slab::tunables{.buffer_source = slab::buffer_source::guard_pages}>();
     test_arrays_of_two_sizes_sharing_pool<slab::tunables{.buffer_source = slab::buffer_source::operator_new}>();
+    test_arrays_reallocated<without_guard_pages(single_threaded), 16>();
+    test_arrays_reallocated<without_guard_pages(single_threaded), 256>();
+    test_arrays_reallocated<without_guard_pages(multi_threaded), 16>();
+    test_arrays_reallocated<with_arrays_mapped_above_largest_slab, 16>();
+    test_arrays_reallocated<with_8_kib_slabs, 16>();
+    test_arrays_reallocated<slab::tunables{.buffer_source = slab::buffer_source::guard_pages}, 16>();
+    test_arrays_reallocated<slab::tunables{.buffer_source = slab::buffer_source::operator_new}, 16>();
     test_freed_array_extent_merging_and_serving_slab();
     test_freed_arrays_merging_with_free_extent_between_them<single_threaded>(1536 << 10, 1024 << 10, false);
     test_freed_arrays_merging_with_free_extent_between_them<single_threaded>(1024 << 10, 1536 << 10, false);

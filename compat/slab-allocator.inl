@@ -1555,6 +1555,31 @@ void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize by
 }
 
 template<typename Tag, tunables Tunables>
+template<usize Align>
+void* memory_resource<Tag, Tunables>::reallocate_array(void* p, usize old_bytes, usize bytes) noexcept
+    requires (std::has_single_bit(Align) && Align <= max_alignment)
+{
+    if constexpr (has_slabs)
+        if (old_bytes <= detail::max_array_size_class_bytes && bytes <= detail::max_array_size_class_bytes)
+        {
+            const u32 index = array_size_class_index<Align>(bytes);
+            if (index != (u32)-1 && index == array_size_class_index<Align>(old_bytes))
+            {
+                const auto _ = check_thread_collision();
+                mark_array_freed<Align>(p, old_bytes);
+                mark_array_allocated<Align>(p, bytes);
+                detail::poison_memory_region(p, detail::array_size_class_bytes(bytes, Align));
+                detail::unpoison_memory_region(p, bytes);
+                return p;
+            }
+        }
+    void* const q = allocate_array<Align>(bytes);
+    std::memcpy(q, p, old_bytes < bytes ? old_bytes : bytes);
+    deallocate_array<Align>(p, old_bytes);
+    return q;
+}
+
+template<typename Tag, tunables Tunables>
 void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
 {
     const auto _ = check_thread_collision();
