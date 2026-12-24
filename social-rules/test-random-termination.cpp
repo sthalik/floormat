@@ -1,4 +1,3 @@
-// Built by check-termination.sh, which makes set() callable at run time.
 #include "operator-tree.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +64,34 @@ constexpr auto new_a = row_of<&world::a>();
 constexpr auto new_b = row_of<&world::b>();
 constexpr auto new_c = row_of<&world::claims>();
 
+heap_tree copy_of(tree_view t)
+{
+    heap_tree ret;
+    append_tree(ret, t);
+    return ret;
+}
+heap_tree join_trees(op kind, tree_view a, tree_view b)
+{
+    heap_tree ret;
+    int i = append_tree(ret, a), j = append_tree(ret, b);
+    ret.add({.kind = kind, .arg = {i, j, -1}});
+    return ret;
+}
+heap_tree less_than(tree_view a, tree_view b)
+{
+    heap_tree ret;
+    std::array values{append_tree(ret, a), append_tree(ret, b)};
+    append_call(ret, &decltype(is_less)::traits::fn, {values.data(), values.size()});
+    return ret;
+}
+heap_tree no_row(const auto& row, tree_view condition)
+{
+    heap_tree ret;
+    int i = append_any(ret, row.id, row.fn, condition);
+    ret.add({.kind = op::negate, .arg = {i, -1, -1}});
+    return ret;
+}
+
 struct random_rules
 {
     u64 state;
@@ -92,63 +119,89 @@ struct random_rules
         default: return one_of(c.person, c.tellers_claim, c.row_id);
         }
     }
-    typed<u32> expression()
+    heap_tree expression()
     {
         switch (number_below(9))
         {
-        case 0: return one_more(column());
-        case 1: return larger_of(column(), column());
-        case 2: return sum_of(column(), column());
-        case 3: return lift(number_below(3));
-        default: return column();
+        case 0: return copy_of(one_more(column()));
+        case 1: return copy_of(larger_of(column(), column()));
+        case 2: return copy_of(sum_of(column(), column()));
+        case 3: return copy_of(lift(number_below(3)));
+        default: return copy_of(column());
         }
     }
-    typed<bool> comparison_with(const auto& other_column, const typed<u32>& added)
+    heap_tree comparison_with(const auto& other_column, const heap_tree& added)
     {
-        return number_below(8) ? other_column == added : other_column == expression();
+        return join_trees(op::equal, lift(other_column), number_below(8) ? added : expression());
     }
-    typed<bool> absence_of(const auto& other, const auto& first, const auto& second, const typed<u32>& e, const typed<u32>& g)
+    heap_tree absence_of(const auto& other, const auto& first, const auto& second, const heap_tree& e, const heap_tree& g)
     {
         switch (number_below(3))
         {
-        case 0: return !any(other, comparison_with(first, e));
-        case 1: return !any(other, comparison_with(second, g));
-        default: return !any(other, comparison_with(first, e) && comparison_with(second, g));
+        case 0: return no_row(other, comparison_with(first, e));
+        case 1: return no_row(other, comparison_with(second, g));
+        default: return no_row(other, join_trees(op::both, comparison_with(first, e), comparison_with(second, g)));
         }
     }
-    rule next_rule()
+    heap_tree condition(const heap_tree& e, const heap_tree& g)
+    {
+        auto when = copy_of(is_less(lift(0u), lift(1u)));
+        for (u32 num_left = number_below(3); num_left; num_left--)
+            when = join_trees(op::both, when, number_below(3) ? join_trees(op::equal, column(), expression())
+                                                              : less_than(column(), expression()));
+        if (number_below(3))
+            return when;
+        switch (number_below(8) ? target : number_below(3))
+        {
+        case 0: return join_trees(op::both, when, absence_of(other_a, other_a.first, other_a.second, e, g));
+        case 1: return join_trees(op::both, when, absence_of(other_b, other_b.first, other_b.second, e, g));
+        default: return join_trees(op::both, when, absence_of(other_c, other_c.person, other_c.tellers_claim, e, g));
+        }
+    }
+    void add_sources(clause& x) const
+    {
+        switch (rows_read)
+        {
+        case 0: return x.add_source(a);
+        case 1: return x.add_source(b);
+        case 5: return x.add_source(c);
+        default: x.add_source(a);
+        }
+        switch (rows_read)
+        {
+        case 2: return x.add_source(b);
+        case 3: return x.add_source(n);
+        default: return x.add_source(listed);
+        }
+    }
+    heap_rule next_rule()
     {
         rows_read = number_below(6);
         target = number_below(3);
+        clause x;
+        add_sources(x);
         auto e = expression(), g = expression();
-        auto when = is_less(lift(0u), lift(1u));
-        for (u32 num_left = number_below(3); num_left; num_left--)
-            when = number_below(3) ? when && column() == expression() : when && is_less(column(), expression());
-        if (!number_below(3))
-            switch (number_below(8) ? target : number_below(3))
-            {
-            case 0: when = when && absence_of(other_a, other_a.first, other_a.second, e, g); break;
-            case 1: when = when && absence_of(other_b, other_b.first, other_b.second, e, g); break;
-            default: when = when && absence_of(other_c, other_c.person, other_c.tellers_claim, e, g); break;
-            }
-        auto finish = [&](const from_clause& rows) {
-            switch (target)
-            {
-            case 0: return rows.when(when).set(new_a.first = e, new_a.second = g);
-            case 1: return rows.when(when).set(new_b.first = e, new_b.second = g);
-            default: return rows.when(when).set(new_c.person = e, new_c.tellers_claim = g, new_c.row_id = new_id<u32>());
-            }
-        };
-        switch (rows_read)
+        x.set_condition(condition(e, g), {});
+        auto assign = [&](const auto& column, tree_view value) { x.assign(column.table, column.width, column_index(column), value); };
+        switch (target)
         {
-        case 0: return finish(from(a));
-        case 1: return finish(from(b));
-        case 2: return finish(from(a, b));
-        case 3: return finish(from(a, n));
-        case 4: return finish(from(a, listed));
-        default: return finish(from(c));
+        case 0:
+            assign(new_a.first, e);
+            assign(new_a.second, g);
+            break;
+        case 1:
+            assign(new_b.first, e);
+            assign(new_b.second, g);
+            break;
+        default:
+            assign(new_c.person, e);
+            assign(new_c.tellers_claim, g);
+            assign(new_c.row_id, new_id<u32>());
         }
+        x.finish();
+        return x.r;
     }
+    template<typename T, usize I> static int column_index(const ::column<T, I>&) { return int(I); }
 };
 
 constexpr int max_runs = 150;
@@ -183,7 +236,8 @@ int main(int, char** argv)
     for (u64 seed = first_seed; seed < first_seed + num_seeds; seed++)
     {
         random_rules random{seed * 0x9E3779B97F4A7C15u};
-        std::array rules{random.next_rule(), random.next_rule(), random.next_rule()};
+        std::array heap_rules{random.next_rule(), random.next_rule(), random.next_rule()};
+        std::array rules{heap_rules[0].view(), heap_rules[1].view(), heap_rules[2].view()};
         if (random.number_below(2))
             rules[1] = rules[0];
         if (random.number_below(2))

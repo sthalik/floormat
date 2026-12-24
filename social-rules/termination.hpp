@@ -12,11 +12,28 @@ struct termination_result
 struct termination_check
 {
     // Only the first rule with a target has the flags for that table's columns.
-    using column_flags = floormat::HeapArray<std::array<bool, 8>[]>;
+    struct column_flags
+    {
+        usize num_columns;
+        floormat::HeapArray<bool[]> flags;
+
+        constexpr bool& operator[](usize rule_index, usize column) { return flags[rule_index * num_columns + column]; }
+        constexpr bool operator[](usize rule_index, usize column) const { return flags[rule_index * num_columns + column]; }
+    };
 
     const rule* rules;
     usize num_rules;
-    column_flags is_finite{floormat::ValueInit, num_rules};
+    column_flags is_finite = make_column_flags(false);
+
+    constexpr column_flags make_column_flags(bool value) const
+    {
+        usize num_columns = 0;
+        for (usize i = 0; i < num_rules; i++)
+            num_columns = std::max(num_columns, rules[i].set.size());
+        column_flags ret{num_columns, floormat::HeapArray<bool[]>{floormat::DefaultInit, num_rules * num_columns}};
+        std::fill_n(ret.flags.get(), ret.flags.size(), value);
+        return ret;
+    }
 
     constexpr usize index_of_table(const functions* table) const
     {
@@ -26,16 +43,16 @@ struct termination_check
         return i;
     }
 
-    constexpr bool has_flag(const column_flags& flags, const functions* table, i8 column, bool default_flag) const
+    constexpr bool has_flag(const column_flags& flags, const functions* table, int column, bool default_flag) const
     {
         usize i = index_of_table(table);
-        return i < num_rules ? flags[i][usize(column)] : default_flag;
+        return i < num_rules ? flags[i, usize(column)] : default_flag;
     }
 
     static constexpr bool is_new_id(const node& x) { return x.kind == op::literal && x.id; }
     static constexpr bool can_make_new_value(const node& x) { return is_new_id(x) || x.kind == op::call && x.fn->can_make_new_value; }
 
-    static constexpr bool is_same_expression(const tree& t, int i, int j)
+    static constexpr bool is_same_expression(tree_view t, int i, int j)
     {
         if (i < 0 || j < 0)
             return i == j;
@@ -53,12 +70,12 @@ struct termination_check
         const node& x = r.t[i];
         // commit() gives out one id for each combination of the row's other columns.
         if (is_new_id(x))
-            for (usize c = 0; c < usize(r.width); c++)
-                if (int j = r.set[c] - 1; !is_new_id(r.t[j]) && predicate(j))
+            for (int j : r.set)
+                if (!is_new_id(r.t[j]) && predicate(j))
                     return true;
         if (x.kind == op::value && predicate(r.from[usize(x.slot)].range))
             return true;
-        for (i8 a : x.arg)
+        for (int a : x.arg)
             if (a >= 0 && predicate(a))
                 return true;
         return false;
@@ -66,9 +83,9 @@ struct termination_check
 
     static constexpr bool has_equal_expression(const rule& r, int i, auto&& predicate)
     {
-        for (usize c = 0; c < usize(r.conj_count); c++)
+        for (int c : r.conj)
         {
-            const node& x = r.t[r.conj[c]];
+            const node& x = r.t[c];
             if (x.kind == op::equal || x.kind == op::columns_equal)
                 for (usize k : {0u, 1u})
                     if (is_same_expression(r.t, x.arg[k], i) && predicate(x.arg[1 - k]))
@@ -79,8 +96,8 @@ struct termination_check
 
     static constexpr bool is_equal_to_literal(const rule& r, const node& column)
     {
-        for (usize c = 0; c < usize(r.conj_count); c++)
-            if (const node& x = r.t[r.conj[c]]; x.kind == op::column_is_literal && x.slot == column.slot && x.col == column.col)
+        for (int c : r.conj)
+            if (const node& x = r.t[c]; x.kind == op::column_is_literal && x.slot == column.slot && x.col == column.col)
                 return true;
         return false;
     }
@@ -92,7 +109,7 @@ struct termination_check
         if (x.kind == op::column)
             is_finite_itself = has_flag(assumed, r.from[usize(x.slot)].fn, x.col, true);
         else if (x.kind == op::value || x.kind == op::literal || x.kind == op::call && !x.fn->is_predicate
-                 || x.kind == op::unify || x.kind == op::apply_substitution)
+                 || x.kind == op::argument || x.kind == op::unify || x.kind == op::apply_substitution)
         {
             // Assuming that the column a new value goes to is finite would prove that adding 1 to it forever ends.
             const auto& allowed = can_make_new_value(x) ? is_finite : assumed;
@@ -116,8 +133,8 @@ struct termination_check
         const node& own_row = r.t[negation.arg[0]];
         if (own_row.kind != op::any || own_row.fn != r.target)
             return false;
-        auto is_added_value = [&](i8 column, int i) {
-            int added = r.set[usize(column)] - 1;
+        auto is_added_value = [&](int column, int i) {
+            int added = r.set[usize(column)];
             auto is_added = [&](int j) { return is_same_expression(r.t, j, added); };
             return (is_added(i) || has_equal_expression(r, i, is_added)) && has_finite_values(r, added, is_finite);
         };
@@ -125,10 +142,12 @@ struct termination_check
         if (own_row.arg[0] >= 0)
             each_conjunct(r.t, own_row.arg[0], [&](int i) {
                 const node& x = r.t[i];
+                if (is_literal_true(x))
+                    return;
                 bool is_compared_with_added = false;
                 if (x.kind == op::column_is_literal && x.slot == own_row.slot)
                 {
-                    const node& added = r.t[r.set[usize(x.col)] - 1];
+                    const node& added = r.t[r.set[usize(x.col)]];
                     is_compared_with_added = added.kind == op::literal && !is_new_id(added) && added.literal == x.literal;
                 }
                 else if (x.kind == op::equal || x.kind == op::columns_equal)
@@ -144,8 +163,8 @@ struct termination_check
     {
         if (r.is_termination_assumed)
             return true;
-        for (usize c = 0; c < usize(r.conj_count); c++)
-            if (is_absence_of_own_rows(r, r.t[r.conj[c]]))
+        for (int c : r.conj)
+            if (is_absence_of_own_rows(r, r.t[c]))
                 return true;
         return false;
     }
@@ -154,9 +173,7 @@ struct termination_check
     {
         for (bool has_changed = true; has_changed; )
         {
-            column_flags candidates{floormat::ValueInit, num_rules};
-            for (usize i = 0; i < num_rules; i++)
-                candidates[i].fill(true);
+            auto candidates = make_column_flags(true);
             for (bool has_removed = true; has_removed; )
             {
                 has_removed = false;
@@ -165,18 +182,16 @@ struct termination_check
                     const rule& r = rules[i];
                     if (has_end(r))
                         continue;
-                    auto& columns = candidates[index_of_table(r.target)];
-                    for (usize c = 0; c < usize(r.width); c++)
-                        if (columns[c] && !has_finite_values(r, r.set[c] - 1, candidates))
+                    usize table = index_of_table(r.target);
+                    for (usize c = 0; c < r.set.size(); c++)
+                        if (candidates[table, c] && !has_finite_values(r, r.set[c], candidates))
                         {
-                            columns[c] = false;
+                            candidates[table, c] = false;
                             has_removed = true;
                         }
                 }
             }
-            has_changed = false;
-            for (usize i = 0; i < num_rules; i++)
-                has_changed |= candidates[i] != is_finite[i];
+            has_changed = !std::equal(is_finite.flags.get(), is_finite.flags.get() + is_finite.flags.size(), candidates.flags.get());
             is_finite = std::move(candidates);
         }
     }
@@ -184,7 +199,7 @@ struct termination_check
     constexpr bool has_flagged_column(const rule& r, int i, const column_flags& flags) const
     {
         const node& x = r.t[i];
-        return x.kind == op::column && x.slot < r.from_count && has_flag(flags, r.from[usize(x.slot)].fn, x.col, false)
+        return x.kind == op::column && x.slot < int(r.from.size()) && has_flag(flags, r.from[usize(x.slot)].fn, x.col, false)
             || has_operand(r, i, [&](int j) { return has_flagged_column(r, j, flags); });
     }
 
@@ -195,18 +210,18 @@ struct termination_check
 
     constexpr bool is_calculated_from_itself(usize i, usize column) const
     {
-        int calculated = rules[i].set[column] - 1;
+        int calculated = rules[i].set[column];
         if (!has_new_value(rules[i], calculated))
             return false;
-        column_flags dependent_columns{floormat::ValueInit, num_rules};
-        dependent_columns[index_of_table(rules[i].target)][column] = true;
+        auto dependent_columns = make_column_flags(false);
+        dependent_columns[index_of_table(rules[i].target), column] = true;
         for (bool has_added = true; has_added; )
         {
             has_added = false;
             for (usize j = 0; j < num_rules; j++)
-                for (usize c = 0; c < usize(rules[j].width); c++)
-                    if (bool& flag = dependent_columns[index_of_table(rules[j].target)][c];
-                        !flag && !has_end(rules[j]) && has_flagged_column(rules[j], rules[j].set[c] - 1, dependent_columns))
+                for (usize c = 0; c < rules[j].set.size(); c++)
+                    if (bool& flag = dependent_columns[index_of_table(rules[j].target), c];
+                        !flag && !has_end(rules[j]) && has_flagged_column(rules[j], rules[j].set[c], dependent_columns))
                     {
                         flag = true;
                         has_added = true;
@@ -219,8 +234,8 @@ struct termination_check
     {
         termination_result ret;
         for (usize i = 0; i < num_rules; i++)
-            for (usize c = 0; c < usize(rules[i].width); c++)
-                if (!is_finite[index_of_table(rules[i].target)][c] && !has_end(rules[i]))
+            for (usize c = 0; c < rules[i].set.size(); c++)
+                if (!is_finite[index_of_table(rules[i].target), c] && !has_end(rules[i]))
                 {
                     if (is_calculated_from_itself(i, c))
                         return {int(i), int(c)};

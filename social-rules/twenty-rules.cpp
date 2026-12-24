@@ -33,7 +33,7 @@ constexpr auto b = row_of<&social::acquainted>();
 constexpr auto rules = std::tuple{TWENTY};
 void run_all(social& w) { run_rules<rules>(w); }
 #else
-constexpr rule rules[] = {TWENTY};
+constexpr rule_list rules{TWENTY};
 #if FORM == INTERPRETED
 void run_all(social& w) { for (auto& r : rules) run(&w, r); }
 #else

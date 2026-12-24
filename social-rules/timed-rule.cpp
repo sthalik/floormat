@@ -31,7 +31,7 @@ constexpr auto a = row_of<&social::acquainted>();
 #if FORM == TYPED
 constexpr auto rules = std::tuple{TELL_FRIENDS};
 #elif FORM != BY_HAND
-constexpr rule rules[] = {TELL_FRIENDS};
+constexpr rule_list rules{TELL_FRIENDS};
 #endif
 #if FORM == BY_HAND
 template<typename Row> std::pair<const Row*, const Row*> rows_with_first(const Row* b, usize count, u64 v)

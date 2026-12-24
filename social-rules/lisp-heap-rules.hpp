@@ -5,7 +5,8 @@ namespace floormat::lisp {
 
 struct heap_rules
 {
-    HeapArray<rule[]> rules; // Their locations have no file name.
+    HeapArray<rule[]> rules; // Views of owned_rules, whose locations have no file name.
+    HeapArray<heap_rule[]> owned_rules;
     error_message error;
 
     bool has_error() const;

@@ -22,19 +22,19 @@ template<const auto& Names> struct rule_matcher : rule_builder
         return item_named<Name> ? item_named<Name>->type : nullptr;
     }
     template<auto P, fixed_string Name, typename... Args>
-    constexpr i8 add_call(list_type<'(', P, symbol_type<Name>, Args...>, text_position at)
+    constexpr int add_call(list_type<'(', P, symbol_type<Name>, Args...>, text_position at)
     {
         constexpr const named_item& function = *item_named<Name>;
         if (!start_call(function, sizeof...(Args), at))
             return -1;
-        node call{.kind = op::call, .fn = function.fn};
+        growable_array<int> values;
         u32 i = 0;
-        ((i++, has_error() ? void() : void(call.arg[i - 1] = add_value(Args{}, P.of_item[i], function.parameters[i - 1]))), ...);
-        return finish_call(call, function, at);
+        ((i++, has_error() ? void() : void(values.add(add_value(Args{}, P.of_item[i], function.parameters[i - 1])))), ...);
+        return finish_call(values, function);
     }
     using rule_builder::add_value;
     template<auto P, fixed_string Name, typename... Args>
-    constexpr i8 add_value(list_type<'(', P, symbol_type<Name>, Args...> call, text_position at, const parameter& expected)
+    constexpr int add_value(list_type<'(', P, symbol_type<Name>, Args...> call, text_position at, const parameter& expected)
     {
         if constexpr (!has_kind<Name, named_item_kind::function>)
             return fail_no_call(at);
@@ -111,15 +111,15 @@ template<const auto& Names> struct rule_matcher : rule_builder
     constexpr void match_value(condition_list& list, const table_row& row, u32 column,
                                list_type<'(', P, symbol_type<Name>, Args...> call, text_position at)
     {
-        match_node(list, row, column, add_value(call, at, row.table->parameters[column]), at);
+        match_node(list, row, column, add_value(call, at, row.table->parameters[column]));
     }
     template<auto P, typename... Items>
-    constexpr void match_values(condition_list& list, const table_row& row, u32 column, list_type<'[', P, Items...>, text_position at)
+    constexpr void match_values(condition_list& list, const table_row& row, u32 column, list_type<'[', P, Items...>)
     {
         u32 i = 0;
         ((match_value(list, row, column + i, Items{}, P.of_item[i]), i++), ...);
         if constexpr (constexpr usize count = sizeof...(Items); count > 0)
-            match_last_value(list, row, column + count - 1, Items...[count - 1]{}, at);
+            match_last_value(list, row, column + count - 1, Items...[count - 1]{});
     }
     using rule_builder::match_argument;
     template<auto P, fixed_string Name, typename... Args>
@@ -139,8 +139,8 @@ template<const auto& Names> struct rule_matcher : rule_builder
             fail_no_call(at);
         else if (can_be_list(values, sizeof...(Items), *row.table, at))
         {
-            match_values(list, row, column, values, at);
-            match_end(list, row, column + sizeof...(Items), at);
+            match_values(list, row, column, values);
+            match_end(list, row, column + sizeof...(Items));
         }
     }
     template<auto P, typename Rest, typename... Items>
@@ -151,7 +151,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
             fail_no_call(at);
         else if (can_be_list(list_type<'[', P, Items..., Rest>{}, sizeof...(Items), *row.table, at))
         {
-            match_values(list, row, column, list_type<'[', P, Items...>{}, at);
+            match_values(list, row, column, list_type<'[', P, Items...>{});
             match_rest(list, row, column + sizeof...(Items), Rest{}, P.of_item[sizeof...(Items)]);
         }
     }
@@ -168,10 +168,10 @@ template<const auto& Names> struct rule_matcher : rule_builder
 
     // Returns the node of the first column's value and takes it out of indices.
     template<char Opener, auto P, typename... Items>
-    constexpr i8 add_key(const named_item& table, argument_indices& indices, list_type<Opener, P, Items...>)
+    constexpr int add_key(const named_item& table, argument_indices& indices, list_type<Opener, P, Items...>)
     {
         int i = 0, first = indices[0];
-        i8 key = -1;
+        int key = -1;
         ((i++ == first && has_key(table, Items{})
               ? void((indices[0] = -1, key = add_value(Items{}, P.of_item[i - 1], table.parameters[0]))) : void()), ...);
         return key;
@@ -180,13 +180,13 @@ template<const auto& Names> struct rule_matcher : rule_builder
     template<typename Row> constexpr void add_absence(const named_item& table, Row x, text_position at)
     {
         argument_indices indices;
-        if (!find_arguments(table, x, at, indices) || !can_add_absence(at))
+        if (!find_arguments(table, x, at, indices))
             return;
-        auto row = add_absent_row(table);
-        i8 key = add_key(table, indices, arguments_of(x));
+        auto row = absent_row_of(table);
+        int key = add_key(table, indices, arguments_of(x));
         condition_list matches;
         match_row(matches, row, indices, arguments_of(x));
-        add_absence(row, key, matches, at);
+        add_absence(row, key, matches);
     }
     template<typename A, typename B>
     constexpr void add_equality(A a, text_position a_at, B b, text_position b_at, bool is_equal, text_position at)
@@ -194,8 +194,8 @@ template<const auto& Names> struct rule_matcher : rule_builder
         const auto* type = find_common_type(find_type(a), a, a_at, find_type(b), b, b_at, at);
         if (!type)
             return;
-        i8 a_node = add_value(a, a_at, {.type = type}), b_node = add_value(b, b_at, {.type = type});
-        add_condition(conditions, add_operator(is_equal ? op::equal : op::not_equal, a_node, b_node, at), at);
+        int a_node = add_value(a, a_at, {.type = type}), b_node = add_value(b, b_at, {.type = type});
+        add_condition(conditions, add_operator(is_equal ? op::equal : op::not_equal, a_node, b_node));
     }
 
     using rule_builder::add_operand;
@@ -204,7 +204,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
                                               const parameter& expected)
     {
         unification_operand operand;
-        add_operand_value(operand, add_value(call, at, expected), at);
+        operand.nodes.add(add_value(call, at, expected));
         return operand;
     }
     template<auto P, typename... Items>
@@ -213,7 +213,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
         unification_operand operand{.is_list = true};
         u32 i = 0;
         ((can_be_in_list(Items{}, P.of_item[i])
-              ? add_operand_value(operand, add_value(Items{}, P.of_item[i], expected), P.of_item[i]) : void(), i++), ...);
+              ? void(operand.nodes.add(add_value(Items{}, P.of_item[i], expected))) : void(), i++), ...);
         return operand;
     }
     template<auto P, typename Rest, typename... Items>
@@ -229,11 +229,10 @@ template<const auto& Names> struct rule_matcher : rule_builder
     constexpr void bind_condition(list_type<'(', P, symbol_type<"in">, Value, list_type<'(', Q, symbol_type<Name>, Args...>>,
                                   text_position at)
     {
-        const auto* source = add_source(at);
-        if constexpr (!has_kind<Name, named_item_kind::list_function>)
+        if constexpr (has_kind<Name, named_item_kind::list_function>)
+            bind_variable(Value{}, P.of_item[1], {.type = item_named<Name>->type, .row = {nullptr, add_source(nullptr)}});
+        else
             fail_no_listed_value(at);
-        else if (source)
-            bind_variable(Value{}, P.of_item[1], {.type = item_named<Name>->type, .row = {nullptr, source->id}});
     }
     template<auto P, fixed_string Name, typename... Args>
     constexpr void bind_condition(list_type<'(', P, symbol_type<Name>, Args...> x, text_position at)
@@ -241,15 +240,12 @@ template<const auto& Names> struct rule_matcher : rule_builder
         if constexpr (has_kind<Name, named_item_kind::table>)
         {
             constexpr const named_item& table = *item_named<Name>;
-            auto* source = add_source(at);
+            int slot = add_source(&table);
             argument_indices indices;
-            if (source && find_arguments(table, x, at, indices))
-            {
-                source->fn = table.fn;
-                bind_row({&table, source->id}, indices, arguments_of(x));
-            }
+            if (find_arguments(table, x, at, indices))
+                bind_row({&table, slot}, indices, arguments_of(x));
         }
-        else if (is_same_text(view_of<Name>, "in"_s) && add_source(at))
+        else if (is_same_text(view_of<Name>, "in"_s))
             fail_no_listed_value(at);
     }
 
@@ -273,15 +269,15 @@ template<const auto& Names> struct rule_matcher : rule_builder
         add_equality(A{}, P.of_item[1], B{}, P.of_item[2], IsNegated, at);
     }
     template<bool IsNegated, auto P, typename Value, typename List>
-    constexpr void convert_condition(list_type<'(', P, symbol_type<"member">, Value, List>, text_position at)
+    constexpr void convert_condition(list_type<'(', P, symbol_type<"member">, Value, List>, text_position)
     {
         const auto* list = find_list(List{}, P.of_item[2]);
         if (!list || !can_be_in_list(Value{}, P.of_item[1]))
             return;
         condition_list differences;
         for (u32 i = 0; i < list->num_columns && !has_error(); i++)
-            add_comparison(differences, op::not_equal, list->node_of(i), add_value(Value{}, P.of_item[1], {.type = list->type}), at);
-        add_membership(differences, add_value(Value{}, P.of_item[1], {.type = list->type}), !IsNegated, at);
+            add_comparison(differences, op::not_equal, list->node_of(i), add_value(Value{}, P.of_item[1], {.type = list->type}));
+        add_membership(differences, add_value(Value{}, P.of_item[1], {.type = list->type}), !IsNegated);
     }
     template<bool IsNegated, auto P, typename A, typename B>
     constexpr void convert_condition(list_type<'(', P, symbol_type<"unify">, A, B>, text_position at)
@@ -301,13 +297,13 @@ template<const auto& Names> struct rule_matcher : rule_builder
             fail_condition("in"_s, at);
         else
         {
-            auto& source = r.from[num_sources_used++];
-            source.range = add_call(list_type<'(', Q, symbol_type<Name>, Args...>{}, P.of_item[2]);
-            if (auto* v = find_variable(Value{}); v && v->row.id == source.id)
+            int slot = int(num_sources_used++);
+            r.from[usize(slot)].range = add_call(list_type<'(', Q, symbol_type<Name>, Args...>{}, P.of_item[2]);
+            if (auto* v = find_variable(Value{}); v && v->row.slot == slot)
                 v->num_uses++;
             else if (!is_any_value(Value{}))
-                add_comparison(conditions, op::equal, {.kind = op::value, .id = source.id},
-                               add_value(Value{}, P.of_item[1], {.type = item_named<Name>->type}), at);
+                add_comparison(conditions, op::equal, {.kind = op::value, .slot = slot},
+                               add_value(Value{}, P.of_item[1], {.type = item_named<Name>->type}));
         }
     }
     template<bool IsNegated, auto P, fixed_string Name, typename... Args>
@@ -320,14 +316,14 @@ template<const auto& Names> struct rule_matcher : rule_builder
         {
             argument_indices indices;
             if (find_arguments(*named, x, at, indices))
-                match_row(conditions, {named, r.from[num_sources_used++].id}, indices, arguments_of(x));
+                match_row(conditions, {named, int(num_sources_used++)}, indices, arguments_of(x));
         }
         else if constexpr (has_kind<Name, named_item_kind::function>)
         {
             if (named->type != &scalar_type_of<bool>)
                 return void(fail_condition(view_of<Name>, at));
-            i8 call = add_call(x, at);
-            add_condition(conditions, IsNegated ? add_negation(call, at) : call, at);
+            int call = add_call(x, at);
+            add_condition(conditions, IsNegated ? add_negation(call) : call);
         }
         else
             fail_condition(view_of<Name>, at);
@@ -362,7 +358,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
         else if (can_be_list(values, sizeof...(Items), table, at))
         {
             set_values(table, column, values);
-            set_rest(table, column + sizeof...(Items), nullptr, at, at);
+            set_rest(table, column + sizeof...(Items), nullptr, at);
         }
     }
     template<auto P, typename Rest, typename... Items>
@@ -374,7 +370,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
         {
             const atom rest = Rest{};
             set_values(table, column, list_type<'[', P, Items...>{});
-            set_rest(table, column + sizeof...(Items), &rest, P.of_item[sizeof...(Items)], at);
+            set_rest(table, column + sizeof...(Items), &rest, P.of_item[sizeof...(Items)]);
         }
     }
     template<char Opener, auto P, typename... Items>
@@ -429,7 +425,7 @@ template<const auto& Names, const auto& Tree, typename Rule, text_position Posit
 {
     struct result
     {
-        rule value;
+        rule_sizes sizes;
         bool has_error;
     };
     static consteval rule_matcher<Names> convert()
@@ -440,14 +436,19 @@ template<const auto& Names, const auto& Tree, typename Rule, text_position Posit
     }
     static constexpr result converted = [] {
         auto matcher = convert();
-        return matcher.has_error() ? result{{}, true} : result{matcher.r, false};
+        return result{matcher.r.sizes(), matcher.has_error()};
     }();
-    static consteval const rule& value()
+    static constexpr rule_arrays<converted.sizes> arrays = [] { return rule_arrays<converted.sizes>{convert().r}; }();
+    static consteval rule value()
     {
-        // Clang evaluates the message of a static_assert that holds too, which would convert every rule twice.
+        // Clang evaluates the message of a static_assert that holds too, which would convert every rule once more.
         if constexpr (converted.has_error)
+        {
             static_assert(!converted.has_error, convert().error);
-        return converted.value;
+            return {};
+        }
+        else
+            return arrays.view();
     }
 };
 // Every rule is converted in a constant evaluation of its own, because compilers limit the steps of each one.

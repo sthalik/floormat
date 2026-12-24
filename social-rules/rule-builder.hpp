@@ -1,6 +1,7 @@
 #pragma once
 #include "rule-names.hpp"
 #include "../lisp/types.hpp"
+#include <functional>
 #include <initializer_list>
 
 namespace floormat::lisp {
@@ -19,19 +20,19 @@ struct message_part
 struct failure
 {
     constexpr operator bool() const { return false; }
-    constexpr operator i8() const { return -1; }
+    constexpr operator int() const { return -1; }
     template<typename T> constexpr operator T*() const { return nullptr; }
 };
 
 struct table_row
 {
     const named_item* table;
-    const void* id;
+    int slot;
 
     constexpr node column(u32 i) const
     {
-        if (i < table->num_parameters)
-            return {.kind = op::column, .col = i8(i), .id = id, .fn = table->parameters[i].fn};
+        if (i < table->parameters.size())
+            return {.kind = op::column, .col = int(i), .slot = slot, .fn = table->parameters[i].fn};
         else
             return {.kind = op::literal};
     }
@@ -54,31 +55,23 @@ struct variable_info
         else if (row.table)
             return row.column(first_column + i);
         else
-            return {.kind = op::value, .id = row.id};
+            return {.kind = op::value, .slot = row.slot};
     }
     constexpr bool is_from(const table_row& other_row, u32 column) const
     {
-        return row.table && row.id == other_row.id && first_column == column;
+        return row.table && row.slot == other_row.slot && first_column == column;
     }
 };
 
-struct condition_list
-{
-    std::array<i8, std::tuple_size_v<decltype(rule::conj)>> nodes{};
-    u32 count = 0;
-};
+using condition_list = growable_array<int>;
 // One side of (unify …), which is a value or a list with a node for each column.
 struct unification_operand
 {
-    std::array<i8, std::tuple_size_v<decltype(named_item::parameters)>> nodes{};
-    u32 num_nodes = 0;
+    growable_array<int> nodes{};
     bool is_list = false;
 };
 // For each of a table's arguments, the index of its value among the items that the row was written with, or -1.
-using argument_indices = std::array<int, std::tuple_size_v<decltype(named_item::parameters)>>;
-
-// The rows of from() take the first ids, and each table inside (not …) one of the others.
-constexpr inline char row_ids[std::tuple_size_v<decltype(rule::from)> + std::tuple_size_v<decltype(rule::conj)>]{};
+using argument_indices = growable_array<int>;
 
 constexpr const named_item* find_item(ArrayView<const named_item> names, StringView name)
 {
@@ -95,13 +88,12 @@ struct rule_builder
     ArrayView<const named_item> names;
     StringView file_name;
     error_message error{};
-    rule r{};
+    heap_rule r{};
     condition_list conditions{};
-    std::array<variable_info, 16> variables{};
-    u32 num_variables = 0, num_negated_tables = 0, num_open_calls = 0, num_sources_used = 0;
+    growable_array<variable_info> variables{};
+    u32 num_open_calls = 0, num_sources_used = 0;
     // Each pair of values in (unify …) depends on the ones before it, in the other (unify …) conditions too.
-    u32 num_unified_pairs = 0;
-    i8 last_unified_pair = -1;
+    int last_unified_pair = -1;
     const scalar_type* unknown_type = nullptr;
 
     constexpr bool has_error() const { return error.size(); }
@@ -182,50 +174,41 @@ struct rule_builder
     }
     constexpr variable_info* find_variable(const atom& x)
     {
-        for (u32 i = 0; i < num_variables; i++)
-            if (x.kind == item_kind::variable && is_same_text(variables[i].name, x.text))
-                return &variables[i];
+        for (auto& v : variables)
+            if (x.kind == item_kind::variable && is_same_text(v.name, x.text))
+                return &v;
         return nullptr;
     }
 
-    constexpr i8 add_node(const node& x, text_position at)
-    {
-        if (r.t.count == int(r.t.n.size()))
-            return fail(at, {"this rule is too long"_s});
-        else
-            return r.t.add(x);
-    }
-    constexpr i8 add_operator(op kind, i8 a, i8 b, text_position at)
+    constexpr int add_operator(op kind, int a, int b)
     {
         if (a < 0 || b < 0)
             return -1;
         else
-            return add_node({.kind = kind, .arg = {a, b, -1}}, at);
+            return r.t.add({.kind = kind, .arg = {a, b, -1}});
     }
-    constexpr i8 add_negation(i8 a, text_position at)
+    constexpr int add_negation(int a)
     {
         if (a < 0)
             return -1;
         else
-            return add_node({.kind = op::negate, .arg = {a, -1, -1}}, at);
+            return r.t.add({.kind = op::negate, .arg = {a, -1, -1}});
     }
-    constexpr void add_condition(condition_list& list, i8 i, text_position at)
+    constexpr void add_condition(condition_list& list, int i)
     {
-        if (list.count == list.nodes.size())
-            fail(at, {"this rule has too many conditions"_s});
-        else if (i >= 0)
-            list.nodes[list.count++] = i;
+        if (i >= 0)
+            list.add(i);
     }
-    constexpr void add_comparison(condition_list& list, op kind, const node& a, i8 b, text_position at)
+    constexpr void add_comparison(condition_list& list, op kind, const node& a, int b)
     {
         if (b >= 0)
-            add_condition(list, add_operator(kind, add_node(a, at), b, at), at);
+            add_condition(list, add_operator(kind, r.t.add(a), b));
     }
-    constexpr i8 join_conditions(const condition_list& list, text_position at)
+    constexpr int join_conditions(const condition_list& list)
     {
-        i8 all = list.count ? list.nodes[0] : i8{-1};
-        for (u32 i = 1; i < list.count; i++)
-            all = add_operator(op::both, all, list.nodes[i], at);
+        int all = list.size() ? list[0] : -1;
+        for (u32 i = 1; i < list.size(); i++)
+            all = add_operator(op::both, all, list[i]);
         return all;
     }
 
@@ -234,16 +217,15 @@ struct rule_builder
     {
         if (num_given != table.num_arguments())
             return fail(at, {num_given, " columns given"_s}, &table);
-        for (u32 i = 0; i < indices.size(); i++)
-            indices[i] = i < num_given ? int(i) + 1 : -1;
+        for (u32 i = 1; i <= num_given; i++)
+            indices.add(int(i));
         return true;
     }
-    // Finds the arguments of (table {column argument …}). Pass at least the first max_named_items items.
-    static constexpr u32 max_named_items = 2 * std::tuple_size_v<argument_indices> + 2;
+    // Finds the arguments of (table {column argument …}).
     constexpr bool find_named_arguments(const named_item& table, const atom* items, const text_position* positions, u32 num_items,
                                         bool is_dotted, text_position at, argument_indices& indices)
     {
-        indices.fill(-1);
+        indices.resize(table.num_arguments(), -1);
         u32 num_paired_items = num_items - is_dotted;
         for (u32 i = 0; i < num_paired_items; i += 2)
         {
@@ -269,36 +251,28 @@ struct rule_builder
         return true;
     }
 
-    constexpr row_source* add_source(text_position at)
+    // Returns the slot of the rows of table, or of the values of (in …) when there is no table.
+    constexpr int add_source(const named_item* table)
     {
-        if (r.from_count == int(r.from.size()))
-            return fail(at, {"a rule can have at most "_s, u32(r.from.size()), " tables and (in …) conditions"_s});
-        auto& source = r.from[usize(r.from_count)];
-        source.id = &row_ids[r.from_count++];
-        return &source;
+        r.from.add({.fn = table ? table->fn : nullptr});
+        return int(r.from.size()) - 1;
     }
     constexpr void bind_variable(const atom& x, text_position at, const variable_info& value)
     {
         if (x.kind != item_kind::variable || is_any_value(x) || find_variable(x))
             return;
-        if (num_variables == variables.size())
-            fail(at, {"this rule has too many variables"_s});
-        else
-        {
-            auto& v = variables[num_variables++];
-            v = value;
-            v.name = x.text;
-            v.position = at;
-        }
+        auto& v = variables.add(value);
+        v.name = x.text;
+        v.position = at;
     }
     constexpr void bind_column(const table_row& row, u32 column, const atom& x, text_position at)
     {
-        if (column < row.table->num_parameters)
+        if (column < row.table->parameters.size())
             bind_variable(x, at, {.type = row.table->parameters[column].type, .row = row, .first_column = column});
     }
     constexpr void bind_rest(const table_row& row, u32 column, const atom& x, text_position at)
     {
-        u32 num_parameters = row.table->num_parameters;
+        u32 num_parameters = u32(row.table->parameters.size());
         if (column <= num_parameters)
             bind_variable(x, at, {.type = row.list_type(), .row = row, .first_column = column, .num_columns = num_parameters - column,
                                   .is_list = true});
@@ -335,14 +309,14 @@ struct rule_builder
         else
             return fail(at, {"expected "_s, expected.type->name, " for "_s, expected.name, ", found "_s, type->name});
     }
-    constexpr i8 add_literal(u64 value, const scalar_type* type, text_position at, const parameter& expected)
+    constexpr int add_literal(u64 value, const scalar_type* type, text_position at, const parameter& expected)
     {
         if (has_type(at, type, expected))
-            return add_node({.kind = op::literal, .literal = value}, at);
+            return r.t.add({.kind = op::literal, .literal = value});
         else
             return -1;
     }
-    constexpr i8 add_number(fixed_point number, text_position at, const parameter& expected)
+    constexpr int add_number(fixed_point number, text_position at, const parameter& expected)
     {
         const auto& type = *expected.type;
         i64 value = number.whole;
@@ -351,9 +325,9 @@ struct rule_builder
         else if (number.fraction || value < type.min_value || value > 0 && u64(value) > type.max_value)
             return fail(at, {"this number doesn't fit "_s, type.name});
         else
-            return add_node({.kind = op::literal, .literal = u64(value)}, at);
+            return r.t.add({.kind = op::literal, .literal = u64(value)});
     }
-    constexpr i8 add_variable(const atom& x, text_position at, const parameter& expected)
+    constexpr int add_variable(const atom& x, text_position at, const parameter& expected)
     {
         auto* v = find_variable(x);
         if (!v)
@@ -365,23 +339,23 @@ struct rule_builder
         else
         {
             v->num_uses++;
-            return add_node(v->node_of(0), at);
+            return r.t.add(v->node_of(0));
         }
     }
     // Returns the node of a value in the new row, where what (unify …) found replaces the unknowns.
-    constexpr i8 add_substitution(i8 value, const scalar_type* type, text_position at)
+    constexpr int add_substitution(int value, const scalar_type* type)
     {
         bool is_new_value = r.target && value >= 0;
         if (is_new_value && type == unknown_type && (r.t[value].kind != op::literal || r.t[value].literal))
-            return add_operator(op::apply_substitution, value, last_unified_pair, at);
+            return add_operator(op::apply_substitution, value, last_unified_pair);
         else
             return value;
     }
-    constexpr i8 add_value(const atom& x, text_position at, const parameter& expected)
+    constexpr int add_value(const atom& x, text_position at, const parameter& expected)
     {
-        return add_substitution(add_stored_value(x, at, expected), expected.type, at);
+        return add_substitution(add_stored_value(x, at, expected), expected.type);
     }
-    constexpr i8 add_stored_value(const atom& x, text_position at, const parameter& expected)
+    constexpr int add_stored_value(const atom& x, text_position at, const parameter& expected)
     {
         switch (x.kind)
         {
@@ -405,20 +379,23 @@ struct rule_builder
         }
         std::unreachable();
     }
+    // Each level takes stack space here, in the termination check and in the interpreter.
+    static constexpr u32 max_nested_calls = 256;
     // Checks a call before its arguments are added. finish_call() has to follow when it returns true.
     constexpr bool start_call(const named_item& function, u32 num_given, text_position at)
     {
-        if (num_given != function.num_parameters)
-            return fail(at, {function.name, " takes "_s, function.num_parameters, " arguments, "_s, num_given, " given"_s});
-        else if (num_open_calls == r.t.n.size())
-            return fail(at, {"this rule is too long"_s});
+        u32 num_parameters = u32(function.parameters.size());
+        if (num_given != num_parameters)
+            return fail(at, {function.name, " takes "_s, num_parameters, " arguments, "_s, num_given, " given"_s});
+        else if (num_open_calls == max_nested_calls)
+            return fail(at, {"calls can be nested "_s, max_nested_calls, " deep at most"_s});
         num_open_calls++;
         return true;
     }
-    constexpr i8 finish_call(const node& call, const named_item& function, text_position at)
+    constexpr int finish_call(ArrayView<const int> arguments, const named_item& function)
     {
         num_open_calls--;
-        return has_error() ? i8{-1} : add_substitution(add_node(call, at), function.type, at);
+        return has_error() ? -1 : add_substitution(append_call(r.t, function.fn, arguments), function.type);
     }
 
     constexpr const variable_info* find_list(const atom& x, text_position at)
@@ -443,14 +420,14 @@ struct rule_builder
     }
     constexpr bool has_room_for(u32 num_values, const named_item& table, text_position at)
     {
-        u32 max_values = table.num_parameters - table.first_list_column;
+        u32 max_values = u32(table.parameters.size()) - table.first_list_column;
         return num_values <= max_values || fail(at, {table.list_name, " holds at most "_s, max_values, " values"_s});
     }
 
     // Requires the column to hold the value at node value, unless adding that node failed.
-    constexpr void match_node(condition_list& list, const table_row& row, u32 column, i8 value, text_position at)
+    constexpr void match_node(condition_list& list, const table_row& row, u32 column, int value)
     {
-        add_comparison(list, op::equal, row.column(column), value, at);
+        add_comparison(list, op::equal, row.column(column), value);
     }
     constexpr void match_value(condition_list& list, const table_row& row, u32 column, const atom& x, text_position at)
     {
@@ -458,26 +435,26 @@ struct rule_builder
         if (v && !v->is_list && v->is_from(row, column))
             v->num_uses++;
         else if (!is_any_value(x))
-            match_node(list, row, column, add_value(x, at, row.table->parameters[column]), at);
+            match_node(list, row, column, add_value(x, at, row.table->parameters[column]));
     }
     constexpr void match_rest(condition_list& list, const table_row& row, u32 column, const atom& x, text_position at)
     {
         const auto* v = is_any_value(x) ? nullptr : find_list(x, at);
         if (!v || v->is_from(row, column) || !has_type(at, v->type, row.table->parameters[row.table->first_list_column]))
             return;
-        for (u32 i = 0; i < std::max(v->num_columns, row.table->num_parameters - column); i++)
-            add_comparison(list, op::equal, row.column(column + i), add_node(v->node_of(i), at), at);
+        for (u32 i = 0; i < std::max(v->num_columns, u32(row.table->parameters.size()) - column); i++)
+            add_comparison(list, op::equal, row.column(column + i), r.t.add(v->node_of(i)));
     }
     // Checking the last value is enough, because the columns after a 0 are 0 too.
-    constexpr void match_last_value(condition_list& list, const table_row& row, u32 column, const atom& x, text_position list_at)
+    constexpr void match_last_value(condition_list& list, const table_row& row, u32 column, const atom& x)
     {
         if (x.kind == item_kind::variable)
-            add_comparison(list, op::not_equal, row.column(column), add_node({.kind = op::literal}, list_at), list_at);
+            add_comparison(list, op::not_equal, row.column(column), r.t.add({.kind = op::literal}));
     }
-    constexpr void match_end(condition_list& list, const table_row& row, u32 column, text_position list_at)
+    constexpr void match_end(condition_list& list, const table_row& row, u32 column)
     {
-        if (column < row.table->num_parameters)
-            add_comparison(list, op::equal, row.column(column), add_node({.kind = op::literal}, list_at), list_at);
+        if (column < row.table->parameters.size())
+            add_comparison(list, op::equal, row.column(column), r.t.add({.kind = op::literal}));
     }
     constexpr void match_argument(condition_list& list, const table_row& row, u32 column, const atom& x, text_position at)
     {
@@ -489,23 +466,20 @@ struct rule_builder
             fail_no_list(at);
     }
 
-    constexpr bool can_add_absence(text_position at)
-    {
-        return num_negated_tables != conditions.nodes.size() || fail(at, {"this rule has too many conditions"_s});
-    }
-    constexpr table_row add_absent_row(const named_item& table) { return {&table, &row_ids[r.from.size() + num_negated_tables++]}; }
+    // Every source has to be added first.
+    constexpr table_row absent_row_of(const named_item& table) const { return {&table, int(r.from.size())}; }
     // The engine finds rows by their first column with a binary search, so its value goes into key.
     static constexpr bool has_key(const named_item& table, const atom& first_argument)
     {
         return table.first_list_column && !is_any_value(first_argument);
     }
-    constexpr void add_absence(const table_row& row, i8 key, const condition_list& matches, text_position at)
+    constexpr void add_absence(const table_row& row, int key, const condition_list& matches)
     {
-        i8 all = join_conditions(matches, at);
+        int all = join_conditions(matches);
         if (has_error())
             return;
-        i8 any = add_node({.kind = op::any, .arg = {all, key, -1}, .id = row.id, .fn = row.table->fn}, at);
-        add_condition(conditions, add_negation(any, at), at);
+        int any = r.t.add({.kind = op::any, .slot = row.slot, .arg = {all, key, -1}, .fn = row.table->fn});
+        add_condition(conditions, add_negation(any));
     }
     // Returns the type of both sides of a comparison, given each side's own type.
     constexpr const scalar_type* find_common_type(const scalar_type* type_a, const atom& a, text_position a_at,
@@ -521,47 +495,40 @@ struct rule_builder
     }
     // The value at node value differs from every column of the list when all of differences are true.
     // Unused columns are 0, so a value that is 0 has to be left out separately.
-    constexpr void add_membership(const condition_list& differences, i8 value, bool is_member, text_position at)
+    constexpr void add_membership(const condition_list& differences, int value, bool is_member)
     {
-        i8 is_absent = differences.count ? join_conditions(differences, at) : add_node({.kind = op::literal, .literal = 1}, at);
+        int is_absent = differences.size() ? join_conditions(differences) : r.t.add({.kind = op::literal, .literal = 1});
         if (has_error())
             return;
         else if (r.t[value].kind == op::literal && r.t[value].literal)
-            add_condition(conditions, is_member ? add_negation(is_absent, at) : is_absent, at);
+            add_condition(conditions, is_member ? add_negation(is_absent) : is_absent);
         else
         {
-            i8 is_nonzero = add_operator(op::not_equal, value, add_node({.kind = op::literal}, at), at);
-            i8 is_present = add_negation(is_absent, at);
+            int is_nonzero = add_operator(op::not_equal, value, r.t.add({.kind = op::literal}));
+            int is_present = add_negation(is_absent);
             if (is_member)
             {
-                add_condition(conditions, is_nonzero, at);
-                add_condition(conditions, is_present, at);
+                add_condition(conditions, is_nonzero);
+                add_condition(conditions, is_present);
             }
             else
-                add_condition(conditions, add_negation(add_operator(op::both, is_nonzero, is_present, at), at), at);
+                add_condition(conditions, add_negation(add_operator(op::both, is_nonzero, is_present)));
         }
     }
 
     constexpr const named_item* find_is_unknown_function(text_position at)
     {
         const auto* x = find_item(names, "is_unknown"_s);
-        if (x && x->kind == named_item_kind::function && x->type == &scalar_type_of<bool> && x->num_parameters == 1)
+        if (x && x->kind == named_item_kind::function && x->type == &scalar_type_of<bool> && x->parameters.size() == 1)
             return x;
         else
             return fail(at, {"(unify …) needs a C++ function is_unknown that takes one value and returns a bool"_s});
-    }
-    constexpr void add_operand_value(unification_operand& operand, i8 value, text_position at)
-    {
-        if (operand.num_nodes == operand.nodes.size())
-            fail(at, {"a list holds at most "_s, u32(operand.nodes.size()), " values"_s});
-        else
-            operand.nodes[operand.num_nodes++] = value;
     }
     constexpr void add_operand_rest(unification_operand& operand, const atom& x, text_position at, const parameter& expected)
     {
         if (const auto* v = find_list(x, at); v && has_type(at, v->type, expected))
             for (u32 i = 0; i < v->num_columns; i++)
-                add_operand_value(operand, add_node(v->node_of(i), at), at);
+                operand.nodes.add(r.t.add(v->node_of(i)));
     }
     constexpr unification_operand add_operand(const atom& x, text_position at, const parameter& expected)
     {
@@ -570,7 +537,7 @@ struct rule_builder
         if (operand.is_list)
             add_operand_rest(operand, x, at, expected);
         else
-            add_operand_value(operand, add_value(x, at, expected), at);
+            operand.nodes.add(add_value(x, at, expected));
         return operand;
     }
     constexpr void add_unification(const unification_operand& a, const unification_operand& b, const named_item& is_unknown,
@@ -578,25 +545,24 @@ struct rule_builder
     {
         if (a.is_list != b.is_list)
             fail_condition("unify"_s, at);
-        i8 last_pair = is_negated ? i8{-1} : last_unified_pair, is_unified = -1;
-        for (u32 i = 0; i < std::max(a.num_nodes, b.num_nodes) && !has_error(); i++)
+        int last_pair = is_negated ? -1 : last_unified_pair, is_unified = -1;
+        for (u32 i = 0; i < std::max(a.nodes.size(), b.nodes.size()) && !has_error(); i++)
         {
-            i8 a_node = i < a.num_nodes ? a.nodes[i] : add_node({.kind = op::literal}, at);
-            i8 b_node = i < b.num_nodes ? b.nodes[i] : add_node({.kind = op::literal}, at);
-            last_pair = add_node({.kind = op::unify, .slot = i8(num_unified_pairs++), .arg = {a_node, b_node, last_pair},
-                                  .fn = is_unknown.fn}, at);
+            int a_node = i < a.nodes.size() ? a.nodes[i] : r.t.add({.kind = op::literal});
+            int b_node = i < b.nodes.size() ? b.nodes[i] : r.t.add({.kind = op::literal});
+            last_pair = r.t.add({.kind = op::unify, .slot = r.num_unified_pairs++, .arg = {a_node, b_node, last_pair}, .fn = is_unknown.fn});
             if (!is_negated)
-                add_condition(conditions, last_pair, at);
+                add_condition(conditions, last_pair);
             else
-                is_unified = is_unified < 0 ? last_pair : add_operator(op::both, is_unified, last_pair, at);
+                is_unified = is_unified < 0 ? last_pair : add_operator(op::both, is_unified, last_pair);
         }
         if (has_error())
             return;
         else if (is_negated)
         {
             if (is_unified < 0)
-                is_unified = add_node({.kind = op::literal, .literal = 1}, at);
-            add_condition(conditions, add_negation(is_unified, at), at);
+                is_unified = r.t.add({.kind = op::literal, .literal = 1});
+            add_condition(conditions, add_negation(is_unified));
         }
         else if (last_pair >= 0)
         {
@@ -605,19 +571,19 @@ struct rule_builder
         }
     }
 
-    constexpr void set_column(u32 column, i8 value) { r.set[column] = i8(value + 1); }
+    constexpr void set_column(u32 column, int value) { r.set[column] = value; }
     // Writes a variable's list into the columns from this one on, or an empty list when there is no variable.
-    constexpr void set_rest(const named_item& table, u32 column, const atom* x, text_position at, text_position list_at)
+    constexpr void set_rest(const named_item& table, u32 column, const atom* x, text_position at)
     {
         const auto* v = x ? find_list(*x, at) : nullptr;
-        u32 num_columns = v ? v->num_columns : 0, num_columns_left = table.num_parameters - column;
+        u32 num_columns = v ? v->num_columns : 0, num_columns_left = u32(table.parameters.size()) - column;
         // The rule adds no row when the list is longer than the columns that are left for it.
         if (v && has_type(at, v->type, table.parameters[table.first_list_column]) && num_columns > num_columns_left)
-            add_comparison(conditions, op::equal, v->node_of(num_columns_left), add_node({.kind = op::literal}, list_at), list_at);
+            add_comparison(conditions, op::equal, v->node_of(num_columns_left), r.t.add({.kind = op::literal}));
         for (u32 i = 0; i < num_columns_left; i++)
         {
-            i8 value = add_node(v ? v->node_of(i) : node{.kind = op::literal}, list_at);
-            set_column(column + i, add_substitution(value, table.parameters[column + i].type, list_at));
+            int value = r.t.add(v ? v->node_of(i) : node{.kind = op::literal});
+            set_column(column + i, add_substitution(value, table.parameters[column + i].type));
         }
     }
     constexpr void set_argument(const named_item& table, u32 column, const atom& x, text_position at)
@@ -625,7 +591,7 @@ struct rule_builder
         if (column != table.first_list_column)
             set_column(column, add_value(x, at, table.parameters[column]));
         else if (x.kind == item_kind::variable)
-            set_rest(table, column, &x, at, at);
+            set_rest(table, column, &x, at);
         else
             fail_no_list(at);
     }
@@ -636,12 +602,12 @@ struct rule_builder
         else if (const auto* type = table.parameters[column].type; type->kind != scalar_kind::number)
             fail(at, {"expected "_s, type->name, ", found a new id"_s});
         else
-            set_column(column, add_node(new_id<u64>()[0], at));
+            set_column(column, r.t.add(new_id<u64>()[0]));
     }
     constexpr void start_new_row(const named_item& table, const argument_indices& indices, text_position at)
     {
         r.target = table.fn;
-        r.width = i8(table.num_parameters);
+        r.set.resize(table.parameters.size(), -1);
         for (u32 i = 0; i < table.num_arguments(); i++)
             if (indices[i] < 0)
                 fail(at, {"the new row needs a value for the column "_s, table.argument_name(i)});
@@ -650,22 +616,30 @@ struct rule_builder
     // An (in …) list can be computed once every row and listed value that its arguments use is known.
     constexpr bool can_order_lists() const
     {
-        int known = 0;
-        for (int num_left = r.from_count; num_left; num_left--)
-            for (int i = 0; i < r.from_count; i++)
-                if (const auto& source = r.from[usize(i)]; source.fn || !(r.slots(source.range) & ~known))
-                    known |= 1 << i;
-        return known == (1 << r.from_count) - 1;
+        auto known = r.make_known_levels();
+        usize num_known = 0;
+        for (bool has_added = true; has_added; known.update_nodes(r.t))
+        {
+            has_added = false;
+            for (usize i = 0; i < r.from.size(); i++)
+                if (known.sources[i] == known.unknown && (r.from[i].fn || known.is_node_known(r.from[i].range)))
+                {
+                    known.sources[i] = 1;
+                    num_known++;
+                    has_added = true;
+                }
+        }
+        return num_known == r.from.size();
     }
     constexpr void check_variable_uses()
     {
-        for (u32 i = 0; i < num_variables; i++)
-            if (const auto& v = variables[i]; v.num_uses == 1 && v.name[0] != '_')
+        for (const auto& v : variables)
+            if (v.num_uses == 1 && v.name[0] != '_')
                 fail(v.position, {"$"_s, v.name, " is used only once; call it $_"_s, v.name, " if that is intended"_s});
     }
     constexpr void check_has_table(text_position at)
     {
-        if (std::none_of(r.from.begin(), r.from.begin() + r.from_count, [](const row_source& source) { return source.fn; }))
+        if (std::none_of(r.from.begin(), r.from.end(), [](const row_source& source) { return source.fn; }))
             fail(at, {"a rule needs a table among its conditions, because a new row there makes it run"_s});
     }
     constexpr void finish_rule(text_position at)
@@ -675,23 +649,11 @@ struct rule_builder
         if (has_error())
             return;
         r.location = {file_name, at.line, at.column};
-        r.conj = conditions.nodes;
-        r.conj_count = i8(conditions.count);
-        for (int i = 0; i < r.conj_count; i++)
-            r.resolve(r.conj[usize(i)]);
-        for (int i = 0; i < r.width; i++)
-            r.resolve(r.set[usize(i)] - 1);
-        for (int i = 0; i < r.from_count; i++)
-            r.resolve(r.from[usize(i)].range);
+        r.conj = std::move(conditions);
         if (!can_order_lists())
             fail(at, {"the arguments of an (in …) condition need a value that it lists itself"_s});
         else
-        {
-            for (int i = 0; i < r.from_count; i++)
-                if (r.from[usize(i)].fn)
-                    r.make_plan(i);
-            r.fuse();
-        }
+            r.finish();
     }
 };
 

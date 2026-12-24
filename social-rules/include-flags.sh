@@ -5,4 +5,5 @@ for library in corrade magnum
 do
     include_flags="$include_flags -isystem $floormat/external/$library/src -isystem $floormat/build/clang-release/external/$library/src"
 done
-warning_source="-include Corrade/Utility/Macros.h $floormat/compat/assert.cpp" # for programs that get linked
+# For programs that get linked. The checks of ArrayView and HeapArray print through these.
+linked_files="-include Corrade/Utility/Macros.h $floormat/compat/assert.cpp $(ls "$floormat"/build/clang-release/R*/lib/libCorradeUtility.a | head -1)"

@@ -14,7 +14,7 @@ try_rule() {
     name=$1; from=$2; when=$3; set=$4
     for engine in operator-tree typed-expressions; do
         f=$out/$engine-$name
-        if [ $engine = operator-tree ]; then use='constexpr rule rules[] = {R}; constexpr int f() { social w; run_compiled<rules, 0>(&w); return 0; }'; else use='constexpr auto rules = std::tuple{R}; constexpr int f() { social w; run_rules<rules>(w); return 0; }'; fi
+        if [ $engine = operator-tree ]; then use='constexpr rule_list rules{R}; constexpr int f() { social w; run_compiled<rules, 0>(&w); return 0; }'; else use='constexpr auto rules = std::tuple{R}; constexpr int f() { social w; run_rules<rules>(w); return 0; }'; fi
         { echo "#include \"$engine.hpp\""; echo "$rows"; echo "#define R $from.when($when).set($set)"; echo "$use static_assert(f() == 0);"; } > "$f.cpp"
         timeout 60 clang++ $include_flags -std=c++26 -fno-rtti -I. -fsyntax-only -Wno-missing-braces -Wno-undefined-internal -ferror-limit=1 "$f.cpp" > "$f.log" 2>&1; x=$?
         message=$(grep -m1 -oE "static assertion failed[^:]*: .*|no member named.*|call to consteval function.*|value of type.*|error: .*" "$f.log" | sed 's/static assertion failed.*[^:]: //' | cut -c1-90)

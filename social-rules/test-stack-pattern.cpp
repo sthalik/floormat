@@ -21,7 +21,7 @@ template<typename... Cs> struct stack_columns
 {
     std::tuple<Cs...> columns;
 
-    template<typename... Ts> constexpr std::array<assigned, sizeof...(Cs)> operator=(const stack_pattern<Ts...>& p) const
+    template<typename... Ts> constexpr std::array<assigned<1>, sizeof...(Cs)> operator=(const stack_pattern<Ts...>& p) const
     {
         static_assert(sizeof...(Ts) <= sizeof...(Cs), "a claim has no room for that many tellers");
         auto assign_column = [&]<usize J>(std::integral_constant<usize, J>) {
@@ -31,38 +31,43 @@ template<typename... Cs> struct stack_columns
                 return std::get<J>(columns) = u64{0};
         };
         return [&]<usize... J>(std::index_sequence<J...>) {
-            return std::array<assigned, sizeof...(Cs)>{assign_column(std::integral_constant<usize, J>{})...};
+            return std::array<assigned<1>, sizeof...(Cs)>{assign_column(std::integral_constant<usize, J>{})...};
         }(std::index_sequence_for<Cs...>{});
     }
 };
 template<typename... Cs> constexpr stack_columns<Cs...> make_stack_columns(const Cs&... cs) { return {std::tuple<Cs...>{cs...}}; }
 constexpr auto tellers_of(const auto& claim) { return make_stack_columns(claim.teller, claim.tellers_teller); }
 
-template<usize J, typename... Cs, typename... Ts>
-constexpr typed<bool> add_conditions(const typed<bool>& e, const stack_columns<Cs...>& s, const stack_pattern<Ts...>& p)
+constexpr auto add_condition_for_end(const auto& e, const auto& column) { return e && column == u64{0}; }
+template<bool IsLast> constexpr auto add_condition(const auto& e, const auto& column, const any_person&)
 {
-    const auto& column = std::get<J>(s.columns);
-    if constexpr (J > sizeof...(Ts))
+    if constexpr (IsLast)
+        return e && column != u64{0};
+    else
+        return e;
+}
+template<bool IsLast> constexpr auto add_condition(const auto& e, const auto& column, const auto& person)
+{
+    if constexpr (IsLast)
+        return e && column == person && column != u64{0};
+    else
+        return e && column == person;
+}
+// Returns e with the conditions for the columns from J on.
+template<usize J, typename... Cs, typename... Ts>
+constexpr auto add_conditions(const auto& e, const stack_columns<Cs...>& s, const stack_pattern<Ts...>& p)
+{
+    if constexpr (J == sizeof...(Cs))
         return e;
     else if constexpr (J == sizeof...(Ts))
-        return e && column == u64{0};
+        return add_condition_for_end(e, std::get<J>(s.columns));
     else
-    {
-        const auto& person = std::get<J>(p.people);
-        constexpr bool is_last = J + 1 == sizeof...(Ts);
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(person)>, any_person>)
-            return is_last ? e && column != u64{0} : e;
-        else
-            return is_last ? e && column == person && column != u64{0} : e && column == person;
-    }
+        return add_conditions<J + 1>(add_condition<J + 1 == sizeof...(Ts)>(e, std::get<J>(s.columns), std::get<J>(p.people)), s, p);
 }
-template<typename... Cs, typename... Ts> constexpr typed<bool> operator==(const stack_columns<Cs...>& s, const stack_pattern<Ts...>& p)
+template<typename... Cs, typename... Ts> constexpr auto operator==(const stack_columns<Cs...>& s, const stack_pattern<Ts...>& p)
 {
     static_assert(sizeof...(Ts) <= sizeof...(Cs), "a claim has no room for that many tellers");
-    typed<bool> e;
-    e.add(node{.kind = op::literal, .literal = 1});
-    [&]<usize... J>(std::index_sequence<J...>) { ((e = add_conditions<J>(e, s, p)), ...); }(std::index_sequence_for<Cs...>{});
-    return e;
+    return add_conditions<0>(lift(true), s, p);
 }
 
 struct social
@@ -91,19 +96,19 @@ constexpr auto doubted_claim = row_of<&social::doubted>();
 constexpr auto repeated_claim = row_of<&social::heard_twice>();
 constexpr auto x = variable<u64>(), y = variable<u64>();
 
-consteval rule tell(const auto&... earlier)
+constexpr auto tell(const auto&... earlier)
 {
     return from(c, a).when(((a.who == c.who && tellers_of(c) == stack(earlier...)) && ... && (a.other != earlier)))
         .set(told.who = a.other, told.event = c.event, told.suspect = c.suspect, tellers_of(told) = stack(c.who, earlier...));
 }
-constexpr rule tell_one_level[] = { tell() };
-constexpr rule tell_two_levels[] = { tell(), tell(x) };
-constexpr rule doubt_enemies[] = {
+constexpr rule_list tell_one_level{ tell() };
+constexpr rule_list tell_two_levels{ tell(), tell(x) };
+constexpr rule_list doubt_enemies{
     tell(), tell(x),
     from(c, h).when(tellers_of(c) == stack(x, y) && h.who == y && h.other == c.suspect)
         .set(doubted_claim.who = c.who, doubted_claim.event = c.event, doubted_claim.person = y),
 };
-constexpr rule notice_same_eyewitness[] = {
+constexpr rule_list notice_same_eyewitness{
     tell(), tell(x),
     from(c, d).when(d.who == c.who && d.event == c.event && tellers_of(c) == stack(x) && tellers_of(d) == stack(anyone, x))
         .set(repeated_claim.who = c.who, repeated_claim.event = c.event, repeated_claim.person = x),
@@ -178,9 +183,9 @@ static_assert(news_among_friends<notice_same_eyewitness>(5, true).heard_twice.co
 static_assert(news_along_a_line<notice_same_eyewitness>(frank, true).heard_twice.count == 0);
 
 #if MISTAKE == 1
-constexpr rule too_many_levels[] = { tell(x, y) };
+constexpr rule_list too_many_levels{ tell(x, y) };
 #elif MISTAKE == 2
-constexpr rule no_value[] = {
+constexpr rule_list no_value{
     from(c, a).when(a.who == c.who)
         .set(told.who = a.other, told.event = c.event, told.suspect = c.suspect, tellers_of(told) = stack(c.who, x)),
 };

@@ -18,7 +18,7 @@ constexpr StringView text_at(usize i) { return {texts[i], __builtin_strlen(texts
 
 struct converted_text
 {
-    rule r{};
+    rule_sizes sizes{};
     std::array<char, 300> message{};
     usize message_size = 0;
 };
@@ -33,25 +33,31 @@ template<usize I> struct compiled_text
             x.message[x.message_size++] = ch;
         return x;
     }
-    template<auto P, typename... Rules> static constexpr converted_text convert(lisp::list_type<0, P, Rules...>)
+    template<auto P, typename... Rules> static constexpr auto convert(lisp::list_type<0, P, Rules...>)
     {
         lisp::rule_matcher<names> matcher{{.names = {names.data(), names.size()}, .file_name = {}}};
         if constexpr (sizeof...(Rules) == 1)
             matcher.convert(Rules...[0]{}, P.of_item[0]);
-        std::array<rule, 1> rules{matcher.r};
-        if (matcher.has_error())
-            return with_message(matcher.error);
-        auto message = lisp::message_of(check_termination(rules), {rules.data(), rules.size()}, {names.data(), names.size()});
-        if (message.size())
-            return with_message(message);
-        else
-            return {matcher.r};
+        return matcher;
     }
     static constexpr converted_text value = [] {
         if constexpr (tree.has_error())
             return with_message(message_of(tree));
         else
-            return convert(lisp::type_of<tree>{});
+        {
+            auto matcher = convert(lisp::type_of<tree>{});
+            if (matcher.has_error())
+                return with_message(matcher.error);
+            std::array rules{matcher.r.view()};
+            auto message = lisp::message_of(check_termination(rules), {rules.data(), rules.size()}, {names.data(), names.size()});
+            return message.size() ? with_message(message) : converted_text{.sizes = matcher.r.sizes()};
+        }
+    }();
+    static constexpr auto arrays = [] {
+        if constexpr (value.message_size)
+            return rule_arrays<rule_sizes{}>{heap_rule{}};
+        else
+            return rule_arrays<value.sizes>{convert(lisp::type_of<tree>{}).r};
     }();
 };
 
@@ -59,18 +65,23 @@ static bool is_same_node(const node& a, const node& b)
 {
     return a.kind == b.kind && a.col == b.col && a.slot == b.slot && a.arg == b.arg && a.literal == b.literal && a.id == b.id && a.fn == b.fn;
 }
+static bool is_same_source(const row_source& a, const row_source& b) { return a.fn == b.fn && a.id == b.id && a.range == b.range; }
+static bool is_same_step(const plan_step& a, const plan_step& b) { return a.source == b.source && a.key == b.key; }
+static bool is_same_level(const condition_level& a, const condition_level& b)
+{
+    return a.level == b.level && a.first_test_level == b.first_test_level;
+}
+template<typename T, typename F> static bool has_same_items(floormat::ArrayView<const T> a, floormat::ArrayView<const T> b, F is_same)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), is_same);
+}
 static bool is_same_rule(const rule& a, const rule& b)
 {
-    for (usize i = 0; i < a.t.n.size(); i++)
-        if (!is_same_node(a.t.n[i], b.t.n[i]))
-            return false;
-    for (usize i = 0; i < a.from.size(); i++)
-        if (a.from[i].fn != b.from[i].fn || a.from[i].id != b.from[i].id || a.from[i].range != b.from[i].range
-            || a.plans[i].order != b.plans[i].order || a.plans[i].key != b.plans[i].key || a.plans[i].level != b.plans[i].level)
-            return false;
-    return a.t.count == b.t.count && a.from_count == b.from_count && a.conj_count == b.conj_count && a.width == b.width && a.conj == b.conj
-        && a.set == b.set && a.target == b.target && a.location.line == b.location.line && a.location.column == b.location.column
-        && a.is_termination_assumed == b.is_termination_assumed;
+    return has_same_items(a.t.nodes, b.t.nodes, is_same_node) && has_same_items(a.from, b.from, is_same_source)
+        && has_same_items(a.conj, b.conj, std::equal_to{}) && has_same_items(a.set, b.set, std::equal_to{})
+        && has_same_items(a.plan_steps, b.plan_steps, is_same_step) && has_same_items(a.condition_levels, b.condition_levels, is_same_level)
+        && a.target == b.target && a.location.line == b.location.line && a.location.column == b.location.column
+        && a.num_unified_pairs == b.num_unified_pairs && a.is_termination_assumed == b.is_termination_assumed;
 }
 
 int main()
@@ -83,7 +94,7 @@ int main()
             StringView message{compiled.message.data(), compiled.message_size};
             num_errors += read.has_error();
             num_rules += u32(read.rules.size());
-            bool is_same = lisp::is_same_text(message, read.error) && (read.rules.size() != 1 || is_same_rule(compiled.r, read.rules[0]));
+            bool is_same = lisp::is_same_text(message, read.error) && (read.rules.size() != 1 || is_same_rule(compiled_text<I>::arrays.view(), read.rules[0]));
             if (!is_same && num_differences++ < 10)
                 std::printf("%s\n  at compile time: %.*s\n  at run time: %.*s\n", texts[I], int(message.size()), message.data(),
                             int(read.error.size()), read.error.data());

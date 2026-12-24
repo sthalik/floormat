@@ -6,7 +6,7 @@ template<template<typename, usize> typename F> struct height_row { F<std::int32_
 struct state { table<trust_row> trust, copied; table<height_row> heights, wanted, found; };
 constexpr auto t = row_of<&state::trust>(), n = row_of<&state::copied>();
 constexpr auto h = row_of<&state::heights>(), w = row_of<&state::wanted>(), f = row_of<&state::found>();
-constexpr rule rules[] = {
+constexpr rule_list rules{
     from(t).when(t.who == t.who).set(n.who = t.who, n.trust = t.trust),
     from(w, h).when(h.height == w.height).set(f.height = h.height, f.who = h.who),
 };

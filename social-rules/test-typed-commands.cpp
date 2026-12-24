@@ -124,7 +124,7 @@ constexpr auto in = row_of<&game::believed_contents>();
 constexpr auto c = row_of<&game::claims>();
 constexpr auto y = row_of<&game::replies>();
 
-constexpr rule rules[] = {
+constexpr rule_list rules{
     from(o).when(o.is_person == true && o.is_visible == true).set(m.object = o.id_number, m.expected = any_listener),
     from(o).when(o.is_person == true && o.is_known == true).set(m.object = o.id_number, m.expected = any_person),
     from(o).when(o.is_person == false && o.is_visible == true).set(m.object = o.id_number, m.expected = any_thing),

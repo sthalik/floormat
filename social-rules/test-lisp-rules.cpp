@@ -341,6 +341,20 @@ constexpr auto combine_three_claims_text = read_literal(R"(
         (unify $tellers $thirds))
 )");
 constexpr auto combine_three_claims = make_rules<guess_names, combine_three_claims_text>();
+constexpr auto combine_four_claims_text = read_literal(R"(
+    (<- (guesses $who $event $suspect $tellers)
+        (claims $who $event $suspect $tellers)
+        (claims $who $event $other $others)
+        (claims $who $event $third $thirds)
+        (claims $who $event $fourth $fourths)
+        (unify $suspect $other)
+        (unify $tellers $others)
+        (unify $suspect $third)
+        (unify $tellers $thirds)
+        (unify $suspect $fourth)
+        (unify $tellers $fourths))
+)");
+constexpr auto combine_four_claims = make_rules<guess_names, combine_four_claims_text>();
 constexpr auto extend_guesses_text = read_literal(R"(
     (<- (guesses $who $event $suspect $tellers)
         (claims $who $event $suspect $tellers))
@@ -363,6 +377,7 @@ static_assert(!is_alice_guessed<combine_claims>(one_person_named_in_each, false)
 static_assert(!is_alice_guessed<combine_claims>(one_person_named_in_each, true));
 static_assert(is_alice_guessed<combine_three_claims>(one_person_named_in_each, false));
 static_assert(is_alice_guessed<combine_three_claims>(one_person_named_in_each, true));
+static_assert(is_alice_guessed<combine_four_claims>(one_person_named_in_each, true));
 static_assert(is_alice_guessed<extend_guesses>(one_person_named_in_each, false));
 static_assert(is_alice_guessed<extend_guesses>(one_person_named_in_each, true));
 
@@ -372,6 +387,8 @@ constexpr std::initializer_list<heard_claim> killer_is_alice_or_dave =
     {{killer, dave, somebody}, {alice, another, somebody}, {unknown_person(7), killer, erin}};
 static_assert(!is_alice_guessed<combine_three_claims>(killer_is_alice_or_dave, false));
 static_assert(!is_alice_guessed<combine_three_claims>(killer_is_alice_or_dave, true));
+static_assert(!is_alice_guessed<combine_four_claims>(killer_is_alice_or_dave, false));
+static_assert(!is_alice_guessed<combine_four_claims>(killer_is_alice_or_dave, true));
 static_assert(is_alice_guessed<extend_guesses>(killer_is_alice_or_dave, false));
 static_assert(is_alice_guessed<extend_guesses>(killer_is_alice_or_dave, true));
 

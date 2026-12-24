@@ -174,7 +174,7 @@ constexpr auto learned = row_of<&social::identified>();
 constexpr auto sure = row_of<&social::convinced>();
 constexpr auto b = each(bindings_between(c.row_id, d.row_id));
 
-consteval rule tell(const typed<bool>& when)
+constexpr auto tell(const auto& when)
 {
     return from(c, a).when(a.who == c.who && when)
         .set(told.who = a.other, told.event = c.event, told.suspect = c.suspect, told.num_tellers = one_more(c.num_tellers),
@@ -183,39 +183,39 @@ consteval rule tell(const typed<bool>& when)
 constexpr auto is_told_already = any(k, k.who == a.other && k.event == c.event && k.suspect == c.suspect);
 constexpr auto is_told_already_by_teller = any(k, k.who == a.other && k.event == c.event && k.suspect == c.suspect && teller_of(k.row_id) == c.who);
 
-constexpr rule tell_first[] = { tell(!is_told_already) };
-constexpr rule tell_first_twice_removed[] = { tell(!is_told_already && is_less(c.num_tellers, 2u)) };
+constexpr rule_list tell_first{ tell(!is_told_already) };
+constexpr rule_list tell_first_twice_removed{ tell(!is_told_already && is_less(c.num_tellers, 2u)) };
 // These stop because has_passed_through() keeps every chain of tellers shorter than the number of people.
-constexpr rule tell_once_per_teller[] = { assume_termination(tell(!has_passed_through(c.row_id, a.other) && !is_told_already_by_teller)) };
-constexpr rule tell_along_every_path[] = { assume_termination(tell(!has_passed_through(c.row_id, a.other))) };
+constexpr rule_list tell_once_per_teller{ assume_termination(tell(!has_passed_through(c.row_id, a.other) && !is_told_already_by_teller)) };
+constexpr rule_list tell_along_every_path{ assume_termination(tell(!has_passed_through(c.row_id, a.other))) };
 
-constexpr rule need_two_eyewitnesses[] = {
+constexpr rule_list need_two_eyewitnesses{
     tell_once_per_teller[0],
     from(c, d).when(d.who == c.who && d.event == c.event && d.suspect == c.suspect && eyewitness_behind(c.row_id) != eyewitness_behind(d.row_id))
         .set(sure.who = c.who, sure.event = c.event, sure.suspect = c.suspect),
 };
 
-consteval rule identify(const typed<u32>& num_tellers)
+constexpr auto identify(const auto& num_tellers)
 {
     return from(c, i).when(i.who == c.who && i.unknown == c.suspect)
         .set(told.who = c.who, told.event = c.event, told.suspect = i.person, told.num_tellers = num_tellers,
              told.tellers_claim = c.tellers_claim, told.identity = i.row_id, told.row_id = new_id<u32>());
 }
-consteval rule conclude(const typed<bool>& when)
+constexpr auto conclude(const auto& when)
 {
     return from(c, d, b).when(d.who == c.who && d.event == c.event && is_less(c.row_id, d.row_id) && when)
         .set(learned.who = c.who, learned.unknown = unknown_in(b), learned.person = person_in(b),
              learned.num_tellers = larger_of(c.num_tellers, d.num_tellers),
              learned.first_claim = c.row_id, learned.second_claim = d.row_id, learned.row_id = new_id<u32>());
 }
-constexpr rule identify_from_identity_alone[] = { identify(lift(i.num_tellers)) };
-constexpr rule identify_from_both[] = { identify(larger_of(c.num_tellers, i.num_tellers)) };
-constexpr rule compare_statements[] = {
+constexpr rule_list identify_from_identity_alone{ identify(lift(i.num_tellers)) };
+constexpr rule_list identify_from_both{ identify(larger_of(c.num_tellers, i.num_tellers)) };
+constexpr rule_list compare_statements{
     // This stops because bindings_between() only finds people who are already in a claim.
     assume_termination(conclude(!any(j, j.who == c.who && j.unknown == unknown_in(b) && j.person == person_in(b)))),
     identify(larger_of(c.num_tellers, i.num_tellers)),
 };
-constexpr rule compare_statements_unchecked[] = {
+constexpr rule_list compare_statements_unchecked{
     conclude(unknown_in(b) == unknown_in(b)),
     identify(larger_of(c.num_tellers, i.num_tellers)),
 };

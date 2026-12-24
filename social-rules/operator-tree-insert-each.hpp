@@ -172,3 +172,6 @@ template<typename Row> struct rows_view { const Row *b, *e; constexpr auto begin
 template<typename Tb> constexpr auto view(const Tb& t, bool latest) { auto* p = (latest ? t.latest : t.rows).get(); return rows_view<typename Tb::row>{p, p + (latest ? t.latest_count : t.count)}; }
 template<auto... Ms> constexpr void run_loops(auto& w, auto body) { static_assert(std::is_empty_v<decltype(body)>, "a rule body can't capture");
   [&]<usize... L>(std::index_sequence<L...>) { auto pass = [&]<usize P>() { if (((L == P && (w.*Ms).latest_count) || ...)) body(w, view(w.*Ms, L == P)...); }; (pass.template operator()<L>(), ...); }(std::make_index_sequence<sizeof...(Ms)>{}); }
+// timed-rule.cpp declares its rules this way, because operator-tree.hpp needs it.
+template<usize N> struct rule_list : std::array<rule, N> {};
+template<typename... Rules> rule_list(const Rules&...) -> rule_list<sizeof...(Rules)>;

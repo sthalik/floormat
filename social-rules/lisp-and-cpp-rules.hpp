@@ -127,7 +127,7 @@ constexpr auto tell(const auto& listener, const auto& tellers_teller, const auto
 constexpr auto is_eyewitness = claim.teller == nobody;
 constexpr auto is_secondhand = claim.teller != nobody && claim.tellers_teller == nobody;
 constexpr auto is_rest_of_list = claim.teller != nobody && other_claim.teller == claim.tellers_teller && other_claim.tellers_teller == nobody;
-constexpr rule cpp_rules[]{
+constexpr rule_list cpp_rules{
     tell(friends.other, nobody, is_eyewitness && friends.who == claim.who, friends),
     tell(friends.other, claim.teller, is_secondhand && friends.who == claim.who && friends.other != claim.teller, friends),
     tell(foes.other, claim.teller, foes.who == claim.who && claim.tellers_teller == nobody, foes),

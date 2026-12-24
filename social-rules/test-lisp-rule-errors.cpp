@@ -131,7 +131,7 @@ constexpr test_case cases[]{
     {"(<- (acquainted $x $y) (acquainted $_ $_) (in $x (neighbours_of $y)) (in $y (neighbours_of $x)))"_s,
      "1:1: the arguments of an (in …) condition need a value that it lists itself"_s},
     {"(<- (acquainted $a $a) (enemies $a $_) (enemies $_ $a) (enemies $_ $a) (enemies $_ $a) (enemies $a $_))"_s,
-     "1:88: a rule can have at most 4 tables and (in …) conditions"_s},
+     ""_s},
 
     {"(<- (claims $l $event $s []) (claims $l $e $s $_) (= $event (next_event $e)))"_s,
      "1:54: $event has no value, because no table outside (not …) names it and no (in …) lists it"_s},
@@ -158,7 +158,7 @@ constexpr test_case cases[]{
     {"(<- (acquainted $a $a) (claims $a $_ $_ $list) (unify [$list] $list))"_s, "1:56: $list is a list, expected one value"_s},
     {"(<- (acquainted $a $a) (acquainted $a $_) (unify [$a 0] [$a player]))"_s, "1:54: a list can't hold 0, because 0 marks its end"_s},
     {"(<- (acquainted $a $a) (acquainted $a $_) (unify [nobody] [$a]))"_s, "1:51: a list can't hold 0, because 0 marks its end"_s},
-    {"(<- (acquainted $a $a) (acquainted $a $_) (unify [$a $a $a $a $a $a $a $a $a] []))"_s, "1:75: a list holds at most 8 values"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify [$a $a $a $a $a $a $a $a $a] []))"_s, ""_s},
     {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a (neighbours_of $a)))"_s,
      "1:53: expected a value, or a call of a C++ function that returns one"_s},
     {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a (smaller_id $a)))"_s, "1:53: smaller_id takes 2 arguments, 1 given"_s},
@@ -191,6 +191,7 @@ template<usize I> struct compiled_case
     template<auto P, typename... Rules>
     static constexpr lisp::error_message message_of_rules(lisp::list_type<0, P, Rules...>)
     {
+        std::array<heap_rule, sizeof...(Rules)> owned_rules{};
         std::array<rule, sizeof...(Rules)> rules{};
         lisp::error_message first_message;
         u32 i = 0;
@@ -199,7 +200,9 @@ template<usize I> struct compiled_case
             matcher.convert(Rules{}, P.of_item[i]);
             if (!first_message.size())
                 first_message = std::move(matcher.error);
-            rules[i++] = matcher.r;
+            owned_rules[i] = std::move(matcher.r);
+            rules[i] = owned_rules[i].view();
+            i++;
         }(), ...);
         if (first_message.size())
             return first_message;
@@ -231,11 +234,10 @@ constexpr auto doubt_text = lisp::read_literal("(<- (doubted $who $event $suspec
 constexpr auto doubt_rules = lisp::make_rules<names, doubt_text>();
 constexpr StringView claim_text = "(<- (claims $who (next_event $event) $suspect []) (doubted $who $event $suspect))"_s;
 
-static bool is_deep_call_an_error()
+static bool has_message_for_nested_calls(usize depth, StringView message)
 {
     constexpr StringView start = "(<- (acquainted $a "_s, call = "(smaller_id "_s, argument = " player)"_s;
     constexpr StringView end = ") (acquainted $a $_))"_s;
-    constexpr usize depth = 200'000;
     floormat::HeapArray<char[]> text{floormat::DefaultInit, start.size() + depth * (call.size() + argument.size()) + 2 + end.size()};
     char* at = std::copy(start.begin(), start.end(), text.get());
     for (usize i = 0; i < depth; i++)
@@ -246,7 +248,7 @@ static bool is_deep_call_an_error()
         at = std::copy(argument.begin(), argument.end(), at);
     std::copy(end.begin(), end.end(), at);
     auto result = lisp::read_rules({text.get(), text.size()}, {}, {names.data(), names.size()});
-    return lisp::is_same_text(result.error, "1:596: this rule is too long"_s);
+    return lisp::is_same_text(result.error, message);
 }
 static bool is_loop_through_other_rules_an_error()
 {
@@ -269,8 +271,11 @@ int main()
     u32 num_errors = 0;
     if (!is_unify_without_is_unknown_an_error())
         num_errors++, std::puts("wrong message for (unify …) without is_unknown");
-    if (!is_deep_call_an_error())
-        num_errors++, std::puts("wrong message for a deep call");
+    if (!has_message_for_nested_calls(256, {}))
+        num_errors++, std::puts("wrong message for 256 nested calls");
+    for (usize depth : {257, 200'000})
+        if (!has_message_for_nested_calls(depth, "1:3092: calls can be nested 256 deep at most"_s))
+            num_errors++, std::puts("wrong message for too many nested calls");
     if (!is_loop_through_other_rules_an_error())
         num_errors++, std::puts("the other rules were ignored");
     for (const auto& x : cases)

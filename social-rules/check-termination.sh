@@ -8,7 +8,7 @@ do
     (
         cd "$directory" || exit
         timeout 100 clang++ $flags -fsyntax-only test-termination.cpp > fixed.txt 2>&1
-        timeout 100 clang++ $flags -O2 test-random-termination.cpp $warning_source -o random.exe > build.txt 2>&1 || echo "build failed"
+        timeout 100 clang++ $flags -O2 test-random-termination.cpp $linked_files -o random.exe > build.txt 2>&1 || echo "build failed"
         timeout 60 ./random.exe 0 20000 > random.txt 2>&1; status=$?
         echo "$(basename "$directory"): $(grep -c error: fixed.txt) errors, random test exit $status, $(tail -n 1 random.txt)"
     ) &

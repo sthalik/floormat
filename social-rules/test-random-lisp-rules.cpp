@@ -186,7 +186,7 @@ int main(int argc, char** argv)
         num_converted++;
         for (const auto& r : floormat::ArrayView<const rule>{result.rules})
         {
-            num_converted_by_size[std::min(usize(r.conj_count) / 2, num_converted_by_size.size() - 1)]++;
+            num_converted_by_size[std::min(r.conj.size() / 2, num_converted_by_size.size() - 1)]++;
             social w = make_line_of_friends(alice);
             w.feelings.add({bob, mood::angry, true, U'a', -2});
             w.claims.add({bob, bob_killed, unknown_person(1), carol, unknown_person(2)});

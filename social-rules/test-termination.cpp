@@ -41,48 +41,49 @@ constexpr auto kc = row_of<&village::claims>();
 constexpr auto claimed = row_of<&village::claims>();
 constexpr auto listed = each(next_two(h.num_tellers));
 
-consteval rule tell(const typed<u32>& num_tellers, const typed<bool>& when = f.person == h.person)
+constexpr auto tell(const auto& num_tellers, const auto& when)
 {
     return from(h, f).when(f.person == h.person && when).set(told.person = f.other, told.num_tellers = num_tellers);
 }
-consteval rule refer_to_claim(const typed<bool>& when)
+constexpr auto tell(const auto& num_tellers) { return tell(num_tellers, f.person == h.person); }
+constexpr auto refer_to_claim(const auto& when)
 {
     return from(c, f).when(when).set(claimed.person = f.other, claimed.tellers_claim = c.row_id, claimed.row_id = new_id<u32>());
 }
 
-constexpr rule copy_count[] = { tell(lift(h.num_tellers)) };
-constexpr rule add_one[] = { tell(one_more(h.num_tellers)) };
-constexpr rule add_one_per_person[] = { tell(one_more(h.num_tellers), !any(k, k.person == f.other)) };
-constexpr rule add_one_per_count[] = {
+constexpr rule_list copy_count{ tell(lift(h.num_tellers)) };
+constexpr rule_list add_one{ tell(one_more(h.num_tellers)) };
+constexpr rule_list add_one_per_person{ tell(one_more(h.num_tellers), !any(k, k.person == f.other)) };
+constexpr rule_list add_one_per_count{
     tell(one_more(h.num_tellers), !any(k, k.person == f.other && k.num_tellers == one_more(h.num_tellers))),
 };
-constexpr rule add_one_unless_teller_knows[] = { tell(one_more(h.num_tellers), !any(k, k.person == h.person && k.num_tellers == 5u)) };
-constexpr rule add_one_unless_repeated[] = { tell(one_more(h.num_tellers), !any(p, p.person == f.other)) };
-constexpr rule add_one_through_another_table[] = {
+constexpr rule_list add_one_unless_teller_knows{ tell(one_more(h.num_tellers), !any(k, k.person == h.person && k.num_tellers == 5u)) };
+constexpr rule_list add_one_unless_repeated{ tell(one_more(h.num_tellers), !any(p, p.person == f.other)) };
+constexpr rule_list add_one_through_another_table{
     from(h, f).when(f.person == h.person).set(repeated.person = f.other, repeated.num_tellers = h.num_tellers),
     from(p, f).when(f.person == p.person).set(told.person = f.other, told.num_tellers = one_more(p.num_tellers)),
 };
-constexpr rule add_one_with_and_without_any[] = { add_one_per_person[0], add_one[0] };
-constexpr rule add_one_to_zero[] = { tell(one_more(h.num_tellers), h.num_tellers == 0u) };
-constexpr rule add_one_up_to_listed_numbers[] = {
+constexpr rule_list add_one_with_and_without_any{ add_one_per_person[0], add_one[0] };
+constexpr rule_list add_one_to_zero{ tell(one_more(h.num_tellers), h.num_tellers == 0u) };
+constexpr rule_list add_one_up_to_listed_numbers{
     from(h, f, n).when(f.person == h.person && n.value == one_more(h.num_tellers))
         .set(told.person = f.other, told.num_tellers = one_more(h.num_tellers)),
 };
-constexpr rule add_one_up_to_repeated_numbers[] = {
+constexpr rule_list add_one_up_to_repeated_numbers{
     add_one_through_another_table[0],
     from(h, f, p).when(f.person == h.person && p.num_tellers == h.num_tellers)
         .set(told.person = f.other, told.num_tellers = one_more(h.num_tellers)),
 };
-constexpr rule add_one_up_to_five[] = { tell(one_more(h.num_tellers), is_less(h.num_tellers, 5u)) };
-constexpr rule add_one_up_to_five_assumed[] = { assume_termination(add_one_up_to_five[0]) };
-constexpr rule take_larger[] = {
+constexpr rule_list add_one_up_to_five{ tell(one_more(h.num_tellers), is_less(h.num_tellers, 5u)) };
+constexpr rule_list add_one_up_to_five_assumed{ assume_termination(add_one_up_to_five[0]) };
+constexpr rule_list take_larger{
     from(h, f, n).when(f.person == h.person).set(told.person = f.other, told.num_tellers = larger_of(h.num_tellers, n.value)),
 };
-constexpr rule take_from_list[] = {
+constexpr rule_list take_from_list{
     from(h, f, listed).when(f.person == h.person).set(told.person = f.other, told.num_tellers = listed),
 };
-constexpr rule refer_to_claims[] = { refer_to_claim(f.person == c.person) };
-constexpr rule refer_to_claim_per_person[] = { refer_to_claim(f.person == c.person && !any(kc, kc.person == f.other)) };
+constexpr rule_list refer_to_claims{ refer_to_claim(f.person == c.person) };
+constexpr rule_list refer_to_claim_per_person{ refer_to_claim(f.person == c.person && !any(kc, kc.person == f.other)) };
 
 constexpr bool is_proven(const auto& rules) { return check_termination(rules).is_proven(); }
 constexpr bool is_reported(const auto& rules, int rule_index, int column)

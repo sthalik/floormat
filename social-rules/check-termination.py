@@ -17,15 +17,10 @@ mistakes = {
 }
 with open("termination.hpp", encoding="utf-8", newline="") as f:
     check = f.read()
-with open("operator-tree.hpp", encoding="utf-8", newline="") as f:
-    engine = f.read()
-assert engine.count("consteval rule set(") == 1
 for name, (old, new) in mistakes.items():
     assert not old or check.count(old) == 1, name
     os.mkdir(f"{out}/{name}")
     with open(f"{out}/{name}/termination.hpp", "w", encoding="utf-8", newline="") as f:
         f.write(check.replace(old, new) if old else check)
-    with open(f"{out}/{name}/operator-tree.hpp", "w", encoding="utf-8", newline="") as f:
-        f.write(engine.replace("consteval rule set(", "constexpr rule set("))
-    for file in ("reserve-rows.hpp", "test-termination.cpp", "test-random-termination.cpp"):
+    for file in ("operator-tree.hpp", "growable-array.hpp", "reserve-rows.hpp", "test-termination.cpp", "test-random-termination.cpp"):
         shutil.copy(file, f"{out}/{name}")

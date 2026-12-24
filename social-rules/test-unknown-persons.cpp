@@ -38,15 +38,15 @@ constexpr auto k = row_of<&social::claims>();
 constexpr auto n = row_of<&social::claims>();
 constexpr auto a = row_of<&social::acquainted>();
 constexpr auto i = row_of<&social::identified>();
-constexpr rule identify[] = {
+constexpr rule_list identify{
     from(c, i).when(i.who == c.who && i.unknown == c.suspect)
         .set(n.who = c.who, n.event = c.event, n.suspect = i.person, n.from = i.from, n.teller = i.teller),
 };
-constexpr rule tell_everything[] = {
+constexpr rule_list tell_everything{
     from(c, a).when(c.from == source::sight && a.who == c.who)
         .set(n.who = a.other, n.event = c.event, n.suspect = c.suspect, n.from = source::gossip, n.teller = c.who),
 };
-constexpr rule tell_the_uninformed[] = {
+constexpr rule_list tell_the_uninformed{
     from(c, a).when(c.from == source::sight && a.who == c.who && !any(k, k.who == a.other && k.event == c.event))
         .set(n.who = a.other, n.event = c.event, n.suspect = c.suspect, n.from = source::gossip, n.teller = c.who),
 };

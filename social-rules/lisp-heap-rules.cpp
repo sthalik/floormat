@@ -53,17 +53,17 @@ struct rule_converter : rule_builder
         const auto* named = find_item(names, first_name_of(x));
         return named ? named->type : nullptr;
     }
-    i8 add_call(const item& x, const named_item& function)
+    int add_call(const item& x, const named_item& function)
     {
         auto given = items_of(x).exceptPrefix(1);
         if (!start_call(function, u32(given.size()), x.position))
             return -1;
-        node call{.kind = op::call, .fn = function.fn};
+        growable_array<int> values;
         for (u32 i = 0; i < given.size() && !has_error(); i++)
-            call.arg[i] = add_item(given[i], function.parameters[i]);
-        return finish_call(call, function, x.position);
+            values.add(add_item(given[i], function.parameters[i]));
+        return finish_call(values, function);
     }
-    i8 add_item(const item& x, const parameter& expected)
+    int add_item(const item& x, const parameter& expected)
     {
         const auto* function = find_named(x, named_item_kind::function);
         if (!function)
@@ -85,14 +85,14 @@ struct rule_converter : rule_builder
             return find_arguments(table, u32(row_items.size()) - 1, row.position, indices);
         const auto& list = row_items[1];
         auto given = items_of(list);
-        std::array<atom, max_named_items> atoms;
-        std::array<text_position, max_named_items> positions;
-        for (u32 i = 0; i < std::min(given.size(), atoms.size()); i++)
+        HeapArray<atom[]> atoms{ValueInit, given.size()};
+        HeapArray<text_position[]> positions{ValueInit, given.size()};
+        for (u32 i = 0; i < given.size(); i++)
         {
             atoms[i] = atom_of(given[i]);
             positions[i] = given[i].position;
         }
-        return find_named_arguments(table, atoms.data(), positions.data(), u32(given.size()), list.list.is_dotted, list.position,
+        return find_named_arguments(table, atoms.get(), positions.get(), u32(given.size()), list.list.is_dotted, list.position,
                                     indices);
     }
     // Returns the items that find_row_arguments() gives indices into.
@@ -125,7 +125,7 @@ struct rule_converter : rule_builder
     void match_item(condition_list& list, const table_row& row, u32 column, const item& x)
     {
         if (x.kind == item_kind::list)
-            match_node(list, row, column, add_item(x, row.table->parameters[column]), x.position);
+            match_node(list, row, column, add_item(x, row.table->parameters[column]));
         else
             match_value(list, row, column, atom_of(x), x.position);
     }
@@ -138,11 +138,11 @@ struct rule_converter : rule_builder
         for (u32 i = 0; i < num_values; i++)
             match_item(list, row, column + i, values[i]);
         if (num_values)
-            match_last_value(list, row, column + num_values - 1, atom_of(values[num_values - 1]), x.position);
+            match_last_value(list, row, column + num_values - 1, atom_of(values[num_values - 1]));
         if (x.list.is_dotted)
             match_rest(list, row, column + num_values, atom_of(values[num_values]), values[num_values].position);
         else
-            match_end(list, row, column + num_values, x.position);
+            match_end(list, row, column + num_values);
     }
     void match_row(condition_list& list, const table_row& row, const argument_indices& indices, ArrayView<const item> arguments)
     {
@@ -162,11 +162,11 @@ struct rule_converter : rule_builder
     void add_absent(const named_item& table, const item& x)
     {
         argument_indices indices;
-        if (!find_row_arguments(table, x, indices) || !can_add_absence(x.position))
+        if (!find_row_arguments(table, x, indices))
             return;
-        auto row = add_absent_row(table);
+        auto row = absent_row_of(table);
         auto arguments = arguments_of(x);
-        i8 key = -1;
+        int key = -1;
         if (const item* first = indices[0] >= 0 ? &arguments[usize(indices[0])] : nullptr; first && has_key(table, atom_of(*first)))
         {
             key = add_item(*first, table.parameters[0]);
@@ -174,7 +174,7 @@ struct rule_converter : rule_builder
         }
         condition_list matches;
         match_row(matches, row, indices, arguments);
-        add_absence(row, key, matches, x.position);
+        add_absence(row, key, matches);
     }
     void add_equality(const item& x, const item& a, const item& b, bool is_equal)
     {
@@ -182,18 +182,18 @@ struct rule_converter : rule_builder
                                             x.position);
         if (!type)
             return;
-        i8 a_node = add_item(a, {.type = type}), b_node = add_item(b, {.type = type});
-        add_condition(conditions, add_operator(is_equal ? op::equal : op::not_equal, a_node, b_node, x.position), x.position);
+        int a_node = add_item(a, {.type = type}), b_node = add_item(b, {.type = type});
+        add_condition(conditions, add_operator(is_equal ? op::equal : op::not_equal, a_node, b_node));
     }
-    void add_member(const item& x, const item& value, const item& list_item, bool is_member)
+    void add_member(const item& value, const item& list_item, bool is_member)
     {
         const auto* list = find_list(atom_of(list_item), list_item.position);
         if (!list || !can_be_in_list(atom_of(value), value.position))
             return;
         condition_list differences;
         for (u32 i = 0; i < list->num_columns && !has_error(); i++)
-            add_comparison(differences, op::not_equal, list->node_of(i), add_item(value, {.type = list->type}), x.position);
-        add_membership(differences, add_item(value, {.type = list->type}), is_member, x.position);
+            add_comparison(differences, op::not_equal, list->node_of(i), add_item(value, {.type = list->type}));
+        add_membership(differences, add_item(value, {.type = list->type}), is_member);
     }
     unification_operand add_item_operand(const item& x, const parameter& expected)
     {
@@ -202,14 +202,14 @@ struct rule_converter : rule_builder
         unification_operand operand{.is_list = is_list(x, '[')};
         if (!operand.is_list)
         {
-            add_operand_value(operand, add_item(x, expected), x.position);
+            operand.nodes.add(add_item(x, expected));
             return operand;
         }
         auto values = items_of(x);
         u32 num_values = x.num_items_before_dot();
         for (u32 i = 0; i < num_values && !has_error(); i++)
             if (can_be_in_list(atom_of(values[i]), values[i].position))
-                add_operand_value(operand, add_item(values[i], expected), values[i].position);
+                operand.nodes.add(add_item(values[i], expected));
         if (x.list.is_dotted)
             add_operand_rest(operand, atom_of(values[num_values]), values[num_values].position, expected);
         return operand;
@@ -229,19 +229,18 @@ struct rule_converter : rule_builder
         auto name = first_name_of(x);
         auto parts = items_of(x);
         const auto* table = find_named(x, named_item_kind::table);
-        auto* source = table || is_same_text(name, "in"_s) ? add_source(x.position) : nullptr;
-        if (!source)
+        if (!table && !is_same_text(name, "in"_s))
             return;
-        else if (argument_indices indices; table)
+        int slot = add_source(table);
+        if (argument_indices indices; table)
         {
-            source->fn = table->fn;
             if (find_row_arguments(*table, x, indices))
                 for (u32 column = 0; column < table->num_arguments(); column++)
                     if (indices[column] >= 0)
-                        bind_item({table, source->id}, column, arguments_of(x)[usize(indices[column])]);
+                        bind_item({table, slot}, column, arguments_of(x)[usize(indices[column])]);
         }
         else if (const auto* function = parts.size() == 3 ? find_named(parts[2], named_item_kind::list_function) : nullptr)
-            bind_variable(atom_of(parts[1]), parts[1].position, {.type = function->type, .row = {nullptr, source->id}});
+            bind_variable(atom_of(parts[1]), parts[1].position, {.type = function->type, .row = {nullptr, slot}});
         else
             fail_no_listed_value(x.position);
     }
@@ -250,13 +249,12 @@ struct rule_converter : rule_builder
         const auto& value = items_of(x)[1];
         const auto& call = items_of(x)[2];
         const auto& function = *find_named(call, named_item_kind::list_function);
-        auto& source = r.from[num_sources_used++];
-        source.range = add_call(call, function);
-        if (auto* v = find_variable(atom_of(value)); v && v->row.id == source.id)
+        int slot = int(num_sources_used++);
+        r.from[usize(slot)].range = add_call(call, function);
+        if (auto* v = find_variable(atom_of(value)); v && v->row.slot == slot)
             v->num_uses++;
         else if (!is_any_value(atom_of(value)))
-            add_comparison(conditions, op::equal, {.kind = op::value, .id = source.id}, add_item(value, {.type = function.type}),
-                           x.position);
+            add_comparison(conditions, op::equal, {.kind = op::value, .slot = slot}, add_item(value, {.type = function.type}));
     }
     void convert_condition(const item& x, bool is_negated)
     {
@@ -268,7 +266,7 @@ struct rule_converter : rule_builder
         else if ((is_same_text(name, "="_s) || is_same_text(name, "!="_s)) && parts.size() == 3)
             add_equality(x, parts[1], parts[2], is_same_text(name, "="_s) != is_negated);
         else if (is_same_text(name, "member"_s) && parts.size() == 3)
-            add_member(x, parts[1], parts[2], !is_negated);
+            add_member(parts[1], parts[2], !is_negated);
         else if (is_same_text(name, "unify"_s) && parts.size() == 3)
             add_unify(x, parts[1], parts[2], is_negated);
         else if (is_same_text(name, "in"_s) && !is_negated)
@@ -278,12 +276,12 @@ struct rule_converter : rule_builder
             if (is_negated)
                 add_absent(*named, x);
             else if (argument_indices indices; find_row_arguments(*named, x, indices))
-                match_row(conditions, {named, r.from[num_sources_used++].id}, indices, arguments_of(x));
+                match_row(conditions, {named, int(num_sources_used++)}, indices, arguments_of(x));
         }
         else if (named && named->kind == named_item_kind::function && named->type == &scalar_type_of<bool>)
         {
-            i8 call = add_call(x, *named);
-            add_condition(conditions, is_negated ? add_negation(call, x.position) : call, x.position);
+            int call = add_call(x, *named);
+            add_condition(conditions, is_negated ? add_negation(call) : call);
         }
         else
             fail_condition(name, x.position);
@@ -299,7 +297,7 @@ struct rule_converter : rule_builder
             set_column(column + i, add_item(values[i], table.parameters[column + i]));
         const item* rest = x.list.is_dotted ? &values[num_values] : nullptr;
         const atom rest_atom = rest ? atom_of(*rest) : atom{};
-        set_rest(table, column + num_values, rest ? &rest_atom : nullptr, rest ? rest->position : x.position, x.position);
+        set_rest(table, column + num_values, rest ? &rest_atom : nullptr, rest ? rest->position : x.position);
     }
     void set_item(const named_item& table, u32 column, const item& x)
     {
@@ -369,6 +367,7 @@ heap_rules read_rules(StringView text, StringView file_name, ArrayView<const nam
     }
 
     auto new_rules = tree.items_of(tree.top);
+    HeapArray<heap_rule[]> owned_rules{ValueInit, new_rules.size()};
     HeapArray<rule[]> all_rules{ValueInit, new_rules.size() + other_rules.size()};
     for (usize i = 0; i < new_rules.size(); i++)
     {
@@ -379,7 +378,8 @@ heap_rules read_rules(StringView text, StringView file_name, ArrayView<const nam
             ret.error = std::move(converter.error);
             return ret;
         }
-        all_rules[i] = converter.r;
+        owned_rules[i] = std::move(converter.r);
+        all_rules[i] = owned_rules[i].view();
     }
     std::copy(other_rules.begin(), other_rules.end(), all_rules.get() + new_rules.size());
     ret.error = find_endless_rule(all_rules, names);
@@ -391,6 +391,7 @@ heap_rules read_rules(StringView text, StringView file_name, ArrayView<const nam
             ret.rules[i] = all_rules[i];
             ret.rules[i].location.file_name = {};
         }
+        ret.owned_rules = std::move(owned_rules);
     }
     return ret;
 }

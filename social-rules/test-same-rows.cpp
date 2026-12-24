@@ -3,14 +3,16 @@
 #include <compare>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <source_location>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include "reserve-rows.hpp"
+#include "growable-array.hpp"
 namespace array_form {
 #include "operator-tree.hpp"
-#define RULES rule rules[] = {
+#define RULES rule_list rules{
 #include "random-rules.inl"
 #undef RULES
 void rule_error(const char* message) { std::puts(message); __builtin_trap(); }

@@ -46,15 +46,15 @@ struct named_item
     StringView name;
     named_item_kind kind{};
     const functions* fn = nullptr;
-    std::array<parameter, 8> parameters{};
+    ArrayView<const parameter> parameters;
     // A row's columns from first_list_column on are written as one [list], which ends before the first 0.
-    u32 num_parameters = 0, first_list_column = ~u32{0};
+    u32 first_list_column = ~u32{0};
     StringView list_name;
     const scalar_type* type = nullptr; // of a constant, or of what a function returns or lists
     u64 value = 0;
 
-    constexpr bool has_list() const { return first_list_column < num_parameters; }
-    constexpr u32 num_arguments() const { return has_list() ? first_list_column + 1 : num_parameters; }
+    constexpr bool has_list() const { return first_list_column < parameters.size(); }
+    constexpr u32 num_arguments() const { return has_list() ? first_list_column + 1 : u32(parameters.size()); }
     constexpr StringView argument_name(u32 i) const { return i == first_list_column ? list_name : parameters[i].name; }
 };
 
@@ -82,11 +82,12 @@ template<typename Row, usize I> constexpr const auto* column_address()
     return &columns...[I];
 }
 template<typename Row, usize I> using column_type = std::remove_cvref_t<decltype(*column_address<Row, I>())>;
+template<typename Row, usize I> constexpr inline parameter column_parameter{identifier_of<column_address<Row, I>()>(),
+                                                                            &scalar_type_of<column_type<Row, I>>, &field_fn<Row, I>};
+template<typename Row, usize... I> constexpr inline std::array<parameter, sizeof...(I)> column_parameters{column_parameter<Row, I>...};
 template<typename Row, usize... I> constexpr void set_columns(named_item& table, std::index_sequence<I...>)
 {
-    static_assert(sizeof...(I) <= std::tuple_size_v<decltype(table.parameters)>, "a table has too many columns");
-    table.num_parameters = u32(sizeof...(I));
-    ((table.parameters[I] = {identifier_of<column_address<Row, I>()>(), &scalar_type_of<column_type<Row, I>>, &field_fn<Row, I>}), ...);
+    table.parameters = {column_parameters<Row, I...>.data(), sizeof...(I)};
     if constexpr (requires { Row::first_list_column; })
     {
         constexpr usize first = Row::first_list_column;
@@ -102,9 +103,7 @@ template<typename Traits> struct function_parameters;
 template<typename F, typename C, typename R, typename S, typename... Ts>
 struct function_parameters<call_traits<F, R (C::*)(const S&, Ts...) const>>
 {
-    static_assert(sizeof...(Ts) <= std::tuple_size_v<decltype(node::arg)>, "a C++ function has too many parameters");
-    static constexpr u32 count = sizeof...(Ts);
-    static constexpr std::array<parameter, 8> parameters{parameter{.type = &scalar_type_of<Ts>}...};
+    static constexpr std::array<parameter, sizeof...(Ts)> value{parameter{.type = &scalar_type_of<Ts>}...};
 };
 
 template<auto P> constexpr named_item make_named_item()
@@ -122,8 +121,8 @@ template<auto P> constexpr named_item make_named_item()
         using traits = decltype(traits_of(*P));
         using result = traits::result;
         x.fn = &traits::fn;
-        x.parameters = function_parameters<traits>::parameters;
-        x.num_parameters = function_parameters<traits>::count;
+        constexpr const auto& parameters = function_parameters<traits>::value;
+        x.parameters = {parameters.data(), parameters.size()};
         if constexpr (std::is_integral_v<result>)
         {
             x.kind = named_item_kind::function;
