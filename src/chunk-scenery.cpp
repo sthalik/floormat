@@ -7,6 +7,7 @@
 #include "hole.hpp"
 #include "anim-atlas.hpp"
 #include "quads.hpp"
+#include "scratch-sprite-list.hpp"
 #include "point.inl"
 #include "depth.hpp"
 #include "spritebatch.hpp"
@@ -22,14 +23,9 @@ void chunk::ensure_scenery_mesh(SpriteBatch& sb, bool render_vobjs)
 
     const bool modify_static = _scenery_modified;
     _scenery_modified = false;
-    if (modify_static)
-    {
-        scenery_static_mesh.clear();
-        // upper bound: six quads per static object, none for a dynamic one
-        scenery_static_mesh.reserve(6 * (u32)_objects.size());
-    }
+    ScratchSpriteList static_mesh;
 
-    sb.begin_chunk((u32)_objects.size()); // static objects go to scenery_static_mesh instead
+    sb.begin_chunk((u32)_objects.size()); // static objects go to static_mesh instead
 
     _objects.visit([&](const auto& e) {
         const bool is_dynamic = e.is_dynamic();
@@ -38,18 +34,22 @@ void chunk::ensure_scenery_mesh(SpriteBatch& sb, bool render_vobjs)
         if (is_dynamic && !render_vobjs && e.is_virtual())
             return;
 
-        add_scenery_mesh(e, sb, is_dynamic, e.depth_offset());
+        add_scenery_mesh(e, sb, static_mesh, is_dynamic, e.depth_offset());
     });
     sb.end_chunk<true>();
 
     if (modify_static)
+    {
+        scenery_static_mesh.assign(static_mesh);
         sb.sort_by_depth(scenery_static_mesh);
+    }
 
     sb.emit(scenery_static_mesh);
 }
 
 [[fm_noinline]]
-void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, i32 depth_offset)
+void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList& static_mesh,
+                             bool is_dynamic, i32 depth_offset)
 {
     const auto& atlas = e.atlas;
     //const auto pos = e->coord.local();
@@ -146,7 +146,7 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, 
                     vert(xa, 0.f, da), vert(xa, ta, da),
                 }};
                 Quads::set_lightmap_sample_point(v, lightmap_sample_point);
-                scenery_static_mesh.add(v, front_depth);
+                static_mesh.add(v, front_depth);
             }
             if (ta < 1.f || tb < 1.f)
             {
@@ -156,7 +156,7 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, bool is_dynamic, 
                     vert(xa, ta, da), vert(xa, 1.f, da),
                 }};
                 Quads::set_lightmap_sample_point(v, lightmap_sample_point);
-                scenery_static_mesh.add(v, back_depth);
+                static_mesh.add(v, back_depth);
             }
         }
         // --- end slope-based split ---

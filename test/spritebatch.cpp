@@ -2,8 +2,16 @@
 #include "src/spritebatch.hpp"
 #include "src/quads.hpp"
 #include "src/sprite-list.hpp"
+#include "src/scratch-sprite-list.hpp"
+#include "src/hole.hpp"
+#include "src/scenery-proto.hpp"
+#include "src/scenery.hpp"
+#include "src/tile-image.hpp"
+#include "src/world.hpp"
+#include "loader/loader.hpp"
 #include "src/hwy.hpp"
 #include "src/depth.hpp"
+#include "compat/borrowed-ptr.hpp"
 #include "compat/enumerate.hpp"
 #include "compat/limits.hpp"
 #include "compat/stl/algorithm/ranges_sort.hpp"
@@ -267,6 +275,94 @@ void test_emit_list()
     f.check_identity();
 }
 
+void test_assign_scratch_list()
+{
+    SpriteList list;
+    for (auto count : { 37u, 0u, 23u, 101u })
+    {
+        ScratchSpriteList scratch;
+        for (auto i = 0u; i < count; i++)
+        {
+            auto quad = dummy_quad;
+            for (auto k = 0u; k < Quads::vertexes_per_quad; k++)
+                quad[k].depth = 7*i + k;
+            scratch.add(quad, 1009 + 3*i);
+        }
+        list.assign(scratch);
+        fm_assert_equal(count, list.size());
+        fm_assert_equal(count, (u32)list.Depths.size());
+        for (auto i = 0u; i < count; i++)
+        {
+            fm_assert_equal(1009 + 3*i, list.Depths[i]);
+            for (auto k = 0u; k < Quads::vertexes_per_quad; k++)
+                fm_assert_equal(7*i + k, list.Vertexes[i][k].depth);
+        }
+    }
+}
+
+void test_rebuild_chunk_meshes()
+{
+    auto w = world();
+    constexpr chunk_coords_ C{0, 0, 0};
+    auto& c = w[C];
+
+    const auto num_wall_quads = [&] {
+        SpriteBatch sb;
+        c.ensure_passability();
+        c.ensure_wall_mesh(sb);
+        return (u32)sb.merged_order().size();
+    };
+    const auto wall = wall_image_proto{loader.wall_atlas("concrete1"), 0};
+    c.set_wall_north({ 5, 9}, wall);
+    c.set_wall_west ({ 5, 9}, wall);
+    c.set_wall_north({10, 3}, wall);
+    c.set_wall_west ({11, 3}, wall);
+    const auto wall_quads = num_wall_quads();
+    fm_assert(wall_quads >= 4);
+    fm_assert_equal(wall_quads, num_wall_quads());
+    c.mark_walls_modified();
+    fm_assert_equal(wall_quads, num_wall_quads());
+
+    const auto add_hole = [&](local_coords tile, Vector2b offset, Vector2ub bbox_size, u8 z_offset, u8 height) {
+        auto p = hole_proto{};
+        p.offset = offset;
+        p.bbox_size = bbox_size;
+        p.z_offset = z_offset;
+        p.height = height;
+        return w.make_object<hole>(w.make_id(), global_coords{C, tile}, p);
+    };
+    const auto face_hole = add_hole({5, 9}, {-3, -29}, {23, 31}, 61, 53);
+    const auto quads_with_face_hole = num_wall_quads();
+    fm_assert(quads_with_face_hole > wall_quads);
+    const auto corner_hole = add_hole({11, 3}, {-32, -32}, {43, 57}, 71, 29);
+    fm_assert(num_wall_quads() > quads_with_face_hole);
+    c.kill_object(*corner_hole, corner_hole->index());
+    fm_assert_equal(quads_with_face_hole, num_wall_quads());
+    c.kill_object(*face_hole, face_hole->index());
+    fm_assert_equal(wall_quads, num_wall_quads());
+
+    const auto num_scenery_quads = [&] {
+        SpriteBatch sb;
+        c.ensure_scenery_mesh(sb, false);
+        return (u32)sb.merged_order().size();
+    };
+    const auto add_table = [&](local_coords tile) {
+        return w.make_scenery(w.make_id(), {C, tile}, scenery_proto(loader.scenery("table1")));
+    };
+    const auto first = add_table({6, 6});
+    const auto quads_per_table = num_scenery_quads();
+    fm_assert(quads_per_table > 0);
+    const auto second = add_table({9, 4});
+    fm_assert_equal(2*quads_per_table, num_scenery_quads());
+    fm_assert_equal(2*quads_per_table, num_scenery_quads());
+    c.mark_scenery_modified();
+    fm_assert_equal(2*quads_per_table, num_scenery_quads());
+    c.kill_object(*second, second->index());
+    fm_assert_equal(quads_per_table, num_scenery_quads());
+    c.kill_object(*first, first->index());
+    fm_assert_equal(0u, num_scenery_quads());
+}
+
 void run_cases()
 {
     // Every cross-run tie pattern for small k. 14 distinct runs at k <= 4, 6 at k = 5.
@@ -376,6 +472,9 @@ void run_cases()
 
 void test_spritebatch()
 {
+    test_assign_scratch_list();
+    test_rebuild_chunk_meshes();
+
     // Forcing SSE4 takes the loser-tree merge. The native target takes vqsort from AVX2 up.
     const i64 native = hwy::SupportedTargets();
     for (const i64 forced : { 0LL, HWY_SSE4 })

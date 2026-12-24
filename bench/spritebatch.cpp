@@ -403,6 +403,7 @@ SpriteList& get_list_fixture(u32 m)
         auto rng = std::mt19937{0x9e3779b9};
         auto dist = std::uniform_int_distribution<u32>{0, m - 1};
         list.clear();
+        list.reserve(m);
         for (auto i = 0u; i < m; i++)
             list.add(dummy_quad, dist(rng));
         cur = m;
