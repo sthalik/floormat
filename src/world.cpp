@@ -14,7 +14,6 @@
 #include "compat/debug.hpp"
 #include "compat/exception.hpp"
 #include "compat/overloaded.hpp"
-#include <cr/GrowableArray.h>
 #include <mg/Functions.h>
 #include <array>
 
@@ -24,10 +23,7 @@ namespace floormat {
 
 template class basic_bptr<world::unique_id, non_atomic_refcount>;
 
-world::world() : _unique_id{InPlace}
-{
-    arrayReserve(_rtree_entries_of_changed_object, 16);
-}
+world::world() : _unique_id{InPlace} {}
 
 world::world(world&& w) noexcept :
     _chunk_table{move(w._chunk_table)},
@@ -39,7 +35,6 @@ world::world(world&& w) noexcept :
     _current_frame{w._current_frame},
     _game_time{w._game_time},
     _pass_gen{w._pass_gen},
-    _rtree_entries_of_changed_object{move(w._rtree_entries_of_changed_object)},
     _teardown{w._teardown},
     _script_initialized{w._script_initialized},
     _script_finalized{w._script_finalized},
@@ -96,7 +91,6 @@ world& world::operator=(world&& w) noexcept
     _current_frame = w._current_frame;
     _game_time = w._game_time;
     _pass_gen = Math::max(_pass_gen, w._pass_gen);
-    _rtree_entries_of_changed_object = std::exchange(w._rtree_entries_of_changed_object, {});
     _check_objects_each_frame = w._check_objects_each_frame;
     return *this;
 }

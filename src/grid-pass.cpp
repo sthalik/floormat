@@ -8,10 +8,10 @@
 #include "spatial-index.hpp"
 #include "compat/debug.hpp"
 #include "compat/function-view.hpp"
+#include "compat/scratch-buffer.inl"
 #include <bit>
 #include <array>
 #include <cr/Algorithms.h>
-#include <cr/GrowableArray.h>
 #include <mg/Functions.h>
 
 //#define FLOORMAT_GRID_PASS_DEBUG 1
@@ -277,15 +277,8 @@ template struct Pool<PassGrid>;
 
 struct PassPool final : Pool<PassGrid>
 {
-    Array<usize> bitmask_slice_before_recompute;
-
-    explicit PassPool(Params p);
+    explicit PassPool(Params p): Pool<PassGrid>{p} {}
 };
-
-PassPool::PassPool(Params p): Pool<PassGrid>{p}
-{
-    arrayReserve(bitmask_slice_before_recompute, 16);
-}
 
 bool PassGrid::update_grid_in_place(GridBase* grid, chunk_coords_ coord, ArrayView<const rtree_entry> old_entries,
                                     ArrayView<const rtree_entry> new_entries)
@@ -366,12 +359,10 @@ bool PassGrid::update_grid_in_place(GridBase* grid, chunk_coords_ coord, ArrayVi
         const auto first_word = ((u32)changed_cells.j_lo * dc + (u32)changed_cells.i_lo) / word_bits;
         const auto last_word = ((u32)changed_cells.j_hi * dc + (u32)changed_cells.i_hi) / word_bits;
         const auto num_words = last_word + 1 - first_word;
-        auto& saved = static_cast<PassPool*>(g.pool)->bitmask_slice_before_recompute;
-        if (arrayCapacity(saved) < num_words)
-            arrayReserve(saved, num_words + num_words/2);
-        arrayResize(saved, NoInit, num_words);
         const auto words = g.bitmask.sliceSize(first_word, num_words);
-        Utility::copy(words, saved);
+        ScratchBuffer<usize> saved;
+        saved.resize(NoInit, num_words);
+        Utility::copy(words, ArrayView<usize>{saved});
 
         usize* const bits = g.bitmask.data();
         set_rect(bits, dc, changed_cells);

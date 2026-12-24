@@ -15,6 +15,7 @@
 #include "grid.hpp"
 #include "compat/function-view.hpp"
 #include "compat/constantly.hpp"
+#include "compat/scratch-buffer.inl"
 #include "compat/zip.hpp"
 #include <bit>
 #include <utility>
@@ -370,21 +371,20 @@ void chunk::_replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0
     {
         _pass_gen_without_marking_grids = _world->next_pass_gen();
 
-        auto& entries = _world->_rtree_entries_of_changed_object;
-        arrayClear(entries);
+        ScratchBuffer<Grid::detail::rtree_entry> entries;
         const auto type = x.data.type, id = x.data.id;
         // A hole cuts the collider into pieces within its rect, each with the collider's type and id.
         const auto append_entries_within = [&](const RTree& t, const Range2Di& r) {
             t.Search(r.min(), r.max(), [&](object_id data, const RTree::Rect& rect) {
                 const auto e = std::bit_cast<collision_data>(data);
                 if (e.type == type && e.id == id)
-                    arrayAppend(entries, Grid::detail::rtree_entry{Range2Di{rect}, data});
+                    entries.push_back({Range2Di{rect}, data});
                 return true;
             });
         };
         if (b0)
             append_entries_within(*_rtree, x0.pos);
-        const auto num_old_entries = (u32)entries.size();
+        const auto num_old_entries = entries.size();
         if (!_pass_modified)
         {
             for (auto i = 0u; i < num_old_entries; i++)
@@ -400,8 +400,8 @@ void chunk::_replace_bbox_static_in_place(const bbox& x0, const bbox& x, bool b0
         }
         if (b)
             append_entries_within(*rtree(), x.pos);
-        Grid::detail::update_grids_in_place(*_world, _coord, entries.prefix(num_old_entries),
-                                            entries.exceptPrefix(num_old_entries));
+        Grid::detail::update_grids_in_place(*_world, _coord, {entries.data(), num_old_entries},
+                                            {entries.data() + num_old_entries, entries.size() - num_old_entries});
     }
 }
 
