@@ -256,18 +256,27 @@ static_assert(sizeof(slab_ownership_record<1>) == slab_ownership_record_bytes(1)
 template<thread_model ThreadModel> struct pool_state;
 template<thread_model ThreadModel> struct pool;
 
-// 64 bytes, so that finding an entry takes a shift where 40 bytes took a multiplication.
-struct alignas(64) array_deallocator
+struct alignas(128) array_deallocator
 {
+    static constexpr u32 max_cached_buffers = 8;
+
+    // Called when no buffer is cached. Until the pool exists, it creates the pool.
+    char* (*allocate_array_buffer)(array_deallocator&, usize bytes) noexcept = nullptr;
+    // Called when max_cached_buffers buffers are cached.
     void (*deallocate_array_buffer)(array_deallocator&, void* p) noexcept = nullptr;
     detail::pool<thread_model::single_threaded>* pool = nullptr;
+    void* resource = nullptr;
     // The slab the last free through one of the pool's deallocators went to. Its bytes are 0 before the first free
     // and after that slab went back to the arena.
     char* first_buffer_address_of_last_deallocation = nullptr;
     void* free_bitmap_of_last_deallocation = nullptr;
     u32 slab_of_last_deallocation = (u32)-1;
     u32 slab_bytes_of_last_deallocation = 0;
+    u32 num_cached_buffers = 0;
+    // Freed arrays that allocate_array() returns next, last freed first. Their free bitmaps show them allocated.
+    alignas(64) void* cached_buffers[max_cached_buffers] = {};
 };
+static_assert(sizeof(array_deallocator) == 128);
 
 template<>
 struct pool_state<thread_model::single_threaded>
@@ -448,6 +457,10 @@ void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool)
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
 
+// Frees the arrays cached by the pool's array deallocators into their slabs.
+void free_buffers_of_array_deallocators(pool<thread_model::single_threaded>& pool) noexcept;
+
+// Frees the arrays cached by the pool's array deallocators, and creates a slab when there were none.
 // No slab of the pool may have a free buffer.
 template<u32 NumWords>
 void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s);
@@ -585,6 +598,14 @@ class memory_resource final
     [[fm_always_inline]] static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
     // With thread-owned slabs, the calling thread's empty slabs of pool then go to the pool.
     [[fm_always_inline]] static void free_cached_buffers_of_calling_thread(pool_type& pool) noexcept;
+    // Returns a buffer cached in d or one from its pool.
+    [[fm_always_inline]] static char* allocate_buffer_with_array_deallocator(detail::array_deallocator& d,
+                                                                             usize bytes) noexcept;
+    // Stored in array_deallocator::allocate_array_buffer until d's pool exists.
+    static char* create_pool_and_allocate_array_buffer(detail::array_deallocator& d, usize bytes) noexcept;
+    // Caches p in d, or frees it into its slab.
+    [[fm_always_inline]] static void deallocate_buffer_with_array_deallocator(detail::array_deallocator& d,
+                                                                              void* p) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;
@@ -613,8 +634,8 @@ class memory_resource final
     // Entry (bytes + 15) / 16 holds find_array_size_class_pool(bytes). It skips the array_size_class_indexes
     // load, which a size computed from the freed pointer would wait for.
     void* _array_size_class_pools[num_pool_pointer_copies + 1] = {};
-    // Entry (bytes + 15) / 16 frees arrays of those bytes. Its slab of last deallocation lets the free find the
-    // free bitmap without loading the pool pointer first.
+    // Entry (bytes + 15) / 16 frees arrays of those bytes and caches some for allocate_array(). Its slab of last
+    // deallocation lets the free find the free bitmap without loading the pool pointer first.
     [[fm_no_unique_address]] std::conditional_t<has_array_deallocators,
                                             detail::array_deallocator[num_pool_pointer_copies + 1],
                                             detail::no_array_deallocators> _array_deallocators;

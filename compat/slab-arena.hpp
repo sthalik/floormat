@@ -228,7 +228,6 @@ struct arena
     // Gives back the empty slabs of the pools of resource, the memory_resource that owns the arena.
     void (*give_back_empty_slabs)(void* resource) noexcept = nullptr;
     // Gives back every pool's empty slabs, skipping pools whose lock is held unless should_wait_for_held_locks.
-    // Null unless multi_threaded.
     void (*give_back_empty_slabs_of_all_pools)(void* resource, bool should_wait_for_held_locks) noexcept = nullptr;
     void* resource = nullptr;
 #ifndef FM_NO_DEBUG3

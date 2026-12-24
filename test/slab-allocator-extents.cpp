@@ -1,5 +1,6 @@
 #include "compat/slab-allocator-std.hpp"
 #include "slab-allocator-tests.hpp"
+#include <algorithm>
 #include <utility>
 #include <cr/Array.h>
 
@@ -150,6 +151,190 @@ void test_given_back_slab_cleared_from_array_deallocators()
     fm_assert(s.num_given_back_slabs == 1 && d.slab_bytes_of_last_deallocation == 0);
     for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
         r.deallocate_array<16>(p[i], bytes);
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
+void test_freed_arrays_reused_last_freed_first()
+{
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
+    R r;
+    volatile usize hidden_bytes = 48;
+    const usize bytes = hidden_bytes;
+    // More arrays than a deallocator caches, so the last ones freed go to the slab.
+    constexpr u32 num_cached = slab::detail::array_deallocator::max_cached_buffers, num_arrays = 2 * num_cached + 3;
+    char* p[num_arrays];
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        p[i] = static_cast<char*>(r.allocate_array<16>(bytes));
+        write_pattern(p[i], 48, i);
+    }
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        fm_assert(has_pattern(p[i], 48, i));
+        r.deallocate_array<16>(p[i], bytes);
+#if fm_ASAN
+        fm_assert(is_poisoned(p[i]) && is_poisoned(p[i] + 47));
+#endif
+    }
+    const auto& s = *r.pool_state<48, 16>();
+    fm_assert(s.num_allocated_buffers == num_cached);
+    // A size known at compile time takes the same cached arrays.
+    fm_assert(r.allocate_array<16>(48) == p[num_cached - 1]);
+    fm_assert(r.allocate_array<16>(bytes) == p[num_cached - 2]);
+    fm_assert(s.num_allocated_buffers == num_cached);
+    fm_assert((r.num_allocated_buffers<48, 16>() == 2));
+    r.deallocate_array<16>(p[num_cached - 1], bytes);
+    r.deallocate_array<16>(p[num_cached - 2], 48);
+    fm_assert(r.num_allocated_buffers() == 0);
+
+    // The arrays cached above went back to the slab, whose lowest buffer comes first again.
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        char* const q = static_cast<char*>(r.allocate_array<16>(bytes));
+        fm_assert(i || q == p[0]);
+        fm_assert(std::find(std::begin(p), std::end(p), q) != std::end(p));
+        write_pattern(q, 48, i);
+    }
+    fm_assert((r.num_allocated_buffers<48, 16>() == num_arrays && r.num_committed_slabs<48, 16>() == 1));
+    for (u32 i = 0; i < num_arrays; i++)
+        r.deallocate_array<16>(p[i], bytes);
+}
+
+// 144 and 160 bytes have a deallocator each and share the 160-byte pool.
+void test_arrays_cached_for_other_size_reused_before_creating_slab()
+{
+    using R = slab::memory_resource<void, with_8_kib_slabs>;
+    constexpr u32 num_arrays = R::pool_constants<160, 16>.num_buffers_in_first_slab;
+    R r;
+    volatile usize hidden_bytes[] = {144, 160};
+    const usize bytes_144 = hidden_bytes[0], bytes_160 = hidden_bytes[1];
+    char* p[num_arrays];
+    for (char*& x : p)
+        x = static_cast<char*>(r.allocate_array<16>(bytes_160));
+    const auto& s = *r.pool_state<160, 16>();
+    fm_assert(s.num_slabs_created == 1);
+    for (u32 i = 0; i < 3; i++)
+        r.deallocate_array<16>(p[i * 5], bytes_160);
+    fm_assert(s.num_allocated_buffers == num_arrays);
+    char* q[3];
+    for (char*& x : q)
+        x = static_cast<char*>(r.allocate_array<16>(bytes_144));
+    fm_assert(s.num_slabs_created == 1 && s.num_allocated_buffers == num_arrays);
+    for (u32 i = 0; i < 3; i++)
+    {
+        fm_assert(std::find(std::begin(q), std::end(q), p[i * 5]) != std::end(q));
+        r.deallocate_array<16>(p[i * 5], bytes_144);
+        p[i * 5] = nullptr;
+    }
+    for (char* const x : p)
+        if (x)
+            r.deallocate_array<16>(x, bytes_160);
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
+// The cached arrays of 32 sizes keep a slab each in use once every array is freed.
+void test_full_reservation_reusing_slabs_of_cached_arrays()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 1 << 20,
+                                      .max_slab_bytes = 32 << 10,
+                                      .max_first_slab_bytes = 32 << 10,
+                                      .max_array_extent_bytes = 512 << 10,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = single_threaded,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<void, tunables>;
+    R r;
+    void* p[32];
+    for (u32 i = 0; i < 32; i++)
+        p[i] = r.allocate_array<16>((i + 1) * 16);
+    for (u32 i = 0; i < 32; i++)
+        r.deallocate_array<16>(p[i], (i + 1) * 16);
+    const slab::detail::arena& arena = r.arena();
+    fm_assert((usize)(arena.max_bump_offset - arena.bump_offset) * 16 < 768 << 10);
+    void* const q = r.allocate_array<16>(384 << 10);
+    void* const s = r.allocate_array<16>(384 << 10);
+    fm_assert(arena.num_allocated_array_extents == 2);
+    r.deallocate_array<16>(q, 384 << 10);
+    r.deallocate_array<16>(s, 384 << 10);
+}
+
+void test_shorter_array_from_cache_poisoned_past_its_end()
+{
+    using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
+    R r;
+    volatile usize hidden_bytes = 33;
+    char* const p = static_cast<char*>(r.allocate_array<16>(48));
+    r.deallocate_array<16>(p, 48);
+    char* const q = static_cast<char*>(r.allocate_array<16>(hidden_bytes));
+    fm_assert(p == q);
+#if fm_ASAN
+    fm_assert(!is_poisoned(q + 32) && is_poisoned(q + 33) && is_poisoned(q + 47));
+#endif
+    r.deallocate_array<16>(q, hidden_bytes);
+}
+
+void test_num_committed_slabs_after_caching_arrays()
+{
+    using R = slab::memory_resource<void, with_8_kib_slabs>;
+    constexpr auto& P = R::pool_constants<512, 16>;
+    constexpr u32 num_arrays = P.num_buffers_in_first_slab + P.num_buffers_per_slab + 1;
+    static_assert(P.num_buffers_per_slab > slab::detail::array_deallocator::max_cached_buffers);
+    R r;
+    void* p[num_arrays];
+    for (void*& x : p)
+        x = r.allocate_array<16>(512);
+    for (u32 i = P.num_buffers_in_first_slab; i < num_arrays; i++)
+        r.deallocate_array<16>(p[i], 512);
+    fm_assert((r.num_committed_slabs<512, 16>() == 2));
+    for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
+        r.deallocate_array<16>(p[i], 512);
+}
+
+void test_random_arrays_and_objects_sharing_pools()
+{
+    using R = slab::memory_resource<void, with_8_kib_slabs>;
+    R r;
+    struct allocation { char* p; u32 bytes; bool is_object; };
+    allocation live[768] = {};
+    u32 num_live = 0;
+    u64 state = 12345;
+    const auto next = [&state](u32 n) {
+        state = state * 6364136223846793005 + 1442695040888963407;
+        return (u32)((state >> 33) % n);
+    };
+    for (u32 i = 0; i < 400000; i++)
+    {
+        const u32 slot = next(768);
+        allocation& a = live[slot];
+        if (a.p)
+        {
+            fm_assert(has_pattern(a.p, a.bytes, slot));
+            if (a.is_object)
+                r.deallocate<48, 16>(a.p);
+            else
+                r.deallocate_array<16>(a.p, a.bytes);
+            a.p = nullptr;
+            num_live--;
+        }
+        else
+        {
+            a.is_object = next(8) == 0;
+            a.bytes = a.is_object ? 48 : 1 + next(i % 100000 < 50000 ? 700 : 64);
+            a.p = static_cast<char*>(a.is_object ? r.allocate<48, 16>() : r.allocate_array<16>(a.bytes));
+            fm_assert((uintptr_t)a.p % 16 == 0);
+            write_pattern(a.p, a.bytes, slot);
+            num_live++;
+        }
+        if (next(5000) == 0)
+            r.release_unused_memory();
+        else if (next(5000) == 0)
+            fm_assert(r.num_allocated_buffers() == num_live);
+    }
+    for (const allocation& a : live)
+        if (a.p && a.is_object)
+            r.deallocate<48, 16>(a.p);
+        else if (a.p)
+            r.deallocate_array<16>(a.p, a.bytes);
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
@@ -978,6 +1163,12 @@ void run_slab_allocator_extent_tests()
     test_slab_index_reused_with_other_extent<true>();
     test_slab_index_reused_with_other_extent<false>();
     test_given_back_slab_cleared_from_array_deallocators();
+    test_freed_arrays_reused_last_freed_first();
+    test_arrays_cached_for_other_size_reused_before_creating_slab();
+    test_full_reservation_reusing_slabs_of_cached_arrays();
+    test_shorter_array_from_cache_poisoned_past_its_end();
+    test_num_committed_slabs_after_caching_arrays();
+    test_random_arrays_and_objects_sharing_pools();
     test_rest_below_4_kib_staying_inside_slab();
     test_pools_taking_back_their_given_back_slabs();
     test_64_byte_pool_slab_after_48_byte_pool_slab();
