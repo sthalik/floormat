@@ -7,6 +7,7 @@
 #include "tile-bbox.hpp"
 #include "object-storage.inl"
 #include "compat/function-view.hpp"
+#include "compat/scratch-buffer.inl"
 #include <cstring>
 #include <cr/Algorithms.h>
 #include <cr/GrowableArray.h>
@@ -62,18 +63,14 @@ struct ObjectGrid : GridBase
     // instead, so moving a critter writes to no grid.
     bool needs_rebuild() const { return is_marked_stale() || objects_maybe_dirty(); }
     void build_impl(chunk* self);
-    template<typename T> bool build_impl(Array<T>& cells, Array<T>& runs, Array<u32>& scratch_runs);
+    template<typename T> bool build_impl(Array<T>& cells, Array<T>& runs);
 };
 
 struct ObjectPool final : Pool<ObjectGrid>
 {
     Pass::Pool& pass_pool;
-    Array<u32> scratch_runs;
 
-    explicit ObjectPool(Pass::Pool& pass_pool): Pool<ObjectGrid>{pass_pool.params()}, pass_pool{pass_pool}
-    {
-        arrayReserve(scratch_runs, 16);
-    }
+    explicit ObjectPool(Pass::Pool& pass_pool): Pool<ObjectGrid>{pass_pool.params()}, pass_pool{pass_pool} {}
 };
 
 ObjectGrid::ObjectGrid(chunk& c, Params params):
@@ -168,7 +165,6 @@ void ObjectGrid::build_impl(chunk* self)
 {
     const auto dc = params.div_count;
     fm_assert(dc*dc <= cells.size());
-    auto& scratch_runs = static_cast<ObjectPool*>(pool)->scratch_runs;
     clear_cells();
     arrayClear(entry_data);
     arrayClear(entry_chunks);
@@ -207,24 +203,24 @@ void ObjectGrid::build_impl(chunk* self)
     }
 
     uses_u32 = build_u32_next;
-    if (!uses_u32 && !build_impl(cells, runs, scratch_runs)) [[unlikely]]
+    if (!uses_u32 && !build_impl(cells, runs)) [[unlikely]]
         uses_u32 = build_u32_next = true;
     if (uses_u32) [[unlikely]]
     {
         if (const auto n = bitmask_size(dc); cells32.size() < n)
             cells32 = Array<u32>{DirectInit, n, empty_run<u32>};
-        const bool built = build_impl(cells32, runs32, scratch_runs);
+        const bool built = build_impl(cells32, runs32);
         fm_assert(built);
         build_u32_next = entry_data.size() > max_entries<u16> || runs32.size() > max_run_entries<u16>;
     }
 }
 
-template<typename T> bool ObjectGrid::build_impl(Array<T>& cells, Array<T>& runs, Array<u32>& scratch_runs)
+template<typename T> bool ObjectGrid::build_impl(Array<T>& cells, Array<T>& runs)
 {
     const auto dc = params.div_count, n = (u32)entry_ranges.size();
     if (n > max_entries<T>) [[unlikely]]
         return false;
-    arrayClear(scratch_runs);
+    ScratchBuffer<u32> scratch_runs;
 
     // While counting, a cell of 2 or more entries holds run_bit | count.
     // A cell's second entry adds 3 run entries, its count and both indices, and each later one adds 1.
@@ -241,7 +237,7 @@ template<typename T> bool ObjectGrid::build_impl(Array<T>& cells, Array<T>& runs
                 {
                     x = (T)(run_bit<T> | 2u);
                     added += 3;
-                    arrayAppend(scratch_runs, j*dc + i);
+                    scratch_runs.push_back(j*dc + i);
                 }
                 else if (x != empty_run<T>)
                 {
