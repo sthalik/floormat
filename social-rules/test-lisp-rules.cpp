@@ -126,6 +126,67 @@ static_assert(run_rules(friends(), notice_same_eyewitness).heard_twice.count == 
 static_assert(run_rules_compiled<notice_same_eyewitness>(friends()).heard_twice.count == 4);
 static_assert(run_rules(line(), notice_same_eyewitness).heard_twice.count == 0);
 
+template<template<typename, usize> typename F> struct rumor_row
+{
+    static constexpr u32 first_list_column = 2;
+    static constexpr StringView list_name = "tellers"_s;
+    F<u64, 0> who;
+    F<u32, 1> event;
+    F<u64, 2> teller;
+    F<u64, 3> second_teller;
+    F<u64, 4> third_teller;
+    F<u64, 5> fourth_teller;
+};
+struct rumor_world
+{
+    table<rumor_row> rumors;
+    table<pair_row> acquainted;
+    constexpr void commit()
+    {
+        rumors.commit();
+        acquainted.commit();
+    }
+};
+constexpr auto rumor_names = floormat::lisp::make_names<&rumor_world::rumors, &rumor_world::acquainted>();
+constexpr auto tell_hearsay_text = read_literal(R"(
+    (<- (rumors $l $event [$t $x . $earlier])
+        (rumors $t $event [$x . $earlier])
+        (acquainted $t $l)
+        (!= $l $x)
+        (not (member $l $earlier)))
+)");
+constexpr auto tell_hearsay = make_rules<rumor_names, tell_hearsay_text>();
+
+// Events 0 to 4 reached alice through that many people. She passes on all but the first and the last, which has no
+// column left for her.
+constexpr bool is_hearsay_told(bool is_compiled)
+{
+    rumor_world w;
+    w.acquainted.add({alice, bob});
+    for (u32 event = 0; event < 5; event++)
+        w.rumors.add({alice, event, event > 0 ? carol : 0, event > 1 ? dave : 0, event > 2 ? erin : 0, event > 3 ? frank : 0});
+    w.commit();
+    if (is_compiled)
+        run_compiled<tell_hearsay, 0>(&w);
+    else
+        run(&w, tell_hearsay[0]);
+    w.commit();
+    u32 num_told = 0;
+    for (usize i = 0; i < w.rumors.count; i++)
+    {
+        const auto& r = w.rumors.rows[i];
+        if (r.who != bob)
+            continue;
+        num_told++;
+        if (r.event != num_told || r.teller != alice || r.second_teller != carol || r.third_teller != (r.event > 1 ? dave : 0)
+            || r.fourth_teller != (r.event > 2 ? erin : 0))
+            return false;
+    }
+    return num_told == 3;
+}
+static_assert(is_hearsay_told(false));
+static_assert(is_hearsay_told(true));
+
 #if MISTAKE == 1
 constexpr auto wrong_text = read_literal(R"(
     (<- (acquainted $a $b)
