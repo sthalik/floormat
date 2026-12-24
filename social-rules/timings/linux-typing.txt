@@ -1,0 +1,67 @@
+Microseconds to type "tell bob that the baker was killed by alice" word by word, from timed-typing.cpp.
+Three rounds of 41 sentences each, clang 23.1.7 -O3, libstdc++, one core at 3.2 GHz.
+"start" adds the grammar and the facts before the first word. The three numbers are the shortest, median and longest time.
+
+One row per known person, with tables enlarged so that they never fill up:
+  5 people interpreted items   148 expected   139 next    38  start     18.1     18.8     31.6  slowest word     27.1     27.8     33.9  sentence    118.5    120.7    142.2
+  5 people compiled    items   148 expected   139 next    38  start      5.0      5.6     15.5  slowest word      7.9      8.5     21.2  sentence     36.0     38.1     61.0
+ 20 people interpreted items   463 expected   454 next    83  start     25.8     26.4     31.2  slowest word     87.1     87.9     93.5  sentence    344.0    346.7    362.7
+ 20 people compiled    items   463 expected   454 next    83  start      9.2      9.9     17.0  slowest word     25.4     26.0     55.8  sentence    105.2    107.1    167.1
+ 50 people interpreted items  1093 expected  1084 next   173  start     37.2     38.0     41.8  slowest word    242.2    245.0    271.3  sentence    884.7    896.0    928.6
+ 50 people compiled    items  1093 expected  1084 next   173  start     14.3     14.8     20.6  slowest word     71.8     72.5     82.8  sentence    267.5    270.3    284.5
+100 people interpreted items  2143 expected  2134 next   323  start     55.5     56.4     60.6  slowest word    601.0    607.7    686.7  sentence   2090.9   2112.3   2207.0
+100 people compiled    items  2143 expected  2134 next   323  start     21.1     21.9     27.4  slowest word    167.0    169.4    255.8  sentence    592.9    601.6    686.5
+200 people interpreted items  4243 expected  4234 next   623  start     90.8     92.3    104.9  slowest word   1671.0   1689.9   1812.4  sentence   5572.2   5628.4   5870.1
+200 people compiled    items  4243 expected  4234 next   623  start     34.4     35.1     39.5  slowest word    419.2    429.7    496.3  sentence   1438.4   1466.5   1527.6
+  5 people interpreted items   148 expected   139 next    38  start     18.3     18.9     32.7  slowest word     27.2     27.7     33.3  sentence    118.9    120.7    141.7
+  5 people compiled    items   148 expected   139 next    38  start      4.8      5.2     14.8  slowest word      7.6      8.0     15.0  sentence     35.0     36.3     60.8
+ 20 people interpreted items   463 expected   454 next    83  start     25.6     26.3     31.2  slowest word     86.8     87.7     95.5  sentence    342.6    345.3    364.6
+ 20 people compiled    items   463 expected   454 next    83  start      8.9      9.4     13.5  slowest word     25.3     25.9     33.7  sentence    104.6    106.2    132.3
+ 50 people interpreted items  1093 expected  1084 next   173  start     37.2     37.9     43.0  slowest word    241.4    246.3    253.6  sentence    887.2    894.3    907.6
+ 50 people compiled    items  1093 expected  1084 next   173  start     14.0     14.6     21.4  slowest word     71.5     72.4     78.8  sentence    266.3    269.3    302.0
+100 people interpreted items  2143 expected  2134 next   323  start     55.7     56.7    100.1  slowest word    597.9    609.7    694.2  sentence   2082.4   2109.1   2328.7
+100 people compiled    items  2143 expected  2134 next   323  start     21.0     21.7     27.3  slowest word    165.8    168.8    174.8  sentence    587.1    595.2    611.8
+200 people interpreted items  4243 expected  4234 next   623  start     91.3     94.1    101.3  slowest word   1661.2   1715.7   1837.4  sentence   5555.4   5670.8   5941.4
+200 people compiled    items  4243 expected  4234 next   623  start     34.1     35.1     42.3  slowest word    418.8    430.1    488.3  sentence   1436.0   1464.8   1536.7
+  5 people interpreted items   148 expected   139 next    38  start     18.4     19.1     30.5  slowest word     27.5     27.9     50.0  sentence    119.8    121.8    143.8
+  5 people compiled    items   148 expected   139 next    38  start      4.9      5.5     14.9  slowest word      7.6      8.2     14.9  sentence     35.8     37.7     60.6
+ 20 people interpreted items   463 expected   454 next    83  start     26.1     26.7     41.7  slowest word     87.3     88.4    191.2  sentence    345.4    349.2    452.6
+ 20 people compiled    items   463 expected   454 next    83  start      9.0      9.7     14.5  slowest word     25.3     25.9     32.7  sentence    105.0    106.9    126.8
+ 50 people interpreted items  1093 expected  1084 next   173  start     37.5     38.3     41.7  slowest word    242.3    246.7    295.2  sentence    893.2    899.6    960.0
+ 50 people compiled    items  1093 expected  1084 next   173  start     14.1     14.8     18.5  slowest word     71.6     72.7    136.6  sentence    266.9    270.1    342.7
+100 people interpreted items  2143 expected  2134 next   323  start     55.6     56.7     61.4  slowest word    598.2    610.8    652.3  sentence   2094.1   2114.3   2163.9
+100 people compiled    items  2143 expected  2134 next   323  start     21.0     21.7     26.3  slowest word    165.9    169.7    214.4  sentence    591.5    598.3    723.8
+200 people interpreted items  4243 expected  4234 next   623  start     91.6     92.6     96.6  slowest word   1653.7   1682.1   1847.6  sentence   5567.7   5623.0   5799.7
+200 people compiled    items  4243 expected  4234 next   623  start     34.1     34.9     39.8  slowest word    417.1    429.4    478.1  sentence   1452.5   1472.5   1599.7
+
+The typed name picks the person:
+  5 people interpreted items    61 expected    52 next    38  start     16.4     17.7     29.8  slowest word     15.8     16.9     41.6  sentence     73.2     76.7    114.8
+  5 people compiled    items    61 expected    52 next    38  start      3.4      3.6     11.4  slowest word      4.3      4.6     24.0  sentence     21.4     22.5     54.0
+ 20 people interpreted items    61 expected    52 next    83  start     20.9     21.3     27.2  slowest word     17.4     18.1     24.3  sentence     81.2     82.7    103.6
+ 20 people compiled    items    61 expected    52 next    83  start      4.5      4.9      9.6  slowest word      5.3      5.7     11.9  sentence     25.2     26.4     50.3
+ 50 people interpreted items    61 expected    52 next   173  start     29.0     29.6     48.3  slowest word     22.1     22.5     32.4  sentence     99.6    101.7    134.6
+ 50 people compiled    items    61 expected    52 next   173  start      6.4      6.6     11.5  slowest word      7.2      7.6     14.3  sentence     33.4     34.5     60.7
+100 people interpreted items    61 expected    52 next   323  start     41.7     42.4     47.5  slowest word     29.3     29.8     36.5  sentence    131.2    132.5    156.4
+100 people compiled    items    61 expected    52 next   323  start     10.1     10.5     14.9  slowest word     11.0     11.5     18.9  sentence     49.1     51.4     81.4
+200 people interpreted items    61 expected    52 next   623  start     66.9     67.8     71.3  slowest word     43.6     44.0     72.3  sentence    191.5    193.5    227.7
+200 people compiled    items    61 expected    52 next   623  start     17.2     17.9     22.3  slowest word     20.5     21.0     32.2  sentence     87.1     89.5    111.1
+  5 people interpreted items    61 expected    52 next    38  start     16.5     17.2     28.9  slowest word     15.5     16.2     22.6  sentence     73.0     74.7     98.1
+  5 people compiled    items    61 expected    52 next    38  start      3.5      3.8     11.6  slowest word      4.3      4.7     18.6  sentence     21.5     22.2     48.6
+ 20 people interpreted items    61 expected    52 next    83  start     21.0     21.6     30.7  slowest word     17.6     18.2     36.5  sentence     81.3     83.6    115.7
+ 20 people compiled    items    61 expected    52 next    83  start      4.3      4.7     13.3  slowest word      5.2      5.6     11.7  sentence     24.8     26.1     50.4
+ 50 people interpreted items    61 expected    52 next   173  start     29.2     29.7     35.2  slowest word     22.0     22.5     27.1  sentence    100.5    101.8    118.4
+ 50 people compiled    items    61 expected    52 next   173  start      6.6      6.9     11.2  slowest word      7.4      7.7     14.2  sentence     33.9     35.1     61.0
+100 people interpreted items    61 expected    52 next   323  start     42.1     43.0     47.2  slowest word     29.5     29.9     37.2  sentence    131.6    132.8    151.4
+100 people compiled    items    61 expected    52 next   323  start     10.0     10.6     14.5  slowest word     10.6     11.4     18.2  sentence     49.4     51.1     75.9
+200 people interpreted items    61 expected    52 next   623  start     67.9     68.5     72.7  slowest word     43.4     44.1     48.0  sentence    192.0    193.7    206.5
+200 people compiled    items    61 expected    52 next   623  start     17.2     17.5     21.9  slowest word     20.1     20.8     26.3  sentence     87.5     88.7    108.6
+  5 people interpreted items    61 expected    52 next    38  start     16.6     17.3     31.4  slowest word     15.7     16.2     27.7  sentence     73.1     74.5    106.8
+  5 people compiled    items    61 expected    52 next    38  start      3.4      3.6     11.7  slowest word      4.3      4.6     18.0  sentence     21.3     22.6     47.5
+ 20 people interpreted items    61 expected    52 next    83  start     20.9     21.6     45.7  slowest word     17.8     18.3     52.4  sentence     82.4     84.3    134.1
+ 20 people compiled    items    61 expected    52 next    83  start      4.4      4.7     10.0  slowest word      5.2      5.6     16.6  sentence     25.1     26.1     50.2
+ 50 people interpreted items    61 expected    52 next   173  start     29.4     30.0     35.4  slowest word     21.9     22.4     33.6  sentence    100.1    101.5    124.6
+ 50 people compiled    items    61 expected    52 next   173  start      6.2      6.6     11.4  slowest word      7.0      7.5     14.1  sentence     33.4     35.2     60.6
+100 people interpreted items    61 expected    52 next   323  start     42.4     43.0     46.7  slowest word     29.2     29.7     35.9  sentence    131.2    132.5    151.1
+100 people compiled    items    61 expected    52 next   323  start      9.9     10.3     14.0  slowest word     10.7     11.4     18.2  sentence     49.1     50.6     75.9
+200 people interpreted items    61 expected    52 next   623  start     67.5     68.4     73.8  slowest word     43.4     43.8     47.4  sentence    190.4    192.7    206.9
+200 people compiled    items    61 expected    52 next   623  start     17.2     17.5     20.7  slowest word     20.2     20.9     27.1  sentence     87.0     88.3    110.5
