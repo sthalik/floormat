@@ -142,6 +142,8 @@ constexpr test_case cases[]{
      "3:3: this rule may never stop, because a row it adds can lead to another one with a new value for who; "
      "check for a row with the same other columns in (not …), or put the rule in (assume-termination …)"_s},
 
+    {"(<- (acquainted . ($a $b)) . ((acquainted {who $a . {other $b . ()}}) . ((!= . ($a $b)))))"_s, ""_s},
+    {"(<- (acquainted $a $a) (claims $a $_ $_ [$_ . ($_ $_)]))"_s, "1:47: expected a variable that stands for a list"_s},
     {TELL(), ""_s},
     {TELL("(not (member $l $earlier))"), ""_s},
     {TELL("(member $l $earlier)"), ""_s},

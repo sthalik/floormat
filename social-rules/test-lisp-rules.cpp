@@ -156,10 +156,18 @@ constexpr auto tell_hearsay_text = read_literal(R"(
         (not (member $l $earlier)))
 )");
 constexpr auto tell_hearsay = make_rules<rumor_names, tell_hearsay_text>();
+constexpr auto tell_hearsay_with_nested_dots_text = read_literal(R"(
+    (<- . ((rumors . ($l $event [$t . [$x . $earlier]]))
+           (rumors $t . ($event [$x . $earlier]))
+           . ((acquainted $t . ($l . ()))
+              (!= $l $x)
+              (not . ((member $l $earlier))))))
+)");
+constexpr auto tell_hearsay_with_nested_dots = make_rules<rumor_names, tell_hearsay_with_nested_dots_text>();
 
 // Events 0 to 4 reached alice through that many people. She passes on all but the first and the last, which has no
 // column left for her.
-constexpr bool is_hearsay_told(bool is_compiled)
+template<const auto& Rules> constexpr bool is_hearsay_told(bool is_compiled)
 {
     rumor_world w;
     w.acquainted.add({alice, bob});
@@ -167,9 +175,9 @@ constexpr bool is_hearsay_told(bool is_compiled)
         w.rumors.add({alice, event, event > 0 ? carol : 0, event > 1 ? dave : 0, event > 2 ? erin : 0, event > 3 ? frank : 0});
     w.commit();
     if (is_compiled)
-        run_compiled<tell_hearsay, 0>(&w);
+        run_compiled<Rules, 0>(&w);
     else
-        run(&w, tell_hearsay[0]);
+        run(&w, Rules[0]);
     w.commit();
     u32 num_told = 0;
     for (usize i = 0; i < w.rumors.count; i++)
@@ -184,8 +192,8 @@ constexpr bool is_hearsay_told(bool is_compiled)
     }
     return num_told == 3;
 }
-static_assert(is_hearsay_told(false));
-static_assert(is_hearsay_told(true));
+static_assert(is_hearsay_told<tell_hearsay>(false) && is_hearsay_told<tell_hearsay>(true));
+static_assert(is_hearsay_told<tell_hearsay_with_nested_dots>(false) && is_hearsay_told<tell_hearsay_with_nested_dots>(true));
 
 constexpr auto find_tellers_text = read_literal(R"(
     (<- (acquainted $who 1)
