@@ -83,8 +83,9 @@ constexpr typed<bool> any(const auto& k, const typed<bool>& cond) { typed<bool> 
   for (usize i = 0; i < n; i++) x.arg[0] = i ? e.add(node{.kind = op::both, .arg = {x.arg[0], i8(rest[i]), -1}}) : i8(rest[0]); e.add(x); return e; }
 struct row_source { const functions* fn = nullptr; const void* id = nullptr; i8 range = -1; };
 struct plan { std::array<i8, 4> order{-1, -1, -1, -1}, key{-1, -1, -1, -1}; std::array<i8, 12> level{}; };
+struct rule_location { floormat::StringView file_name; u32 line = 0, column = 0; };
 struct rule { tree t; std::array<row_source, 4> from{}; std::array<plan, 4> plans{}; i8 from_count = 0, conj_count = 0, width = 0; std::array<i8, 12> conj{}; std::array<i8, 8> set{}; const functions* target = nullptr;
-  std::source_location location; bool is_termination_assumed = false;
+  rule_location location; bool is_termination_assumed = false;
   struct bound_variable { const void* id = nullptr; node value_node; }; std::array<bound_variable, 8> vars{}; i8 var_count = 0;
   constexpr const node* value_node_of(const void* id) const { for (int k = 0; k < var_count; k++) if (vars[usize(k)].id == id) return &vars[usize(k)].value_node; return nullptr; }
   constexpr void bind_variables(int root) { each_conjunct(t, root, [&](int i) { node& x = t.n[usize(i)]; if (x.kind == op::equal) for (usize k : {0u, 1u}) { auto &v = t[x.arg[k]], &r = t[x.arg[1 - k]];
@@ -107,7 +108,7 @@ struct when_clause { rule r; consteval rule set(const auto&... as) const { rule 
       if (s) rule_error("set() assigns a column twice"); int first = x.t.count; s = i8(x.t.add(as.e) + 1); x.replace_variables(first); x.resolve(s - 1); num_set++; };
     ([&] { if constexpr (requires { as.size(); }) for (auto& y : as) assign(y); else assign(as); }(), ...); if (num_set != x.width) rule_error("set() leaves a column out");
     for (int s = 0; s < x.from_count; s++) if (x.from[usize(s)].fn) x.make_plan(s); x.fuse(); return x; } };
-struct from_clause { rule r; constexpr when_clause when(const typed<bool>& e, std::source_location location = std::source_location::current()) const { when_clause w{r}; rule& x = w.r; x.location = location; int root = x.t.add(static_cast<const tree&>(e)); x.bind_variables(root); x.replace_variables(0); for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); x.resolve(root);
+struct from_clause { rule r; constexpr when_clause when(const typed<bool>& e, std::source_location location = std::source_location::current()) const { when_clause w{r}; rule& x = w.r; x.location = {{location.file_name(), __builtin_strlen(location.file_name())}, location.line()}; int root = x.t.add(static_cast<const tree&>(e)); x.bind_variables(root); x.replace_variables(0); for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); x.resolve(root);
     each_conjunct(x.t, root, [&](int i) { if (x.t[i].kind == op::literal && x.t[i].literal) return; auto n = usize(x.conj_count++); if (n == x.conj.size()) rule_error("when() has too many conditions"); x.conj[n] = i8(i); }); return w; } };
 constexpr from_clause from(const auto&... vs) { static_assert(sizeof...(vs) <= 4, "from() takes four rows"); from_clause c; rule& x = c.r; (([&] { auto& s = x.from[usize(x.from_count++)]; s.id = vs.id; if constexpr (requires { vs.range; }) s.range = x.t.add(vs.range); else s.fn = vs.fn; }()), ...);
   for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); return c; }
@@ -126,6 +127,7 @@ constexpr u64 eval(const void* w, const tree& t, int i, bindings& e) { const nod
   case op::call: { std::array<u64, 3> a{}; for (usize k = 0; k < 3 && x.arg[k] >= 0; k++) a[k] = arg(k); return x.fn->invoke(w, a.data()); }
   case op::any: { auto [first, last] = x.arg[1] >= 0 ? x.fn->find(w, false, arg(1)) : std::pair<usize, usize>{0, x.fn->count(w, false)};
     for (; first != last; ++first) { e.row[usize(x.slot)] = x.fn->row_at(w, false, first); if (x.arg[0] < 0 || arg(0)) return true; } return false; }
+  case op::variable: break;
   } rule_error("unknown operator"); }
 constexpr void run_level(void* w, const rule& r, const plan& p, usize k, bindings& e) {
   for (usize i = 0; i < usize(r.conj_count); i++) if (p.level[i] == int(k) && !eval(w, r.t, r.conj[i], e)) return;

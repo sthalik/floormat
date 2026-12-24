@@ -247,6 +247,7 @@ struct termination_message
 
 constexpr termination_message message_of(termination_result result, const auto& rules)
 {
+    using namespace floormat;
     termination_message message;
     usize size = 0;
     auto add_char = [&](char c) {
@@ -254,9 +255,9 @@ constexpr termination_message message_of(termination_result result, const auto& 
             message.chars[size] = c;
         size++;
     };
-    auto add_text = [&](const char* s) {
-        while (*s)
-            add_char(*s++);
+    auto add_text = [&](floormat::StringView s) {
+        for (char c : s)
+            add_char(c);
     };
     auto add_number = [&](this const auto& self, u32 n) -> void {
         if (n >= 10)
@@ -265,18 +266,18 @@ constexpr termination_message message_of(termination_result result, const auto& 
     };
     auto add_message = [&] {
         size = 0;
-        if (const auto& location = std::data(rules)[result.rule_index].location; location.line())
+        if (const auto& location = std::data(rules)[result.rule_index].location; location.line)
         {
-            add_text(location.file_name());
+            add_text(location.file_name);
             add_char(':');
-            add_number(location.line());
-            add_text(": ");
+            add_number(location.line);
+            add_text(": "_s);
         }
-        add_text("rule ");
+        add_text("rule "_s);
         add_number(u32(result.rule_index));
-        add_text(" may never stop, because a row it adds can lead to another one with a new value in column ");
+        add_text(" may never stop, because a row it adds can lead to another one with a new value in column "_s);
         add_number(u32(result.column));
-        add_text(". Compare the other columns with !any(), or mark the rule with assume_termination().");
+        add_text(". Compare the other columns with !any(), or mark the rule with assume_termination()."_s);
     };
     if (!result.is_proven())
     {
