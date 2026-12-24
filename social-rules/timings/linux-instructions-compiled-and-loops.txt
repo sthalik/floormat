@@ -1,0 +1,16 @@
+     8 248319
+compiled case a exit 0 0 per run 29057
+compiled case b exit 0 0 per run 312
+loops case a exit 0 0 per run 26002
+loops case b exit 0 0 per run 127163
+new case a exit 0 0 per run 90954
+new case b exit 0 0 per run 866
+old case a exit 0 0 per run 222441
+old case b exit 0 0 per run 1414595
+pairs case a exit 0 0 per run 25857
+pairs case b exit 0 0 per run 283
+unit-compiled exit 0 compile 18802864766 text 47297 data 0
+unit-empty exit 0 compile 856687280 text 0 data 0
+unit-new exit 0 compile 5679781661 text 4201 data 35552
+
+[exited with code 0]

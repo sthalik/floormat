@@ -1,0 +1,17 @@
+release list-engine-only 239 241 237 ms, text 0 data 0
+release interpreted-control 1072 1072 1073 ms, text 4201 data 35552
+release list-new 17559 17601 17572 ms, text 65863 data 0
+release list-old 8431 8429 8467 ms, text 47256 data 0
+debug list-engine-only 243 241 241 ms, text 98 data 8
+debug interpreted-control 1293 1289 1303 ms, text 24866 data 48536
+debug list-new 50791 50830 50793 ms, text 172672 data 4360
+debug list-old 32286 32307 32423 ms, text 193132 data 264
+O2 list-old 19276298833   32712	      0	      0	  32712	   7fc8	list-old.o
+O2 list-new 41956023512   51626	      0	      0	  51626	   c9aa	list-new.o
+run-old case a exit 0 0 per run 186086
+run-old case b exit 0 0 per run 114742
+run-new case a exit 0 0 per run 29569
+run-new case b exit 0 0 per run 312
+exit 0
+
+[exited with code 0]

@@ -1,0 +1,9 @@
+== all-tests-still-pass exit 0, 0 lines
+== mistake-in-plain-function exit 1, 43 lines
+<stdin>:161:21: error: call to consteval function 'when_clause::set<assigned, assigned, assigned, assigned, assigned>' is not a constant expression
+== print-size exit 1, 7 lines
+<stdin>:161:55: error: implicit instantiation of undefined template 'size_is<1688>'
+== run-time-value exit 1, 13 lines
+<stdin>:161:27: error: call to consteval function 'when_clause::set<assigned, assigned, assigned, assigned, assigned>' is not a constant expression
+
+[exited with code 0]

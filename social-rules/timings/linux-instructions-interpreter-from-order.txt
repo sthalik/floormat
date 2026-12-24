@@ -1,0 +1,10 @@
+unit0 exit 0 compile instructions 832493531 text 0 data 0
+unit20 exit 0 compile instructions 3919453369 text 4343 data 34192
+data compile exit 0
+data exit 0 instructions per run 222441
+templates compile exit 1
+Workload failed: No such file or directory
+Workload failed: No such file or directory
+bash: line 3: ( - ) / 10000 : arithmetic syntax error: operand expected (error token is ") / 10000 ")
+
+[exited with code 0]

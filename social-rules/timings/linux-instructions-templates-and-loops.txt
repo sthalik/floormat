@@ -1,0 +1,8 @@
+templates  exit 0
+templates more exit 0
+templates instructions per run 39949
+loops  exit 0
+loops more exit 0
+loops instructions per run 39561
+
+[exited with code 0]

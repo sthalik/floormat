@@ -1,0 +1,31 @@
+clang version 23.1.7
+out/pattern.txt exit 0, 0 errors
+out/mistake-3.txt exit 1, 1 errors
+test-stack-pattern.cpp:188:15: error: static assertion failed due to requirement 'news_among_friends<tell_two_levels>(5, true).claims.count == 18'
+test-stack-pattern.cpp:188:73: note: expression evaluates to '17 == 18'
+out/mistake-1.txt exit 1, 1 errors
+test-stack-pattern.cpp:26:23: error: static assertion failed due to requirement 'sizeof...(Ts) <= sizeof...(Cs)': a claim has no room for that many tellers
+test-stack-pattern.cpp:97:99: note: in instantiation of function template specialization 'stack_columns<column<unsigned long, 3>, column<unsigned long, 4>>::operator=<column<unsigned long, 0>, variable_of<unsigned long>, variable_
+out/mistake-2.txt exit 1, 2 errors
+test-stack-pattern.cpp:183:16: error: constexpr variable 'no_value' must be initialized by a constant expression
+--
+test-stack-pattern.cpp:184:5: error: call to consteval function 'when_clause::set<assigned, assigned, assigned, std::array<assigned, 2>>' is not a constant expression
+./operator-tree.hpp:80:162: note: non-constexpr function 'rule_error' cannot be used in a constant expression
+out/told-by.txt exit 0, 0 errors
+reader exit 0
+syntax exit 0
+Thu Dec 24 08:12:25 CET 2026
+t-each scene a: copy 128 rows 20244.8 20398.9 20530.9 20379.7 20207.6 20255.7 20194.7 20391.8 20282.8 20200.3 20671.0 20194.3 20346.3 20336.7 20424.4 20284.0 20301.5 20281.0 20587.4 20684.7 
+t-each scene a: copy, rule and commit 128 rows 30290.1 30329.2 30965.1 30287.4 30334.3 30296.4 30245.5 30245.8 30981.8 30278.0 30313.7 30213.8 30216.5 30205.6 30926.1 30372.9 30215.9 30206.6 30380.2 30226.3 
+t-merge scene a: copy 128 rows 20229.9 20243.0 20232.6 20232.1 20271.8 20178.2 20378.8 20201.5 20638.4 20280.0 20299.3 20290.8 20263.7 20173.8 20246.5 20398.6 20561.9 20233.9 20172.6 20189.1 
+t-merge scene a: copy, rule and commit 128 rows 26403.4 26606.4 26764.2 26759.9 26618.2 26519.0 26634.7 26593.4 27113.5 26427.3 26539.2 26682.5 26423.8 26318.3 26545.7 26879.2 26440.8 26456.8 26583.2 26356.1 
+t-each scene b: copy 1 rows 20140.6 20129.0 20195.9 20188.8 20323.5 20110.6 20098.8 20573.5 20656.2 20141.6 20107.2 20172.8 20130.4 20299.3 20142.2 20163.8 20538.3 20500.8 20195.3 20124.4 
+t-each scene b: copy, rule and commit 1 rows 24001.5 24059.3 24579.1 23981.1 23965.9 23973.1 24132.6 23974.1 23962.6 24029.5 24615.5 23979.1 23974.2 24148.3 23991.9 23978.3 24354.4 24634.4 24049.1 23979.6 
+t-merge scene b: copy 1 rows 20168.6 20156.0 20221.2 20810.1 20253.3 20231.1 20195.2 20194.6 20413.5 20166.9 20175.1 20222.6 20888.9 20256.1 20199.1 20141.7 20146.2 20437.7 20199.0 20211.2 
+t-merge scene b: copy, rule and commit 1 rows 30791.2 30527.9 30832.8 30585.2 31405.9 30560.9 30458.2 30681.8 30638.4 30652.4 31290.3 30528.5 30461.4 30544.7 30511.9 30806.6 31035.8 30516.7 30485.2 30480.5 
+t-each scene c: copy 64 rows 20639.5 20502.6 20180.0 20182.9 20170.7 20170.8 20202.3 20213.0 20434.2 20577.3 20240.2 20290.6 20199.9 20186.0 20234.9 20179.7 20223.0 20486.3 20674.9 20182.6 
+t-each scene c: copy, rule and commit 64 rows 203951.2 203202.0 203412.3 208951.2 203331.5 203456.0 202469.6 202363.9 202386.2 206480.5 209599.6 202977.7 202965.0 203310.9 203648.8 203955.9 206734.0 207935.7 202983.8 204501.4 
+t-merge scene c: copy 64 rows 20250.0 20267.9 20440.4 20687.7 20135.8 20098.3 20155.5 20231.9 20150.4 20206.1 20305.6 20774.6 20350.3 20299.3 20306.0 20115.8 20281.3 20157.2 20267.8 20462.5 
+t-merge scene c: copy, rule and commit 64 rows 33267.6 33385.7 33593.8 33838.5 33435.5 33413.6 33293.1 33497.7 33709.5 33631.9 33325.1 33493.7 33282.4 33721.6 33680.0 33302.8 33447.3 33308.4 33429.7 34031.7 
+timing exit 0
+Thu Dec 24 08:20:50 CET 2026

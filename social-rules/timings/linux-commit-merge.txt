@@ -1,0 +1,17 @@
+Thu Dec 24 07:25:32 CET 2026
+In file included from test-same-rows.cpp:11:
+./operator-tree.hpp:104:11: warning: enumeration value 'variable' not handled in switch [-Wswitch]
+  104 |   switch (x.kind) {
+      |           ^~~~~~
+In file included from timed-rule.cpp:11:
+./operator-tree.hpp:104:11: warning: enumeration value 'variable' not handled in switch [-Wswitch]
+  104 |   switch (x.kind) {
+      |           ^~~~~~
+1 warning generated.
+1 warning generated.
+same rows, 6054 claims over 200 rounds
+same rows exit 0
+build exit 0
+Thu Dec 24 07:42:49 CET 2026
+timing exit 75
+Thu Dec 24 07:57:49 CET 2026

@@ -1,0 +1,22 @@
+00-correct | operator-tree | COMPILES |  
+00-correct | typed-expressions | COMPILES |  
+01-misspelt-column | operator-tree | 8 lines | error: no member named 'whoo' in 'row_var<table<friend_row, 8>>' 
+01-misspelt-column | typed-expressions | 8 lines | error: no member named 'whoo' in 'row_var<&social::acquainted, (lambda at ./typed-expressi 
+02-event-with-critter | operator-tree | 14 lines | error: comparison of two different types 
+02-event-with-critter | typed-expressions | 14 lines | error: comparison of two different types 
+03-number-in-enum | operator-tree | 14 lines | error: comparison of two different types 
+03-number-in-enum | typed-expressions | 15 lines | error: comparison of two different types 
+04-argument-type | operator-tree | 11 lines | error: argument of another type 
+04-argument-type | typed-expressions | 15 lines | error: argument of another type 
+05-unlisted-in-condition | operator-tree | 26 lines | error: constexpr variable 'rules' must be initialized by a constant expression rule_error("rule uses a row that from() doesn't list")
+05-unlisted-in-condition | typed-expressions | 15 lines | error: rule uses a row that from() doesn't list 
+06-unlisted-in-result | operator-tree | 25 lines | error: constexpr variable 'rules' must be initialized by a constant expression rule_error("rule uses a row that from() doesn't list")
+06-unlisted-in-result | typed-expressions | 15 lines | error: rule uses a row that from() doesn't list 
+07-column-left-out | operator-tree | 17 lines | error: constexpr variable 'rules' must be initialized by a constant expression rule_error("set() assigns a column twice")
+07-column-left-out | typed-expressions | 18 lines | error: set() leaves a column out 
+08-column-twice | operator-tree | 22 lines | error: constexpr variable 'rules' must be initialized by a constant expression rule_error("set() assigns a column twice")
+08-column-twice | typed-expressions | 37 lines | error: set() assigns a column twice 
+09-two-tables | operator-tree | 22 lines | error: constexpr variable 'rules' must be initialized by a constant expression rule_error("set() names two tables")
+09-two-tables | typed-expressions | 15 lines | error: set() names two tables 
+rule_error("set() leaves a column out")
+rule_error("set() leaves a column out")

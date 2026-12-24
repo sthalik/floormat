@@ -1,0 +1,31 @@
+00-correct-rule | list-checked | COMPILES | 
+00-correct-rule | list-new | COMPILES | 
+01-misspelt-variable | list-checked | error, 8 lines | use of undeclared identifier 'whoo'; did you mean 'who'?
+01-misspelt-variable | list-new | error, 8 lines | use of undeclared identifier 'whoo'; did you mean 'who'?
+02-event-compared-with-critter | list-checked | error, 14 lines | static assertion failed due to requirement 'std::is_same_v<var<unsigned int, 2, (lambda at mistakes/list-checked-02-even
+02-event-compared-with-critter | list-new | error, 35 lines | non-constant-expression cannot be narrowed from type 'typename tuple_element<0ULL, tuple<unsigned long long, unsigned lo
+03-number-in-enum-column | list-checked | error, 14 lines | static assertion failed due to requirement 'std::is_same_v<int, anything_t> || std::is_same_v<int, source>': an argument
+03-number-in-enum-column | list-new | error, 40 lines | invalid operands to binary expression ('const typename tuple_element<3ULL, tuple<unsigned long long, unsigned int, unsig
+04-function-argument-type | list-checked | error, 7 lines | static assertion failed due to requirement 'std::is_invocable_v<const (lambda at mistakes/list-checked-04-function-argum
+04-function-argument-type | list-new | COMPILES | 
+05-unbound-in-condition | list-checked | error, 41 lines | static assertion failed due to requirement 'I < sizeof...(Gs)': no table or function gives this variable a value
+05-unbound-in-condition | list-new | error, 41 lines | static assertion failed due to requirement 'I < sizeof...(Gs)': no table or function gives this variable a value
+06-unbound-in-result | list-checked | error, 39 lines | no matching function for call to 'bound'
+06-unbound-in-result | list-new | error, 39 lines | no matching function for call to 'bound'
+07-unbound-in-row-function | list-checked | error, 41 lines | static assertion failed due to requirement 'I < sizeof...(Gs)': no table or function gives this variable a value
+07-unbound-in-row-function | list-new | error, 41 lines | static assertion failed due to requirement 'I < sizeof...(Gs)': no table or function gives this variable a value
+08-column-left-out | list-checked | error, 13 lines | static assertion failed due to requirement 'sizeof...(As) == std::tuple_size_v<std::tuple<unsigned long long, unsigned i
+08-column-left-out | list-new | COMPILES | 
+09-one-value-too-many | list-checked | error, 14 lines | static assertion failed due to requirement 'sizeof...(As) == std::tuple_size_v<std::tuple<unsigned long long, unsigned i
+09-one-value-too-many | list-new | error, 43 lines | non-constant-expression cannot be narrowed from type 'typename var<unsigned long long, 1, (lambda at mistakes/list-new-0
+10-goal-used-as-bool | list-checked | error, 5 lines | value of type 'table_goal<table<acquaintance, 8>, var<unsigned long long, 0, (lambda at mistakes/list-checked-10-goal-us
+10-goal-used-as-bool | list-new | error, 5 lines | value of type 'table_goal<table<acquaintance, 8>, var<unsigned long long, 0, (lambda at mistakes/list-new-10-goal-used-a
+11-swapped-same-type | list-checked | COMPILES | 
+11-swapped-same-type | list-new | COMPILES | 
+12-event-in-critter-column-of-result | list-checked | error, 13 lines | static assertion failed due to requirement 'std::is_same_v<var<unsigned int, 2, (lambda at mistakes/list-checked-12-even
+12-event-in-critter-column-of-result | list-new | COMPILES | 
+13-row-function-argument-type | list-checked | error, 7 lines | static assertion failed due to requirement 'std::is_invocable_v<const (lambda at mistakes/list-checked-13-row-function-a
+13-row-function-argument-type | list-new | COMPILES | 
+telling test with checks: exit 0
+
+[exited with code 0]

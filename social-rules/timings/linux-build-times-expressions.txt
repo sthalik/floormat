@@ -1,0 +1,9 @@
+release unit-empty 269 259 257 ms, text 0 data 0
+release unit-new 1084 1082 1072 ms, text 4201 data 35552
+release unit-compiled 7487 7462 7447 ms, text 67000 data 0
+debug unit-empty 260 259 260 ms, text 98 data 8
+debug unit-new 1300 1296 1287 ms, text 24866 data 48536
+debug unit-compiled 13157 13200 13315 ms, text 355134 data 73656
+exit 1
+
+[exited with code 0]
