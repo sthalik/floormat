@@ -61,7 +61,7 @@ struct rule_converter : rule_builder
         node call{.kind = op::call, .fn = function.fn};
         for (u32 i = 0; i < given.size() && !has_error(); i++)
             call.arg[i] = add_item(given[i], function.parameters[i]);
-        return finish_call(call, x.position);
+        return finish_call(call, function, x.position);
     }
     i8 add_item(const item& x, const parameter& expected)
     {
@@ -195,6 +195,34 @@ struct rule_converter : rule_builder
             add_comparison(differences, op::not_equal, list->node_of(i), add_item(value, {.type = list->type}), x.position);
         add_membership(differences, add_item(value, {.type = list->type}), is_member, x.position);
     }
+    unification_operand add_item_operand(const item& x, const parameter& expected)
+    {
+        if (x.kind != item_kind::list)
+            return add_operand(atom_of(x), x.position, expected);
+        unification_operand operand{.is_list = is_list(x, '[')};
+        if (!operand.is_list)
+        {
+            add_operand_value(operand, add_item(x, expected), x.position);
+            return operand;
+        }
+        auto values = items_of(x);
+        u32 num_values = x.num_items_before_dot();
+        for (u32 i = 0; i < num_values && !has_error(); i++)
+            if (can_be_in_list(atom_of(values[i]), values[i].position))
+                add_operand_value(operand, add_item(values[i], expected), values[i].position);
+        if (x.list.is_dotted)
+            add_operand_rest(operand, atom_of(values[num_values]), values[num_values].position, expected);
+        return operand;
+    }
+    void add_unify(const item& x, const item& a, const item& b, bool is_negated)
+    {
+        if (const auto* is_unknown = find_is_unknown_function(x.position))
+        {
+            auto operand_a = add_item_operand(a, is_unknown->parameters[0]);
+            auto operand_b = add_item_operand(b, is_unknown->parameters[0]);
+            add_unification(operand_a, operand_b, *is_unknown, is_negated, x.position);
+        }
+    }
 
     void bind_condition(const item& x)
     {
@@ -241,6 +269,8 @@ struct rule_converter : rule_builder
             add_equality(x, parts[1], parts[2], is_same_text(name, "="_s) != is_negated);
         else if (is_same_text(name, "member"_s) && parts.size() == 3)
             add_member(x, parts[1], parts[2], !is_negated);
+        else if (is_same_text(name, "unify"_s) && parts.size() == 3)
+            add_unify(x, parts[1], parts[2], is_negated);
         else if (is_same_text(name, "in"_s) && !is_negated)
             add_listed_value(x);
         else if (named && named->kind == named_item_kind::table)

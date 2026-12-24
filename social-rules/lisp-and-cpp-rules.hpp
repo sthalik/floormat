@@ -94,7 +94,7 @@ constexpr char lisp_text[] = R"(
         (claims $t $event $suspect [$x . $earlier])
         (enemies $t $l)
         (!= $l $x))
-    ; a suspect of 0 is unknown, and so in no list
+    ; a suspect of 0 is nobody, and so in no list
     (<- (doubted $who 8 $suspect)
         (claims $who $_ $suspect $list)
         (member $suspect $list))

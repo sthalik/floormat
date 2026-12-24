@@ -91,7 +91,8 @@ struct termination_check
         bool is_finite_itself = true;
         if (x.kind == op::column)
             is_finite_itself = has_flag(assumed, r.from[usize(x.slot)].fn, x.col, true);
-        else if (x.kind == op::value || x.kind == op::literal || x.kind == op::call && !x.fn->is_predicate)
+        else if (x.kind == op::value || x.kind == op::literal || x.kind == op::call && !x.fn->is_predicate
+                 || x.kind == op::unify || x.kind == op::apply_substitution)
         {
             // Assuming that the column a new value goes to is finite would prove that adding 1 to it forever ends.
             const auto& allowed = can_make_new_value(x) ? is_finite : assumed;

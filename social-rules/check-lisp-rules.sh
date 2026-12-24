@@ -35,6 +35,7 @@ defect() # name, file, perl edit
     else
         result=$(run_test "$1-messages" test-lisp-rule-errors "$copy")
         case $result in *": exit 0,"*) result=$(run_test "$1-rows" test-same-lisp-rules "$copy");; esac
+        case $result in *": exit 0,"*) result=$(run_test "$1-unify" test-unify "$copy");; esac
         echo "$result" | grep -q "not built\|exit [1-9]" && echo "$1: noticed" || echo "$1: NOT NOTICED"
         echo "$result" | grep "not built\|exit [1-9]" | cut -c1-${WIDTH_SHOWN:-230} | sed 's/^/    /'
     fi
@@ -49,6 +50,7 @@ syntax)
 messages) run_test messages test-lisp-rule-errors . ;;
 rows) run_test rows test-same-lisp-rules . ;;
 random) run_test random test-random-lisp-rules . ;;
+unify) run_test unify test-unify . ;;
 converters)
     run_test random-texts test-random-lisp-rules . > /dev/null
     for first in 0 1000000 2000000 3000000; do
@@ -106,5 +108,20 @@ defects-7)
     defect type-listed-value-not-compared lisp-rules.hpp 's/v && v->row\.id == source\.id/v/'
     defect loader-negated-equality lisp-heap-rules.cpp 's/is_same_text\(name, "="_s\) != is_negated/is_same_text(name, "="_s)/'
     defect loader-termination-assumed lisp-heap-rules.cpp 's/r\.is_termination_assumed = is_assumed/r.is_termination_assumed = true/' ;;
+defects-8)
+    defect unify-nobody-with-unknown operator-tree.hpp 's/if \(a != b && \(!a \|\| !b\)\)/if (false)/'
+    defect unify-shorter-list-only rule-builder.hpp 's/i < std::max\(a\.num_nodes, b\.num_nodes\)/i < std::min(a.num_nodes, b.num_nodes)/'
+    defect unify-value-with-list rule-builder.hpp 's/if \(a\.is_list != b\.is_list\)/if (false)/'
+    defect type-negated-unify lisp-rules.hpp 's/\*is_unknown, IsNegated, at/*is_unknown, false, at/' ;;
+defects-9)
+    defect unify-conditions-apart rule-builder.hpp 's/is_negated \? i8\{-1\} : last_unified_pair/i8{-1}/'
+    defect negated-unify-sees-replacements rule-builder.hpp 's/is_negated \? i8\{-1\} : last_unified_pair/last_unified_pair/'
+    defect unify-termination termination.hpp 's/\n *\|\| x\.kind == op::unify \|\| x\.kind == op::apply_substitution//'
+    defect loader-negated-unify lisp-heap-rules.cpp 's/\*is_unknown, is_negated, x\.position/*is_unknown, false, x.position/' ;;
+defects-10)
+    defect interpreter-pairs-apart operator-tree.hpp 's/unify_pair\(w, x\.fn, apply_substitution\(t, x\.arg\[2\], arg\(0\), e\), apply_substitution\(t, x\.arg\[2\], arg\(1\), e\)/unify_pair(w, x.fn, arg(0), arg(1)/'
+    defect compiled-last-replacement-only operator-tree.hpp 's/ *v = apply_substitution_compiled<[^\n]*\n//'
+    defect new-value-not-replaced rule-builder.hpp 's/is_new_value && type == unknown_type/false/'
+    defect new-rest-not-replaced rule-builder.hpp 's/set_column\(column \+ i, add_substitution\(value, [^\n]*\n/set_column(column + i, value);\n/' ;;
 esac
 done

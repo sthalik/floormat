@@ -20,11 +20,11 @@ constexpr StringView words[]{
 struct call { StringView name, argument_types; };
 constexpr call tables[]{
     {"claims"_s, "PEPL"_s}, {"claims"_s, "PEPL"_s}, {"acquainted"_s, "PP"_s}, {"acquainted"_s, "PP"_s}, {"enemies"_s, "PP"_s},
-    {"doubted"_s, "PEP"_s}, {"heard_twice"_s, "PEP"_s}, {"feelings"_s, "PMBCS"_s}, {"acquainted"_s, "{"_s},
+    {"guesses"_s, "PEPL"_s}, {"doubted"_s, "PEP"_s}, {"heard_twice"_s, "PEP"_s}, {"feelings"_s, "PMBCS"_s}, {"acquainted"_s, "{"_s},
 };
 constexpr call conditions[]{
-    {"can_tell"_s, "PPP"_s}, {"="_s, "PP"_s}, {"!="_s, "PP"_s}, {"!="_s, "EE"_s}, {"member"_s, "PV"_s}, {"in"_s, "PN"_s}, {"not"_s, "T"_s},
-    {"not"_s, "T"_s}, {"not"_s, "Q"_s}, {"foo"_s, "P"_s},
+    {"can_tell"_s, "PPP"_s}, {"="_s, "PP"_s}, {"!="_s, "PP"_s}, {"!="_s, "EE"_s}, {"member"_s, "PV"_s}, {"unify"_s, "PP"_s},
+    {"unify"_s, "UU"_s}, {"in"_s, "PN"_s}, {"not"_s, "T"_s}, {"not"_s, "T"_s}, {"not"_s, "Q"_s}, {"foo"_s, "P"_s},
 };
 
 struct random_text
@@ -77,6 +77,8 @@ struct random_text
             return add_one_of({"$_list"_s, "$_list"_s, "[$_a . $_list]"_s, "[$_b . $_rest]"_s, "[$_a]"_s, "[]"_s, "[$_a $_b]"_s, "[player]"_s});
         case 'V':
             return add_one_of({"$_list"_s, "$_list"_s, "$_rest"_s});
+        case 'U':
+            return add_one_of({"$_list"_s, "$_list"_s, "$_rest"_s, "[$_a . $_list]"_s, "[$_b $_c]"_s, "[]"_s});
         case 'N':
             return add_one_of({"(neighbours_of $_a)"_s, "(neighbours_of $_b)"_s});
         case 'M':
@@ -90,7 +92,7 @@ struct random_text
         case 'T':
             return add_call(tables[number_below(std::size(tables))], true);
         case 'Q':
-            return add_call(conditions[number_below(6)], false);
+            return add_call(conditions[number_below(8)], false);
         case '{':
             return add(is_pattern ? "{other $_a . $_}"_s : "{other $_a who $_b}"_s);
         }
@@ -187,14 +189,15 @@ int main(int argc, char** argv)
             num_converted_by_size[std::min(usize(r.conj_count) / 2, num_converted_by_size.size() - 1)]++;
             social w = make_line_of_friends(alice);
             w.feelings.add({bob, mood::angry, true, U'a', -2});
+            w.claims.add({bob, bob_killed, unknown_person(1), carol, unknown_person(2)});
             w.doubted.add({bob, bob_killed, carol});
             w.heard_twice.add({bob, bob_killed, carol});
             w.commit();
             run(&w, r);
             w.commit();
             num_run++;
-            num_rows += u32(w.claims.latest_count + w.acquainted.latest_count + w.enemies.latest_count + w.doubted.latest_count
-                            + w.heard_twice.latest_count + w.feelings.latest_count);
+            num_rows += u32(w.claims.latest_count + w.guesses.latest_count + w.acquainted.latest_count + w.enemies.latest_count
+                            + w.doubted.latest_count + w.heard_twice.latest_count + w.feelings.latest_count);
         }
     }
     std::printf("%u texts, %u converted, %u rules run, %u rows added\nrules with 0-1, 2-3, 4-5, 6-7, 8-9 and more conditions:", num_texts, num_converted, num_run, num_rows);

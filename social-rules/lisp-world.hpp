@@ -29,13 +29,14 @@ template<template<typename, usize> typename F> struct feeling_row
 
 struct social
 {
-    table<claim_row> claims;
+    table<claim_row> claims, guesses;
     table<pair_row> acquainted, enemies;
     table<result_row> doubted, heard_twice;
     table<feeling_row> feelings;
     constexpr void commit()
     {
         claims.commit();
+        guesses.commit();
         acquainted.commit();
         enemies.commit();
         doubted.commit();
@@ -44,7 +45,7 @@ struct social
     }
     constexpr bool has_new_rows() const
     {
-        return claims.latest_count || acquainted.latest_count || enemies.latest_count || doubted.latest_count
+        return claims.latest_count || guesses.latest_count || acquainted.latest_count || enemies.latest_count || doubted.latest_count
             || heard_twice.latest_count || feelings.latest_count;
     }
     constexpr void befriend(u64 a, u64 b) { acquainted.add({a, b}); acquainted.add({b, a}); }
@@ -70,9 +71,15 @@ constexpr cpp_function next_event = [](const social&, u32 event) -> u32 { return
 constexpr cpp_function smaller_id = without_new_values([](const social&, u64 a, u64 b) -> u64 { return a < b ? a : b; });
 constexpr u64 nobody = 0, player = 7;
 
+// Rows about the same unknown person hold the same id. 0 is nobody, never somebody unknown.
+constexpr u64 unknown_bit = u64{1} << 31;
+constexpr u64 unknown_person(u64 n) { return unknown_bit | n; }
+constexpr cpp_function is_unknown = [](const social&, u64 person) -> bool { return person & unknown_bit; };
+
 constexpr auto names = floormat::lisp::make_names<&social::claims, &social::acquainted, &social::enemies, &social::doubted,
-                                                  &social::heard_twice, &social::feelings, &can_tell, &neighbours_of, &next_event,
-                                                  &smaller_id, &nobody, &player, mood::calm, mood::angry, mood::scared>();
+                                                  &social::heard_twice, &social::feelings, &social::guesses, &can_tell,
+                                                  &neighbours_of, &next_event, &smaller_id, &nobody, &player,
+                                                  mood::calm, mood::angry, mood::scared, &is_unknown>();
 
 constexpr int max_runs = 12;
 constexpr int run_until_no_new_rows(social& w, const auto& rules)

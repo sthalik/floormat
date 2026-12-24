@@ -163,7 +163,7 @@ constexpr bool has_unusable_name(ArrayView<const named_item> names)
         for (const auto& y : names)
             if (&x != &y && is_same_text(x.name, y.name))
                 return true;
-        for (auto word : {"in"_s, "not"_s, "member"_s})
+        for (auto word : {"in"_s, "not"_s, "member"_s, "unify"_s})
             if (is_same_text(x.name, word))
                 return true;
     }
@@ -173,7 +173,7 @@ constexpr bool has_unusable_name(ArrayView<const named_item> names)
 template<auto... Ps> consteval auto make_names()
 {
     constexpr std::array<named_item, sizeof...(Ps)> names{make_named_item<Ps>()...};
-    static_assert(!has_unusable_name({names.data(), names.size()}), "two names are the same, or one is in, not or member");
+    static_assert(!has_unusable_name({names.data(), names.size()}), "two names are the same, or one is in, not, member or unify");
     return names;
 }
 

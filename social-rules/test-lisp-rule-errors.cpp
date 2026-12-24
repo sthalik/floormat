@@ -142,6 +142,36 @@ constexpr test_case cases[]{
      "3:3: this rule may never stop, because a row it adds can lead to another one with a new value for who; "
      "check for a row with the same other columns in (not …), or put the rule in (assume-termination …)"_s},
 
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a))"_s, "1:43: (unify …) takes two values or two lists"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a player $a))"_s, "1:43: (unify …) takes two values or two lists"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a [$a]))"_s, "1:43: (unify …) takes two values or two lists"_s},
+    {"(<- (acquainted $a $a) (claims $a $_ $_ $list) (not (unify $list player)))"_s,
+     "1:53: (unify …) takes two values or two lists"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a $b))"_s,
+     "1:53: $b has no value, because no table outside (not …) names it and no (in …) lists it"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a $_))"_s, "1:53: $_ stands for any value, so it can't be used here"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify [$a . $_] [$a]))"_s,
+     "1:56: $_ stands for any value, so it can't be used here"_s},
+    {"(<- (acquainted $a $a) (claims $a $e $_ $_) (unify $a $e))"_s, "1:55: expected u64, found u32"_s},
+    {"(<- (acquainted $a $a) (claims $a $e $_ $_) (unify [player $e] [$a $a]))"_s, "1:60: expected u64, found u32"_s},
+    {"(<- (acquainted $a $a) (claims $a $_ $_ $list) (unify [$a . $a] $list))"_s, "1:61: $a is one value, expected a list"_s},
+    {"(<- (acquainted $a $a) (claims $a $_ $_ $list) (unify [$list] $list))"_s, "1:56: $list is a list, expected one value"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify [$a 0] [$a player]))"_s, "1:54: a list can't hold 0, because 0 marks its end"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify [nobody] [$a]))"_s, "1:51: a list can't hold 0, because 0 marks its end"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify [$a $a $a $a $a $a $a $a $a] []))"_s, "1:75: a list holds at most 8 values"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a (neighbours_of $a)))"_s,
+     "1:53: expected a value, or a call of a C++ function that returns one"_s},
+    {"(<- (acquainted $a $a) (acquainted $a $_) (unify $a (smaller_id $a)))"_s, "1:53: smaller_id takes 2 arguments, 1 given"_s},
+    {"(<- (acquainted (new-id) $a) (acquainted $a $_b) (acquainted $_ $c) (unify $a $c))"_s,
+     "1:1: this rule may never stop, because a row it adds can lead to another one with a new value for who; "
+     "check for a row with the same other columns in (not …), or put the rule in (assume-termination …)"_s},
+    {"(<- (acquainted (new-id) $b) (acquainted $a $b) (unify $b $a))"_s,
+     "1:1: this rule may never stop, because a row it adds can lead to another one with a new value for who; "
+     "check for a row with the same other columns in (not …), or put the rule in (assume-termination …)"_s},
+
+    {"(<- (acquainted (new-id) $b) (acquainted $_ $b))"_s, ""_s},
+    {"(<- (acquainted $a $b) (acquainted $a $b) (unify [$a . $list] [$b]) (claims $a $_ $_ $list) (unify [] []))"_s, ""_s},
+    {"(<- (acquainted $a 0) (acquainted $a $b) (not (unify [] [])) (unify (smaller_id $a $b) player) (is_unknown $b))"_s, ""_s},
     {"(<- (acquainted . ($a $b)) . ((acquainted {who $a . {other $b . ()}}) . ((!= . ($a $b)))))"_s, ""_s},
     {"(<- (acquainted $a $a) (claims $a $_ $_ [$_ . ($_ $_)]))"_s, "1:47: expected a variable that stands for a list"_s},
     {TELL(), ""_s},
@@ -227,10 +257,18 @@ static bool is_loop_through_other_rules_an_error()
         && together.has_error() && together.rules.size() == 0
         && StringView{together.error}.hasPrefix("claims.lisp:1:1: this rule may never stop"_s);
 }
+static bool is_unify_without_is_unknown_an_error()
+{
+    static_assert(lisp::is_same_text(names[names.size() - 1].name, "is_unknown"_s));
+    auto result = lisp::read_rules("(<- (acquainted $a $a) (acquainted $a $b) (unify $a $b))"_s, {}, {names.data(), names.size() - 1});
+    return lisp::is_same_text(result.error, "1:43: (unify …) needs a C++ function is_unknown that takes one value and returns a bool"_s);
+}
 
 int main()
 {
     u32 num_errors = 0;
+    if (!is_unify_without_is_unknown_an_error())
+        num_errors++, std::puts("wrong message for (unify …) without is_unknown");
     if (!is_deep_call_an_error())
         num_errors++, std::puts("wrong message for a deep call");
     if (!is_loop_through_other_rules_an_error())

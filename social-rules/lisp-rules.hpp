@@ -30,7 +30,7 @@ template<const auto& Names> struct rule_matcher : rule_builder
         node call{.kind = op::call, .fn = function.fn};
         u32 i = 0;
         ((i++, has_error() ? void() : void(call.arg[i - 1] = add_value(Args{}, P.of_item[i], function.parameters[i - 1]))), ...);
-        return finish_call(call, at);
+        return finish_call(call, function, at);
     }
     using rule_builder::add_value;
     template<auto P, fixed_string Name, typename... Args>
@@ -198,6 +198,32 @@ template<const auto& Names> struct rule_matcher : rule_builder
         add_condition(conditions, add_operator(is_equal ? op::equal : op::not_equal, a_node, b_node, at), at);
     }
 
+    using rule_builder::add_operand;
+    template<auto P, fixed_string Name, typename... Args>
+    constexpr unification_operand add_operand(list_type<'(', P, symbol_type<Name>, Args...> call, text_position at,
+                                              const parameter& expected)
+    {
+        unification_operand operand;
+        add_operand_value(operand, add_value(call, at, expected), at);
+        return operand;
+    }
+    template<auto P, typename... Items>
+    constexpr unification_operand add_operand(list_type<'[', P, Items...>, text_position, const parameter& expected)
+    {
+        unification_operand operand{.is_list = true};
+        u32 i = 0;
+        ((can_be_in_list(Items{}, P.of_item[i])
+              ? add_operand_value(operand, add_value(Items{}, P.of_item[i], expected), P.of_item[i]) : void(), i++), ...);
+        return operand;
+    }
+    template<auto P, typename Rest, typename... Items>
+    constexpr unification_operand add_operand(dotted_list_type<'[', P, Rest, Items...>, text_position at, const parameter& expected)
+    {
+        auto operand = add_operand(list_type<'[', P, Items...>{}, at, expected);
+        add_operand_rest(operand, Rest{}, P.of_item[sizeof...(Items)], expected);
+        return operand;
+    }
+
     constexpr void bind_condition(const atom&, text_position) {}
     template<auto P, typename Value, auto Q, fixed_string Name, typename... Args>
     constexpr void bind_condition(list_type<'(', P, symbol_type<"in">, Value, list_type<'(', Q, symbol_type<Name>, Args...>>,
@@ -256,6 +282,16 @@ template<const auto& Names> struct rule_matcher : rule_builder
         for (u32 i = 0; i < list->num_columns && !has_error(); i++)
             add_comparison(differences, op::not_equal, list->node_of(i), add_value(Value{}, P.of_item[1], {.type = list->type}), at);
         add_membership(differences, add_value(Value{}, P.of_item[1], {.type = list->type}), !IsNegated, at);
+    }
+    template<bool IsNegated, auto P, typename A, typename B>
+    constexpr void convert_condition(list_type<'(', P, symbol_type<"unify">, A, B>, text_position at)
+    {
+        if (const auto* is_unknown = find_is_unknown_function(at))
+        {
+            auto a = add_operand(A{}, P.of_item[1], is_unknown->parameters[0]);
+            auto b = add_operand(B{}, P.of_item[2], is_unknown->parameters[0]);
+            add_unification(a, b, *is_unknown, IsNegated, at);
+        }
     }
     template<bool IsNegated, auto P, typename Value, auto Q, fixed_string Name, typename... Args>
     constexpr void convert_condition(list_type<'(', P, symbol_type<"in">, Value, list_type<'(', Q, symbol_type<Name>, Args...>>,

@@ -234,6 +234,130 @@ static_assert(is_teller(carol, 1, true) && is_teller(dave, 2, true));
 static_assert(is_teller(dave, 1, false) && is_teller(carol, 0, false));
 static_assert(is_teller(nobody, 0, false) && is_teller(nobody, 1, false) && is_teller(nobody, 2, false));
 
+// Returns the known person whom who's guesses about event name, or nobody when they name several or none.
+constexpr u64 find_only_suspect(const social& w, u64 who, u32 event)
+{
+    u64 suspect = nobody;
+    for (usize i = 0; i < w.guesses.count; i++)
+    {
+        const auto& r = w.guesses.rows[i];
+        if (r.who != who || r.event != event || r.suspect == nobody || r.suspect & unknown_bit)
+            continue;
+        if (suspect != nobody && suspect != r.suspect)
+            return nobody;
+        suspect = r.suspect;
+    }
+    return suspect;
+}
+constexpr cpp_function only_suspect = [](const social& w, u64 who, u32 event) -> u64 { return find_only_suspect(w, who, event); };
+constexpr auto guess_names = floormat::lisp::make_names<&social::claims, &social::guesses, &social::doubted, &nobody,
+                                                        &is_unknown, &only_suspect>();
+constexpr auto combine_claims_text = read_literal(R"(
+    (<- (guesses $who $event $suspect $tellers)
+        (claims $who $event $suspect $tellers)
+        (claims $who $event $other $others)
+        (unify $suspect $other)
+        (unify $tellers $others))
+    (<- (doubted $who $event $suspect)
+        (guesses $who $event $suspect $_)
+        (= $suspect (only_suspect $who $event))
+        (!= $suspect nobody))
+)");
+constexpr auto combine_claims = make_rules<guess_names, combine_claims_text>();
+
+struct heard_claim { u64 suspect, teller, tellers_teller; };
+constexpr social make_guesses(std::initializer_list<heard_claim> claims, bool is_compiled)
+{
+    social w;
+    for (const auto& x : claims)
+        w.claims.add({bob, bob_killed, x.suspect, x.teller, x.tellers_teller});
+    w.commit();
+    return is_compiled ? run_rules_compiled<combine_claims>(std::move(w)) : run_rules(std::move(w), combine_claims);
+}
+// Every claim also matches itself, so the guesses are the claims and new_guesses.
+constexpr bool has_only_new_guesses(std::initializer_list<heard_claim> claims, std::initializer_list<heard_claim> new_guesses)
+{
+    for (bool is_compiled : {false, true})
+    {
+        auto w = make_guesses(claims, is_compiled);
+        if (w.guesses.count != claims.size() + new_guesses.size())
+            return false;
+        for (const auto& list : {claims, new_guesses})
+            for (const auto& x : list)
+            {
+                bool is_found = false;
+                for (usize i = 0; i < w.guesses.count; i++)
+                {
+                    const auto& r = w.guesses.rows[i];
+                    is_found |= r.suspect == x.suspect && r.teller == x.teller && r.tellers_teller == x.tellers_teller;
+                }
+                if (!is_found)
+                    return false;
+            }
+    }
+    return true;
+}
+constexpr u64 killer = unknown_person(1), somebody = unknown_person(5), another = unknown_person(6);
+static_assert(has_only_new_guesses({{alice, somebody, 0}, {killer, dave, 0}}, {{alice, dave, 0}}));
+static_assert(has_only_new_guesses({{alice, somebody, 0}, {frank, dave, 0}}, {}));
+static_assert(has_only_new_guesses({{somebody, somebody, 0}, {alice, dave, 0}}, {}));
+static_assert(has_only_new_guesses({{somebody, killer, killer}, {killer, somebody, alice}}, {{alice, alice, alice}}));
+static_assert(has_only_new_guesses({{alice, dave, 0}, {alice, dave, somebody}}, {}));
+static_assert(has_only_new_guesses({{0, dave, erin}, {killer, dave, erin}}, {}));
+
+// The same unknown killer is Alice in one guess and Frank in another.
+static_assert(has_only_new_guesses({{killer, dave, somebody}, {alice, another, erin}, {frank, another, erin}},
+                                   {{alice, dave, erin}, {frank, dave, erin}}));
+constexpr usize num_doubted(std::initializer_list<heard_claim> claims)
+{
+    auto num_interpreted = make_guesses(claims, false).doubted.count, num_compiled = make_guesses(claims, true).doubted.count;
+    return num_interpreted == num_compiled ? num_interpreted : usize(-1);
+}
+static_assert(num_doubted({{killer, dave, somebody}, {alice, another, erin}}) == 1);
+static_assert(num_doubted({{killer, dave, somebody}, {alice, another, erin}, {frank, another, erin}}) == 0);
+
+// The row that doubts Alice stays when a later claim names Frank, and find_only_suspect() changes its answer.
+constexpr bool is_doubt_kept_after_later_claim(bool is_compiled)
+{
+    auto w = make_guesses({{killer, dave, somebody}, {alice, another, erin}}, is_compiled);
+    bool is_alice_suspected = find_only_suspect(w, bob, bob_killed) == alice && w.doubted.count == 1;
+    w.claims.add({bob, bob_killed, frank, another, erin});
+    w.commit();
+    w = is_compiled ? run_rules_compiled<combine_claims>(std::move(w)) : run_rules(std::move(w), combine_claims);
+    return is_alice_suspected && find_only_suspect(w, bob, bob_killed) == nobody && w.doubted.count == 1
+        && w.doubted.rows[0].person == alice;
+}
+static_assert(is_doubt_kept_after_later_claim(false) && is_doubt_kept_after_later_claim(true));
+
+constexpr auto introduce_text = read_literal(R"(
+    (<- (acquainted $a $c)
+        (acquainted $a $b)
+        (enemies $x $c)
+        (= $b $x))
+    (<- (acquainted $a $c)
+        (acquainted $a $b)
+        (enemies $b $c))
+)");
+constexpr auto introduce = make_rules<names, introduce_text>();
+// Without (unify …), an unknown person is equal only to the same unknown person, and 0 only to 0.
+constexpr bool is_equal_in_rules(u64 a, u64 b, bool is_expected)
+{
+    for (const auto& r : introduce)
+    {
+        social w;
+        w.acquainted.add({alice, a});
+        w.enemies.add({b, frank});
+        w.commit();
+        run(&w, r);
+        w.commit();
+        if (w.acquainted.count != (is_expected ? 2 : 1))
+            return false;
+    }
+    return true;
+}
+static_assert(is_equal_in_rules(killer, killer, true) && is_equal_in_rules(nobody, nobody, true));
+static_assert(is_equal_in_rules(killer, somebody, false) && is_equal_in_rules(killer, bob, false) && is_equal_in_rules(killer, nobody, false));
+
 #if MISTAKE == 1
 constexpr auto wrong_text = read_literal(R"(
     (<- (acquainted $a $b)

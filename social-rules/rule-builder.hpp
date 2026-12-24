@@ -67,6 +67,13 @@ struct condition_list
     std::array<i8, std::tuple_size_v<decltype(rule::conj)>> nodes{};
     u32 count = 0;
 };
+// One side of (unify …), which is a value or a list with a node for each column.
+struct unification_operand
+{
+    std::array<i8, std::tuple_size_v<decltype(named_item::parameters)>> nodes{};
+    u32 num_nodes = 0;
+    bool is_list = false;
+};
 // For each of a table's arguments, the index of its value among the items that the row was written with, or -1.
 using argument_indices = std::array<int, std::tuple_size_v<decltype(named_item::parameters)>>;
 
@@ -92,6 +99,10 @@ struct rule_builder
     condition_list conditions{};
     std::array<variable_info, 16> variables{};
     u32 num_variables = 0, num_negated_tables = 0, num_open_calls = 0, num_sources_used = 0;
+    // The pairs of values in every (unify …) form a single condition, because each depends on the ones before it.
+    u32 num_unified_pairs = 0, unification_index = 0;
+    i8 last_unified_pair = -1;
+    const scalar_type* unknown_type = nullptr;
 
     constexpr bool has_error() const { return error.size(); }
     constexpr void add_message(message_writer& writer, text_position at, std::initializer_list<message_part> parts,
@@ -125,7 +136,10 @@ struct rule_builder
     }
     constexpr failure fail_unbound(const atom& x, text_position at)
     {
-        return fail(at, {"$"_s, x.text, " has no value, because no table outside (not …) names it and no (in …) lists it"_s});
+        if (is_any_value(x))
+            return fail(at, {"$_ stands for any value, so it can't be used here"_s});
+        else
+            return fail(at, {"$"_s, x.text, " has no value, because no table outside (not …) names it and no (in …) lists it"_s});
     }
     constexpr failure fail_no_call(text_position at)
     {
@@ -154,6 +168,8 @@ struct rule_builder
             return fail(at, {"expected (member value $list)"_s});
         else if (is_same_text(name, "in"_s))
             return fail(at, {"(in …) can't be negated"_s});
+        else if (is_same_text(name, "unify"_s))
+            return fail(at, {"(unify …) takes two values or two lists"_s});
         else
             return fail(at, {"there is no table or condition "_s, name});
     }
@@ -340,9 +356,7 @@ struct rule_builder
     constexpr i8 add_variable(const atom& x, text_position at, const parameter& expected)
     {
         auto* v = find_variable(x);
-        if (is_any_value(x))
-            return fail(at, {"$_ stands for any value, so it can't be used here"_s});
-        else if (!v)
+        if (!v)
             return fail_unbound(x, at);
         else if (v->is_list)
             return fail(at, {"$"_s, x.text, " is a list, expected one value"_s});
@@ -354,7 +368,20 @@ struct rule_builder
             return add_node(v->node_of(0), at);
         }
     }
+    // Returns the node of a value in the new row, where what (unify …) found replaces the unknowns.
+    constexpr i8 add_substitution(i8 value, const scalar_type* type, text_position at)
+    {
+        bool is_new_value = r.target && value >= 0;
+        if (is_new_value && type == unknown_type && (r.t[value].kind != op::literal || r.t[value].literal))
+            return add_operator(op::apply_substitution, value, last_unified_pair, at);
+        else
+            return value;
+    }
     constexpr i8 add_value(const atom& x, text_position at, const parameter& expected)
+    {
+        return add_substitution(add_stored_value(x, at, expected), expected.type, at);
+    }
+    constexpr i8 add_stored_value(const atom& x, text_position at, const parameter& expected)
     {
         switch (x.kind)
         {
@@ -388,10 +415,10 @@ struct rule_builder
         num_open_calls++;
         return true;
     }
-    constexpr i8 finish_call(const node& call, text_position at)
+    constexpr i8 finish_call(const node& call, const named_item& function, text_position at)
     {
         num_open_calls--;
-        return has_error() ? i8{-1} : add_node(call, at);
+        return has_error() ? i8{-1} : add_substitution(add_node(call, at), function.type, at);
     }
 
     constexpr const variable_info* find_list(const atom& x, text_position at)
@@ -515,6 +542,68 @@ struct rule_builder
         }
     }
 
+    constexpr const named_item* find_is_unknown_function(text_position at)
+    {
+        const auto* x = find_item(names, "is_unknown"_s);
+        if (x && x->kind == named_item_kind::function && x->type == &scalar_type_of<bool> && x->num_parameters == 1)
+            return x;
+        else
+            return fail(at, {"(unify …) needs a C++ function is_unknown that takes one value and returns a bool"_s});
+    }
+    constexpr void add_operand_value(unification_operand& operand, i8 value, text_position at)
+    {
+        if (operand.num_nodes == operand.nodes.size())
+            fail(at, {"a list holds at most "_s, u32(operand.nodes.size()), " values"_s});
+        else
+            operand.nodes[operand.num_nodes++] = value;
+    }
+    constexpr void add_operand_rest(unification_operand& operand, const atom& x, text_position at, const parameter& expected)
+    {
+        if (const auto* v = find_list(x, at); v && has_type(at, v->type, expected))
+            for (u32 i = 0; i < v->num_columns; i++)
+                add_operand_value(operand, add_node(v->node_of(i), at), at);
+    }
+    constexpr unification_operand add_operand(const atom& x, text_position at, const parameter& expected)
+    {
+        const auto* v = find_variable(x);
+        unification_operand operand{.is_list = v && v->is_list};
+        if (operand.is_list)
+            add_operand_rest(operand, x, at, expected);
+        else
+            add_operand_value(operand, add_value(x, at, expected), at);
+        return operand;
+    }
+    constexpr void add_unification(const unification_operand& a, const unification_operand& b, const named_item& is_unknown,
+                                   bool is_negated, text_position at)
+    {
+        if (a.is_list != b.is_list)
+            fail_condition("unify"_s, at);
+        i8 last_pair = is_negated ? i8{-1} : last_unified_pair;
+        for (u32 i = 0; i < std::max(a.num_nodes, b.num_nodes) && !has_error(); i++)
+        {
+            i8 a_node = i < a.num_nodes ? a.nodes[i] : add_node({.kind = op::literal}, at);
+            i8 b_node = i < b.num_nodes ? b.nodes[i] : add_node({.kind = op::literal}, at);
+            last_pair = add_node({.kind = op::unify, .slot = i8(num_unified_pairs++), .arg = {a_node, b_node, last_pair},
+                                  .fn = is_unknown.fn}, at);
+        }
+        if (has_error())
+            return;
+        else if (is_negated)
+        {
+            i8 is_unified = last_pair >= 0 ? last_pair : add_node({.kind = op::literal, .literal = 1}, at);
+            add_condition(conditions, add_negation(is_unified, at), at);
+        }
+        else if (last_unified_pair >= 0)
+            conditions.nodes[unification_index] = last_unified_pair = last_pair;
+        else if (last_pair >= 0)
+        {
+            unification_index = conditions.count;
+            last_unified_pair = last_pair;
+            unknown_type = is_unknown.parameters[0].type;
+            add_condition(conditions, last_pair, at);
+        }
+    }
+
     constexpr void set_column(u32 column, i8 value) { r.set[column] = i8(value + 1); }
     // Writes a variable's list into the columns from this one on, or an empty list when there is no variable.
     constexpr void set_rest(const named_item& table, u32 column, const atom* x, text_position at, text_position list_at)
@@ -525,7 +614,10 @@ struct rule_builder
         if (v && has_type(at, v->type, table.parameters[table.first_list_column]) && num_columns > num_columns_left)
             add_comparison(conditions, op::equal, v->node_of(num_columns_left), add_node({.kind = op::literal}, list_at), list_at);
         for (u32 i = 0; i < num_columns_left; i++)
-            set_column(column + i, add_node(v ? v->node_of(i) : node{.kind = op::literal}, list_at));
+        {
+            i8 value = add_node(v ? v->node_of(i) : node{.kind = op::literal}, list_at);
+            set_column(column + i, add_substitution(value, table.parameters[column + i].type, list_at));
+        }
     }
     constexpr void set_argument(const named_item& table, u32 column, const atom& x, text_position at)
     {

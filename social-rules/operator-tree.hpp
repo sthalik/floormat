@@ -11,7 +11,7 @@ using u64 = std::uint64_t; using u32 = std::uint32_t; using i8 = std::int8_t; us
 [[noreturn]] void rule_error(const char* message);
 template<usize I, typename R> constexpr auto field(const R& r) { const auto& [...f] = r; return f...[I]; }
 template<typename R> constexpr auto as_tuple(const R& r) { const auto& [...f] = r; return std::make_tuple(f...); }
-enum class op : i8 { literal, column, value, equal, not_equal, both, negate, call, any, column_is_literal, columns_equal, variable };
+enum class op : i8 { literal, column, value, equal, not_equal, both, negate, call, any, column_is_literal, columns_equal, variable, unify, apply_substitution };
 struct functions { u64 (*load)(const void*) = nullptr; u64 (*invoke)(const void*, const u64*) = nullptr; int (*list)(const void*, const u64*, u64*) = nullptr;
   usize (*count)(const void*, bool) = nullptr; std::pair<usize, usize> (*find)(const void*, bool, u64) = nullptr; const void* (*row_at)(const void*, bool, usize) = nullptr; void (*add)(void*, const u64*) = nullptr;
   bool is_predicate = false, can_make_new_value = false; };
@@ -112,7 +112,35 @@ struct from_clause { rule r; constexpr when_clause when(const typed<bool>& e, st
     each_conjunct(x.t, root, [&](int i) { if (x.t[i].kind == op::literal && x.t[i].literal) return; auto n = usize(x.conj_count++); if (n == x.conj.size()) rule_error("when() has too many conditions"); x.conj[n] = i8(i); }); return w; } };
 constexpr from_clause from(const auto&... vs) { static_assert(sizeof...(vs) <= 4, "from() takes four rows"); from_clause c; rule& x = c.r; (([&] { auto& s = x.from[usize(x.from_count++)]; s.id = vs.id; if constexpr (requires { vs.range; }) s.range = x.t.add(vs.range); else s.fn = vs.fn; }()), ...);
   for (int k = 0; k < x.from_count; k++) x.resolve(x.from[usize(k)].range); return c; }
-struct bindings { std::array<const void*, 5> row{}; std::array<u64, 5> value{}; };
+struct replacement { u64 unknown, value; };
+// Each unify node needs two nodes for its values, so there is a replacement for every pair that fits into a tree.
+struct bindings { std::array<const void*, 5> row{}; std::array<u64, 5> value{}; std::array<replacement, std::tuple_size_v<decltype(tree::n)> / 3> substitution; };
+// Returns whether a and b can be the same value, and sets r to what makes them so. 0 is no value and stays.
+[[gnu::always_inline]] constexpr bool unify_pair(const void* w, const functions* is_unknown, u64 a, u64 b, replacement& r)
+{
+    if (a != b && (!a || !b))
+        return false;
+    else if (a == b || is_unknown->invoke(w, &a))
+    {
+        r = {a, b};
+        return true;
+    }
+    else
+    {
+        r = {b, a};
+        return is_unknown->invoke(w, &b);
+    }
+}
+// A later pair can replace the value that an earlier one put in, so their order matters.
+constexpr u64 apply_substitution(const tree& t, int last_pair, u64 v, const bindings& e)
+{
+    if (last_pair < 0)
+        return v;
+    const node& pair = t[last_pair];
+    const auto& r = e.substitution[usize(pair.slot)];
+    v = apply_substitution(t, pair.arg[2], v, e);
+    return v == r.unknown ? r.value : v;
+}
 constexpr u64 eval(const void* w, const tree& t, int i, bindings& e) { const node& x = t[i]; auto arg = [&](usize k) { return eval(w, t, x.arg[k], e); };
   switch (x.kind) {
   case op::literal: return x.literal;
@@ -127,6 +155,8 @@ constexpr u64 eval(const void* w, const tree& t, int i, bindings& e) { const nod
   case op::call: { std::array<u64, 3> a{}; for (usize k = 0; k < 3 && x.arg[k] >= 0; k++) a[k] = arg(k); return x.fn->invoke(w, a.data()); }
   case op::any: { auto [first, last] = x.arg[1] >= 0 ? x.fn->find(w, false, arg(1)) : std::pair<usize, usize>{0, x.fn->count(w, false)};
     for (; first != last; ++first) { e.row[usize(x.slot)] = x.fn->row_at(w, false, first); if (x.arg[0] < 0 || arg(0)) return true; } return false; }
+  case op::unify: return (x.arg[2] < 0 || arg(2)) && unify_pair(w, x.fn, apply_substitution(t, x.arg[2], arg(0), e), apply_substitution(t, x.arg[2], arg(1), e), e.substitution[usize(x.slot)]);
+  case op::apply_substitution: return apply_substitution(t, x.arg[1], arg(0), e);
   case op::variable: break;
   } rule_error("unknown operator"); }
 constexpr void run_level(void* w, const rule& r, const plan& p, usize k, bindings& e) {
@@ -185,12 +215,27 @@ template<template<template<typename, usize> typename> typename Fields> struct ta
         }
     }
 };
+template<const auto& Rules, usize R, int LastPair> [[gnu::always_inline]] constexpr u64 apply_substitution_compiled(u64 v, const bindings& e)
+{
+    if constexpr (LastPair < 0)
+        return v;
+    else
+    {
+        static constexpr node pair = Rules[R].t[LastPair];
+        const auto& r = e.substitution[usize(pair.slot)];
+        v = apply_substitution_compiled<Rules, R, pair.arg[2]>(v, e);
+        return v == r.unknown ? r.value : v;
+    }
+}
 template<const auto& Rules, usize R, int I> [[gnu::always_inline]] constexpr u64 eval_compiled(const void* w, bindings& e) { static constexpr node x = Rules[R].t[I]; auto arg = [&]<usize K>() __attribute__((always_inline)) { return eval_compiled<Rules, R, x.arg[K]>(w, e); };
   if constexpr (x.kind == op::literal) return x.literal; else if constexpr (x.kind == op::column) return x.fn->load(e.row[x.slot]); else if constexpr (x.kind == op::value) return e.value[x.slot];
   else if constexpr (x.kind == op::column_is_literal) return x.fn->load(e.row[x.slot]) == x.literal;
   else if constexpr (x.kind == op::equal || x.kind == op::columns_equal) return arg.template operator()<0>() == arg.template operator()<1>(); else if constexpr (x.kind == op::not_equal) return arg.template operator()<0>() != arg.template operator()<1>();
   else if constexpr (x.kind == op::both) return arg.template operator()<0>() && arg.template operator()<1>(); else if constexpr (x.kind == op::negate) return !arg.template operator()<0>();
   else if constexpr (x.kind == op::call) { std::array<u64, 3> a{}; [&]<usize... K>(std::index_sequence<K...>) { ([&] { if constexpr (x.arg[K] >= 0) a[K] = arg.template operator()<K>(); }(), ...); }(std::make_index_sequence<3>{}); return x.fn->invoke(w, a.data()); }
+  else if constexpr (x.kind == op::unify) { if constexpr (x.arg[2] >= 0) if (!arg.template operator()<2>()) return false;
+    return unify_pair(w, x.fn, apply_substitution_compiled<Rules, R, x.arg[2]>(arg.template operator()<0>(), e), apply_substitution_compiled<Rules, R, x.arg[2]>(arg.template operator()<1>(), e), e.substitution[usize(x.slot)]); }
+  else if constexpr (x.kind == op::apply_substitution) return apply_substitution_compiled<Rules, R, x.arg[1]>(arg.template operator()<0>(), e);
   else { std::pair<usize, usize> f; if constexpr (x.arg[1] >= 0) f = x.fn->find(w, false, arg.template operator()<1>()); else f = {0, x.fn->count(w, false)};
     for (; f.first != f.second; ++f.first) { e.row[x.slot] = x.fn->row_at(w, false, f.first); if constexpr (x.arg[0] < 0) return true; else if (arg.template operator()<0>()) return true; } return false; } }
 template<const auto& Rules, usize R, usize L, usize K> constexpr void level_compiled(void* w, bindings& e) { static constexpr const rule& r = Rules[R]; static constexpr plan p = r.plans[L];
