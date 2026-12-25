@@ -22,7 +22,7 @@ u32 new_capacity(u32 capacity, u32 needed, u32 minimum)
 } // namespace
 
 Strings::Strings() noexcept:
-    string_buffer{}, offsets_array{}, lengths_array{},
+    string_buffer{}, offsets_array{},
     string_buffer_length{}, array_size{}
 {
 }
@@ -32,11 +32,10 @@ Strings::Strings(const Strings& other): Strings{}
     if (other.array_size > 0)
     {
         string_buffer = HeapArray<char[]>{DefaultInit, other.string_buffer_length};
-        offsets_array = HeapArray<u32[]>{DefaultInit, other.array_size};
-        lengths_array = HeapArray<u32[]>{DefaultInit, other.array_size};
+        const usize num_offsets = usize{other.array_size} + 1;
+        offsets_array = HeapArray<u32[]>{DefaultInit, num_offsets};
         std::memcpy(string_buffer.get(), other.string_buffer.get(), other.string_buffer_length);
-        std::memcpy(offsets_array.get(), other.offsets_array.get(), other.array_size * sizeof(u32));
-        std::memcpy(lengths_array.get(), other.lengths_array.get(), other.array_size * sizeof(u32));
+        std::memcpy(offsets_array.get(), other.offsets_array.get(), num_offsets * sizeof(u32));
         string_buffer_length = other.string_buffer_length;
         array_size = other.array_size;
     }
@@ -67,35 +66,31 @@ void Strings::swap(Strings& other) noexcept
 {
     floormat::swap(string_buffer, other.string_buffer);
     floormat::swap(offsets_array, other.offsets_array);
-    floormat::swap(lengths_array, other.lengths_array);
     floormat::swap(string_buffer_length, other.string_buffer_length);
     floormat::swap(array_size, other.array_size);
 }
 
 [[fm_always_inline]] u32 Strings::array_capacity() const noexcept
 {
-    return (u32)offsets_array.size();
+    const usize num_offsets = offsets_array.size();
+    return (u32)(num_offsets - (num_offsets > 0));
 }
 
 [[fm_always_inline]] StringView Strings::at(u32 index) const
 {
     fm_debug3_assert(index < array_size);
-    return StringView{string_buffer.get() + offsets_array[index], lengths_array[index],
-                      StringViewFlag::NullTerminated};
+    const u32 offset = offsets_array[index], size = offsets_array[index + 1] - offset - 1;
+    return StringView{string_buffer.get() + offset, size, StringViewFlag::NullTerminated};
 }
 
 void Strings::reserve(u32 reserve_size)
 {
     if (reserve_size > array_capacity())
     {
-        HeapArray<u32[]> offsets{DefaultInit, reserve_size}, lengths{DefaultInit, reserve_size};
+        HeapArray<u32[]> offsets{DefaultInit, usize{reserve_size} + 1};
         if (array_size > 0)
-        {
-            std::memcpy(offsets.get(), offsets_array.get(), array_size * sizeof(u32));
-            std::memcpy(lengths.get(), lengths_array.get(), array_size * sizeof(u32));
-        }
+            std::memcpy(offsets.get(), offsets_array.get(), (usize{array_size} + 1) * sizeof(u32));
         offsets_array = move(offsets);
-        lengths_array = move(lengths);
     }
 }
 
@@ -162,28 +157,22 @@ void Strings::insert(u32 index, StringView s)
     if (array_size == array_capacity())
         reserve(new_capacity(array_capacity(), array_size + 1, min_array_capacity));
     for (u32 i = array_size; i > index; i--)
-    {
         offsets_array[i] = offsets_array[i - 1] + added;
-        lengths_array[i] = lengths_array[i - 1];
-    }
     offsets_array[index] = offset;
-    lengths_array[index] = size;
     array_size++;
+    offsets_array[array_size] = string_buffer_length;
 }
 
 void Strings::remove(u32 first, u32 last)
 {
     fm_assert(first < last && last <= array_size);
     const u32 offset = offsets_array[first];
-    const u32 removed = offsets_array[last - 1] + lengths_array[last - 1] + 1 - offset;
+    const u32 removed = offsets_array[last] - offset;
     std::memmove(string_buffer.get() + offset, string_buffer.get() + offset + removed,
                  string_buffer_length - offset - removed);
     string_buffer_length -= removed;
-    for (u32 i = first, j = last; j < array_size; i++, j++)
-    {
+    for (u32 i = first, j = last; j <= array_size; i++, j++)
         offsets_array[i] = offsets_array[j] - removed;
-        lengths_array[i] = lengths_array[j];
-    }
     array_size -= last - first;
 }
 

@@ -13,7 +13,8 @@ namespace floormat::detail::sorted_string_map {
 
 struct Strings {
     HeapArray<char[]> string_buffer;
-    HeapArray<u32[]> offsets_array, lengths_array;
+    // While array_size > 0, offsets_array[array_size] is string_buffer_length, which gives the last key's size.
+    HeapArray<u32[]> offsets_array;
     u32 string_buffer_length, array_size;
 
     Strings() noexcept;

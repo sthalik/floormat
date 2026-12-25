@@ -613,7 +613,7 @@ u32 erase_if(sorted_string_map<T>& m, Pred&& pred)
     u32 num_elements_kept = 0, num_string_bytes_removed = 0;
     for (u32 i = 0; i < size; i++)
     {
-        const u32 offset = strings.offsets_array[i], key_size = strings.lengths_array[i];
+        const u32 offset = strings.offsets_array[i], key_size = strings.offsets_array[i + 1] - offset - 1;
         if (pred(m.begin()[i32(i)]))
         {
             destroy_at(m._values + i);
@@ -627,13 +627,14 @@ u32 erase_if(sorted_string_map<T>& m, Pred&& pred)
                 sorted_string_map<T>::relocate(m._values + num_elements_kept, m._values + i, 1);
                 std::memmove(key - num_string_bytes_removed, key, key_size + 1);
                 strings.offsets_array[num_elements_kept] = offset - num_string_bytes_removed;
-                strings.lengths_array[num_elements_kept] = key_size;
             }
             num_elements_kept++;
         }
     }
     strings.string_buffer_length -= num_string_bytes_removed;
     strings.array_size = num_elements_kept;
+    if (num_string_bytes_removed > 0)
+        strings.offsets_array[num_elements_kept] = strings.string_buffer_length;
     return size - num_elements_kept;
 }
 

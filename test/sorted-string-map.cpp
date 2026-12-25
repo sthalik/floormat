@@ -445,6 +445,60 @@ void test_erase()
     fm_assert(has_keys_in_order(m, {"z"_s}) && m.begin()->first.data() == key_buffer);
 }
 
+void test_last_key_size()
+{
+    // e holds a NUL, so StringView's NullTerminated check misses a last key that ends there.
+    constexpr auto a = "a"_s, b = "bbb"_s, c = "ccccc"_s, d = "ddddddd"_s, e = "eeeee\0eeeee"_s;
+    int_map m;
+    m.try_emplace(c, 3);
+    fm_assert(has_keys_in_order(m, {c}));
+    m.try_emplace(e, 5);
+    fm_assert(has_keys_in_order(m, {c, e}));
+    m.try_emplace(a, 1);
+    fm_assert(has_keys_in_order(m, {a, c, e}));
+    m.try_emplace(d, 4);
+    fm_assert(has_keys_in_order(m, {a, c, d, e}));
+    m.try_emplace(b, 2);
+    fm_assert(has_keys_in_order(m, {a, b, c, d, e}));
+
+    const auto has_keys_after = [&m](auto&& modify, std::initializer_list<StringView> keys) {
+        int_map copy{m};
+        fm_assert(copy == m);
+        modify(copy);
+        return has_keys_in_order(copy, keys);
+    };
+    const auto erase_values_if = [](auto pred) {
+        return [pred](int_map& x) { erase_if(x, [pred](const auto& pair) { return pred(pair.second); }); };
+    };
+
+    fm_assert(has_keys_after([&](int_map& x) { x.reserve(1); }, {a, b, c, d, e}));
+    fm_assert(has_keys_after([&](int_map& x) { x.reserve(100); }, {a, b, c, d, e}));
+    fm_assert(has_keys_after([&](int_map& x) { x.clear(); }, {}));
+    fm_assert(has_keys_after([&](int_map& x) { x.clear(); x.try_emplace(d, 4); }, {d}));
+
+    fm_assert(has_keys_after([&](int_map& x) { x.erase(e); }, {a, b, c, d}));
+    fm_assert(has_keys_after([&](int_map& x) { x.erase(a); }, {b, c, d, e}));
+    fm_assert(has_keys_after([&](int_map& x) { x.erase(x.find(b), x.find(d)); }, {a, d, e}));
+    fm_assert(has_keys_after([&](int_map& x) { x.erase(x.find(c), x.end()); }, {a, b}));
+    fm_assert(has_keys_after([&](int_map& x) { x.erase(x.begin(), x.end()); x.try_emplace(b, 2); }, {b}));
+
+    fm_assert(has_keys_after(erase_values_if([](int) { return false; }), {a, b, c, d, e}));
+    fm_assert(has_keys_after(erase_values_if([](int value) { return value == 5; }), {a, b, c, d}));
+    fm_assert(has_keys_after(erase_values_if([](int value) { return value == 1; }), {b, c, d, e}));
+    fm_assert(has_keys_after(erase_values_if([](int value) { return value % 2 != 0; }), {b, d}));
+    fm_assert(has_keys_after(erase_values_if([](int) { return true; }), {}));
+
+    int_map assigned{{e, 5}};
+    assigned = m;
+    fm_assert(has_keys_in_order(assigned, {a, b, c, d, e}));
+    int_map moved{move(assigned)}, other{{b, 2}};
+    fm_assert(has_keys_in_order(moved, {a, b, c, d, e}) && assigned.empty());
+    swap(moved, other);
+    fm_assert(has_keys_in_order(moved, {b}) && has_keys_in_order(other, {a, b, c, d, e}));
+    moved = move(other);
+    fm_assert(has_keys_in_order(moved, {a, b, c, d, e}));
+}
+
 void test_copy_move_swap()
 {
     sorted_string_map<String> a;
@@ -823,6 +877,7 @@ void test_sorted_string_map()
     test_lookup<const int_map>();
     test_insert();
     test_erase();
+    test_last_key_size();
     test_copy_move_swap();
     test_aliasing();
     test_keys_viewing_key_buffer();
