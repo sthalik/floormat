@@ -285,12 +285,28 @@ void test_against_sorted_vector_map()
     }
 }
 
+template<typename I>
+void test_iterator_arithmetic(I begin)
+{
+    fm_assert(begin[2].first == "f"_s);
+    I it = begin;
+    fm_assert(it++ == begin && it->first == "d"_s);
+    fm_assert(it-- == begin + 1 && it->first == "b"_s);
+    it += 2;
+    fm_assert(it->first == "f"_s && (it - 2)->first == "b"_s);
+    it -= 1;
+    fm_assert(it->first == "d"_s);
+}
+
 void test_iterators()
 {
     int_map m = {{"d", 4}, {"b", 2}, {"f", 6}};
     const auto& cm = m;
 
+    test_iterator_arithmetic(m.begin());
+    test_iterator_arithmetic(m.cbegin());
     fm_assert(m.end() - m.begin() == 3);
+    fm_assert(m.cend() - m.cbegin() == 3 && m.crend() - m.crbegin() == 3);
     fm_assert(m.begin()[1].first == "d"_s);
     fm_assert((1 + m.begin())->second == 4);
     auto it = m.end();
@@ -317,9 +333,10 @@ void test_iterators()
     fm_assert(key == "b"_s && &value == &m.at("b"));
 }
 
+template<typename M>
 void test_lookup()
 {
-    const int_map m = {{"b", 2}, {"d", 4}, {"f", 6}};
+    M m = {{"b", 2}, {"d", 4}, {"f", 6}};
 
     fm_assert(m.lower_bound("a") == m.begin());
     fm_assert(m.lower_bound("b") == m.begin());
@@ -394,6 +411,9 @@ void test_insert()
 
     m = {{"x", 1}};
     fm_assert(has_keys_in_order(m, {"x"_s}) && m.at("x") == 1);
+    m.try_emplace("y", 2);
+    m.reserve(100);
+    fm_assert(has_keys_in_order(m, {"x"_s, "y"_s}) && m.at("x") == 1 && m.at("y") == 2);
 }
 
 void test_erase()
@@ -436,6 +456,7 @@ void test_copy_move_swap()
     b.at(long_value(3)) = String{"changed"_s};
     fm_assert(a != b);
     fm_assert(a.at(long_value(3)) == long_value(3));
+    fm_assert(int_map{{"a", 1}} != int_map{{"b", 1}});
 
     sorted_string_map<String> c{move(b)};
     fm_assert(b.empty() && c.size() == 20 && c.at(long_value(3)) == "changed"_s);
@@ -798,7 +819,8 @@ void test_sorted_string_map()
 {
     test_against_sorted_vector_map();
     test_iterators();
-    test_lookup();
+    test_lookup<int_map>();
+    test_lookup<const int_map>();
     test_insert();
     test_erase();
     test_copy_move_swap();
