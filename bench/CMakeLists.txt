@@ -1,6 +1,8 @@
 set(self floormat-benchmark)
 
 file(GLOB sources CONFIGURE_DEPENDS "*.cpp")
+# run-pgo.sh trains on this exe, and the R-tree benchmarks would make most of the profile's counts.
+list(REMOVE_ITEM sources "${CMAKE_CURRENT_SOURCE_DIR}/rtree.cpp")
 
 find_package(Threads QUIET REQUIRED)
 add_library(${self}_o OBJECT "${sources}")
@@ -35,20 +37,27 @@ target_link_libraries(${self} PUBLIC ${self}_o floormat-serialize floormat-draw 
 fm_win32_app_manifest(${self})
 fm_install_executable(${self})
 
-# Its n:16777216 cases need 1 GiB of 64-byte buffers, more than a 32-bit arena holds.
-if(CMAKE_SIZEOF_VOID_P GREATER 4)
-    add_executable(${self}-slab-large-heap main.cpp slab-allocator.cpp)
-    target_compile_definitions(${self}-slab-large-heap PRIVATE FM_SLAB_BENCH_LARGE_HEAP)
+function(fm_add_benchmark name)
+    add_executable(${name} main.cpp ${ARGN})
     if(NOT MSVC)
-        target_compile_options(${self}-slab-large-heap PRIVATE -falign-functions=64)
+        target_compile_options(${name} PRIVATE -falign-functions=64)
     endif()
     if(NOT MSVC AND CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD")
-        target_link_options(${self}-slab-large-heap PRIVATE "LINKER:-mllvm,-align-all-functions=6")
+        target_link_options(${name} PRIVATE "LINKER:-mllvm,-align-all-functions=6")
     endif()
-    target_link_libraries(${self}-slab-large-heap PRIVATE
+    target_link_libraries(${name} PRIVATE
         ${libs} floormat-serialize floormat-draw floormat floormat-hash floormat-random)
-    fm_win32_app_manifest(${self}-slab-large-heap)
-    fm_install_executable(${self}-slab-large-heap)
+    fm_win32_app_manifest(${name})
+    fm_install_executable(${name})
+endfunction()
+
+fm_add_benchmark(${self}-rtree rtree.cpp cover-world.cpp raycast-dense-world.cpp
+                 ../editor/mazes.cpp ../editor/torture-test.cpp)
+
+# Its n:16777216 cases need 1 GiB of 64-byte buffers, more than a 32-bit arena holds.
+if(CMAKE_SIZEOF_VOID_P GREATER 4)
+    fm_add_benchmark(${self}-slab-large-heap slab-allocator.cpp)
+    target_compile_definitions(${self}-slab-large-heap PRIVATE FM_SLAB_BENCH_LARGE_HEAP)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
