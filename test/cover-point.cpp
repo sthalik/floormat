@@ -783,6 +783,29 @@ bool is_hidden_from_threat_in_own_and_neighbor_octants(world& w, Vector2i threat
     return true;
 }
 
+// A wall 32 px long hides a body from the threat, but not from both of the threat's positions in the neighbor
+// octants. A blocker near each of the two does, outside the box from the threat to the bodies within radius.
+void test_octants_blockers_near_threat_in_neighbor_octants()
+{
+    auto w = world();
+    add_ground(w);
+    add_blocker(w, {4, 8}, {16, 32});
+    rebuild(w);
+
+    const point npc{ch, {4, 8}, {-24, 0}}, threat{ch, {14, 8}, {}};
+    constexpr auto radius = tile_size_xy/2;
+    fm_assert(find(w, npc, threat, radius, 8, body, Search::without_critters, true).found);
+    fm_assert(!find(w, npc, threat, radius, 8, body, Search::without_critters, true, 3).found);
+
+    add_blocker(w, {13, 6}, {16, 56}, {0, 9});
+    add_blocker(w, {13, 10}, {16, 56}, {0, -9});
+    rebuild(w);
+    const auto r = find(w, npc, threat, radius, 8, body, Search::without_critters, true, 3);
+    fm_assert(r.found);
+    for (const auto p : copy_spots(r))
+        fm_assert(is_hidden_from_threat_in_own_and_neighbor_octants(w, Vector3i(threat).xy(), p, 3));
+}
+
 // A wall 160 px long, x [440, 456) and y [432, 592), with the threat east of its middle and the
 // npc west of it, 12 px north of its middle. The spot behind the wall moves north, to the nearer
 // end, up to where the body 1 px farther north is hit from the threat in its own or a neighbor octant. With
@@ -5171,6 +5194,7 @@ void Test::test_cover_point()
     test_lists_by_area(3);
     test_octants_wall_middle();
     test_octants_threat_in_neighbor_octant_sees();
+    test_octants_blockers_near_threat_in_neighbor_octants();
     for (const auto octants : { u8{0}, u8{3} })
     {
         test_moves_to_cover_end(octants, false);

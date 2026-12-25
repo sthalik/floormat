@@ -120,21 +120,21 @@ struct visibility_tests
     point to_point(Vector2i px) const { return q_pos + (px - P); }
     bool is_passable(Vector2i center) const;
     int reach(Vector2i dir) const;
+    Vector2i threat_in_neighbor_octant(Vector2i pos, int octant_offset) const;
     void collect_rects(Vector2i qlo, Vector2i qhi, ScratchBuffer<Range2Di>& out) const;
+    void collect_rects_between_threat_and_bodies(Vector2i lo, Vector2i hi, ScratchBuffer<Range2Di>& out) const;
     square_box body_at(Vector2i pos, Vector2i axis, Vector2i across, Vector2i threat) const;
     void build_runs(Vector2i threat, const square_box& body, int max_shift, Vector2i axis, Vector2i across,
                     ArrayView<const Range2Di> from);
     bool is_hidden(const square_box& body) const;
     bool is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects);
-    bool is_hidden_from(Vector2i threat, Vector2i pos, Vector2i axis, ScratchBuffer<Range2Di>& rects);
-    bool is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis);
+    bool is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects);
     end_step end_test(Vector2i pos, Vector2i axis, Vector2i across);
     Vector2i move_spot_to_cover_end(Vector2i pos, Vector2i axis, Vector2i across);
 
     world& w;
     Search::pred pred;
     ScratchBuffer<slope_range> runs;
-    ScratchBuffer<Range2Di> neighbor_octant_rects;
     ScratchBuffer<Range2Di> end_rects;
     point q_pos;
     Vector2i P, T;
@@ -194,6 +194,33 @@ void visibility_tests::collect_rects(Vector2i qlo, Vector2i qhi, ScratchBuffer<R
                 return true;
             });
         }
+}
+
+// The threat's position after turning about pos by octant_offset octants, whose absolute value is from 1 to half.
+Vector2i visibility_tests::threat_in_neighbor_octant(Vector2i pos, int octant_offset) const
+{
+    const auto v = Vector2(T - pos);
+    const auto cos_sin = octant_cos_sin[Math::abs(octant_offset) - 1];
+    const auto c = cos_sin.x(), s = octant_offset < 0 ? -cos_sin.y() : cos_sin.y();
+    return pos + Vector2i(Math::round(Vector2{v.x()*c - v.y()*s, v.x()*s + v.y()*c}));
+}
+
+// Appends the rects that can hide a body centered from lo to hi, both included, from the threat at T or
+// from its positions in the neighbor octants.
+void visibility_tests::collect_rects_between_threat_and_bodies(Vector2i lo, Vector2i hi,
+                                                               ScratchBuffer<Range2Di>& out) const
+{
+    auto min = Math::min(T, lo - ext_lo), max = Math::max(T, hi + ext_hi);
+    // threat_in_neighbor_octant() is affine in pos but for its rounding, so the corners give its extremes.
+    for (const auto corner : { lo, hi, Vector2i{lo.x(), hi.y()}, Vector2i{hi.x(), lo.y()} })
+        for (auto j = 1; j <= half; j++)
+            for (const auto k : { j, -j })
+            {
+                const auto t = threat_in_neighbor_octant(corner, k);
+                min = Math::min(min, t);
+                max = Math::max(max, t);
+            }
+    collect_rects(min - Vector2i{2}, max + Vector2i{2}, out);
 }
 
 square_box visibility_tests::body_at(Vector2i pos, Vector2i axis, Vector2i across, Vector2i threat) const
@@ -272,27 +299,15 @@ bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis
     return !seen_along(axis) || own != axis && !seen_along(own);
 }
 
-// is_hidden_by() with rects refilled for the box spanning threat and the body.
-bool visibility_tests::is_hidden_from(Vector2i threat, Vector2i pos, Vector2i axis, ScratchBuffer<Range2Di>& rects)
-{
-    rects.clear();
-    collect_rects(Math::min(threat, pos - ext_lo) - Vector2i{1}, Math::max(threat, pos + ext_hi) + Vector2i{1}, rects);
-    return is_hidden_by(threat, pos, axis, rects);
-}
-
 // True when the threat, at its distance from pos in each of the q.octants/2 octants on either side of its own,
-// sees no pixel of a body centered on pos and pushed along axis. Each position gets an R-tree search of its own.
-bool visibility_tests::is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis)
+// sees no pixel of a body centered on pos and pushed along axis.
+bool visibility_tests::is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis,
+                                                                 ArrayView<const Range2Di> rects)
 {
-    const auto v = Vector2(T - pos);
-    for (auto j = 0; j < half; j++)
-        for (const auto s : { octant_cos_sin[j].y(), -octant_cos_sin[j].y() })
-        {
-            const auto c = octant_cos_sin[j].x();
-            const auto t = pos + Vector2i(Math::round(Vector2{v.x()*c - v.y()*s, v.x()*s + v.y()*c}));
-            if (!is_hidden_from(t, pos, axis, neighbor_octant_rects))
+    for (auto j = 1; j <= half; j++)
+        for (const auto k : { j, -j })
+            if (!is_hidden_by(threat_in_neighbor_octant(pos, k), pos, axis, rects))
                 return false;
-        }
     return true;
 }
 
@@ -300,19 +315,17 @@ end_step visibility_tests::end_test(Vector2i pos, Vector2i axis, Vector2i across
 {
     const auto body = body_at(pos, axis, across, T);
     build_runs(T, body, 0, axis, across, end_rects);
-    if (!is_hidden(body) || !is_hidden_from_threat_in_neighbor_octants(pos, axis))
+    if (!is_hidden(body) || !is_hidden_from_threat_in_neighbor_octants(pos, axis, end_rects))
         return end_step::seen;
     return is_passable(pos) && !is_passable(pos + axis) ? end_step::hidden : end_step::stopped;
 }
 
-// The moved bodies can lie past the box of rects, which holds only the candidates' area, so this
-// searches its own box from the threat to the bodies on both sides.
+// The moved bodies can lie past the box of find()'s rects, so this collects its own.
 Vector2i visibility_tests::move_spot_to_cover_end(Vector2i pos, Vector2i axis, Vector2i across)
 {
     const auto m = (int)max_cover_end_dist;
     end_rects.clear();
-    collect_rects(Math::min(T, pos - ext_lo - across*m) - Vector2i{1},
-                  Math::max(T, pos + ext_hi + across*m) + Vector2i{1}, end_rects);
+    collect_rects_between_threat_and_bodies(pos - across*m, pos + across*m, end_rects);
     bool live[2] = { true, true };
     int lo[2] = { 0, 0 };
     for (auto tʹ = step_px; tʹ < m + step_px && (live[0] || live[1]); tʹ += step_px)
@@ -667,10 +680,10 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
 
     ScratchBuffer<Range2Di> rects;
     {
-        // Every segment from the threat to a body stays in this box, so one search serves all candidates.
-        const auto spread = Vector2i{range + 1} + Math::max(X.ext_lo, X.ext_hi);
-        X.collect_rects(Math::min(T, cand_lo - spread) - Vector2i{1}, Math::max(T, cand_hi + spread) + Vector2i{1},
-                        rects);
+        // place() pushes a body up to max_push px toward the threat. One pushed past it is never hidden.
+        const auto lo = cand_lo - Vector2i{range + 1}, hi = cand_hi + Vector2i{range + 1};
+        X.collect_rects_between_threat_and_bodies(Math::min(lo, Math::max(T, lo - Vector2i{max_push})),
+                                                  Math::max(hi, Math::min(T, hi + Vector2i{max_push})), rects);
     }
 
     const auto shift_to_cover = [&](const square_box& body) -> Optional<int> {
@@ -742,7 +755,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
                 }
             seen = !X.is_hidden(body);
         }
-        if (seen || !X.is_hidden_from_threat_in_neighbor_octants(*p, axis))
+        if (seen || !X.is_hidden_from_threat_in_neighbor_octants(*p, axis, rects))
         {
             if (!ret.found)
                 ret.rejected++;
@@ -780,7 +793,9 @@ bool finder::is_hidden_from_threat_in_neighbor_octants(world& w, point threat, c
 {
     fm_assert(s.pos.chunk3().z == threat.chunk3().z);
     visibility_tests X{w, {s.pos, body_size, threat, 0, octants}, Search::never_continue};
-    return X.is_hidden_from_threat_in_neighbor_octants(X.P, s.axis);
+    ScratchBuffer<Range2Di> rects;
+    X.collect_rects_between_threat_and_bodies(X.P, X.P, rects);
+    return X.is_hidden_from_threat_in_neighbor_octants(X.P, s.axis, rects);
 }
 
 point finder::move_to_cover_end(world& w, const query& q, Vector2i axis, const Search::pred& pred,
