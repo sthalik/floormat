@@ -79,7 +79,10 @@ template<u32 NumWords, thread_model ThreadModel>
     f.words[w] = word & (word - 1);
     if constexpr (NumWords > 1)
         f.num_allocated_buffers++;
-    s.num_allocated_buffers++;
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        s.num_allocations++;
+    else
+        s.num_allocated_buffers++;
     if (!f.words[w]) [[unlikely]]
     {
         bool is_slab_used_up = true;
@@ -144,7 +147,7 @@ deallocate_buffer_in_slab(const pool_constants& P, pool_state<thread_model::sing
             was_slab_full = !f.summary;
             f.summary |= u64{1} << w;
         }
-    s.num_allocated_buffers--;
+    s.num_deallocations++;
     bool is_slab_empty;
     if constexpr (NumWords > 1)
         is_slab_empty = --f.num_allocated_buffers == 0;
@@ -160,6 +163,71 @@ deallocate_buffer_in_slab(const pool_constants& P, pool_state<thread_model::sing
         add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
 }
 
+// Frees p, which lies outside the slab cached by the last deallocation when there is one.
+// is_slab_cached is is_slab_caching_active(s), or false when the pool never caches a slab.
+template<u32 NumWords>
+[[fm_always_inline]] inline void deallocate_buffer_outside_slab_of_last_deallocation(
+    const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
+    u32 buffer_index_multiplier, u32 slab_bytes, u32 num_buffers_per_slab, bool is_slab_cached,
+    bool is_empty_slab_given_back) noexcept
+{
+    constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
+    constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
+
+    const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
+    fm_debug3_assert(offset < (usize)s.arena->bump_offset * 16);
+    // A free at or past a given-back slab's first_buffer_offset of (u32)-1 could pass the checks below.
+    fm_assert(offset / 16 < (u32)-1);
+    const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
+    u32 entry = s.pagemap[unit];
+    if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
+        entry = s.pagemap[unit + 1];
+    const u32 k = entry >> arena::num_extent_start_bits;
+    fm_assert(k < s.num_slabs_created);
+    const u32 first_buffer_offset =
+        static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset;
+    const u32 bytes = k ? slab_bytes : P.first_slab_bytes;
+    // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
+    const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
+    fm_assert(offset_in_slab < bytes);
+    if (is_slab_cached)
+    {
+        if (s.num_frees_outside_cached_slab == max_frees_outside_cached_slab ||
+            s.num_deallocations != s.num_deallocations_after_last_free_outside_cached_slab)
+            s.num_frees_outside_cached_slab = 0;
+        s.num_deallocations_after_last_free_outside_cached_slab = s.num_deallocations + 1;
+        const bool is_caching_stopped = ++s.num_frees_outside_cached_slab == max_frees_outside_cached_slab;
+        s.slab_of_last_deallocation = k;
+        s.slab_bytes_of_last_deallocation = is_caching_stopped ? 0 : bytes;
+        s.first_buffer_address_of_last_deallocation = s.arena_base + (usize)first_buffer_offset * 16;
+    }
+    deallocate_buffer_in_slab<NumWords, false>(P, s, p, offset_in_slab, k, buffer_bytes, buffer_index_multiplier,
+                                               num_buffers_per_slab, is_empty_slab_given_back);
+}
+
+// Not inlined, so frees that cache no slab save none of its registers.
+template<const pool_constants& P>
+[[fm_noinline]] void deallocate_buffer_and_cache_slab(pool_state<thread_model::single_threaded>& s, void* p) noexcept
+{
+    deallocate_buffer_outside_slab_of_last_deallocation<P.num_bitmap_words_per_slab>(
+        P, s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab, true,
+        P.is_empty_slab_given_back);
+}
+
+// Not inlined, so frees in the cached slab save none of its registers. With P's members read at run time,
+// choosing between the first slab's size and the others' is a branch that random frees make unpredictable.
+template<const pool_constants& P>
+[[fm_noinline]] void deallocate_buffer_outside_slab_of_last_deallocation(pool_state<thread_model::single_threaded>& s,
+                                                                         void* p) noexcept
+{
+    if (P.is_slab_of_last_deallocation_cached && is_slab_caching_active(s)) [[unlikely]]
+        deallocate_buffer_and_cache_slab<P>(s, p);
+    else
+        deallocate_buffer_outside_slab_of_last_deallocation<P.num_bitmap_words_per_slab>(
+            P, s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab, false,
+            P.is_empty_slab_given_back);
+}
+
 template<u32 NumWords>
 [[fm_always_inline]] inline void
 deallocate_buffer(const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
@@ -170,40 +238,16 @@ deallocate_buffer(const pool_constants& P, pool_state<thread_model::single_threa
         (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
     if (is_slab_of_last_deallocation_cached &&
         offset_in_slab_of_last_deallocation < s.slab_bytes_of_last_deallocation)
+    {
         deallocate_buffer_in_slab<NumWords, true>(P, s, p, offset_in_slab_of_last_deallocation,
                                                   s.slab_of_last_deallocation, buffer_bytes,
                                                   buffer_index_multiplier, num_buffers_per_slab,
                                                   is_empty_slab_given_back);
-    else
-    {
-        constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
-        constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
-
-        const usize offset = (usize)((uptr)p - (uptr)s.arena_base);
-        fm_debug3_assert(offset < (usize)s.arena->bump_offset * 16);
-        // A free at or past a given-back slab's first_buffer_offset of (u32)-1 could pass the checks below.
-        fm_assert(offset / 16 < (u32)-1);
-        const u32 unit = (u32)(offset / bytes_per_pagemap_entry);
-        u32 entry = s.pagemap[unit];
-        if ((entry & extent_start_mask) && offset % bytes_per_pagemap_entry >= (entry & extent_start_mask) * 16)
-            entry = s.pagemap[unit + 1];
-        const u32 k = entry >> arena::num_extent_start_bits;
-        fm_assert(k < s.num_slabs_created);
-        const u32 first_buffer_offset =
-            static_cast<const slab_free_bitmap<NumWords>*>(s.free_bitmaps)[k].first_buffer_offset;
-        const u32 bytes = k ? slab_bytes : P.first_slab_bytes;
-        // In u64, so a wrong free fails when slab k was given back or lies a multiple of 2^32 bytes away.
-        const u64 offset_in_slab = (u64)offset - (u64)first_buffer_offset * 16;
-        fm_assert(offset_in_slab < bytes);
-        if (is_slab_of_last_deallocation_cached)
-        {
-            s.slab_of_last_deallocation = k;
-            s.slab_bytes_of_last_deallocation = bytes;
-            s.first_buffer_address_of_last_deallocation = s.arena_base + (usize)first_buffer_offset * 16;
-        }
-        deallocate_buffer_in_slab<NumWords, false>(P, s, p, offset_in_slab, k, buffer_bytes, buffer_index_multiplier,
-                                                   num_buffers_per_slab, is_empty_slab_given_back);
     }
+    else
+        deallocate_buffer_outside_slab_of_last_deallocation<NumWords>(
+            P, s, p, buffer_bytes, buffer_index_multiplier, slab_bytes, num_buffers_per_slab,
+            is_slab_of_last_deallocation_cached && is_slab_caching_active(s), is_empty_slab_given_back);
 }
 
 template<u32 NumWords>
@@ -255,7 +299,7 @@ template<u32 NumWords>
     f.words[w] = word & (word - 1);
     if constexpr (NumWords > 1)
         f.num_allocated_buffers++;
-    s.num_allocated_buffers++;
+    s.num_allocations++;
     [[assume(p != nullptr)]];
     return p;
 }
@@ -291,8 +335,8 @@ char* refill_cached_buffers(array_deallocator& d, usize bytes) noexcept
     char* const first_buffer = s.first_buffer_address_of_lowest_nonfull_slab;
     void** const buffers = d.cached_buffers;
     // While few of a pool's buffers are allocated, a full refill would cache more than the program needs.
-    const u32 max_buffers = s.num_allocated_buffers < 8 * max_buffers_per_refill ? max_buffers_per_refill / 4
-                                                                                : max_buffers_per_refill;
+    const u32 max_buffers = num_allocated_buffers(s) < 8 * max_buffers_per_refill ? max_buffers_per_refill / 4
+                                                                                 : max_buffers_per_refill;
     const u64 adjacent_buffer_bits = ~u64{0} >> (64 - max_buffers);
     u64 summary = 1;
     if constexpr (NumWords > 1)
@@ -346,7 +390,7 @@ char* refill_cached_buffers(array_deallocator& d, usize bytes) noexcept
         f.summary = summary;
         f.num_allocated_buffers += num_buffers;
     }
-    s.num_allocated_buffers += num_buffers;
+    s.num_allocations += num_buffers;
     char* const p = static_cast<char*>(buffers[max_buffers - 1]);
     if (num_buffers < max_buffers) [[unlikely]]
         std::memmove(buffers, buffers + max_buffers - num_buffers, (num_buffers - 1) * sizeof *buffers);
@@ -402,7 +446,7 @@ template<u32 NumWords, bool IsEmptySlabGivenBack>
         f.summary |= u64{1} << w;
         f.num_allocated_buffers--;
     }
-    s.num_allocated_buffers--;
+    s.num_deallocations++;
     return true;
 }
 
@@ -430,6 +474,8 @@ template<u32 NumWords, bool IsEmptySlabGivenBack>
 {
     const pool_constants& P = pool.P;
     pool_state<thread_model::single_threaded>& s = pool.s;
+    // The array deallocators copy the cached slab, so this free has to cache its own.
+    s.num_frees_outside_cached_slab = 0;
     deallocate_buffer<NumWords>(P, s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes,
                                 P.num_buffers_per_slab, true, IsEmptySlabGivenBack);
     const u32 k = s.slab_of_last_deallocation;
@@ -1217,7 +1263,7 @@ inline void* memory_resource<Tag, Tunables>::allocate() noexcept
         if constexpr (!has_slabs)
         {
             void* const p = allocate_without_slabs(pool, Size, min_buffer_alignment<Align>);
-            atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
+            atomic_fetch_add(&detail::num_allocated_buffers_without_slabs(pool->s), 1u, memory_order::relaxed);
             return assume_aligned<min_buffer_alignment<Align>>(p);
         }
         else if constexpr (has_thread_cache)
@@ -1259,14 +1305,21 @@ inline void memory_resource<Tag, Tunables>::deallocate(void* p) noexcept
         if constexpr (!has_slabs)
         {
             deallocate_without_slabs(pool, p, Size, min_buffer_alignment<Align>);
-            atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
+            atomic_fetch_sub(&detail::num_allocated_buffers_without_slabs(pool->s), 1u, memory_order::relaxed);
         }
         else if constexpr (has_thread_cache)
             deallocate_buffer_with_thread_cache(*pool, p);
         else
-            detail::deallocate_buffer<P.num_bitmap_words_per_slab>(
-                P, pool->s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab,
-                P.is_slab_of_last_deallocation_cached, P.is_empty_slab_given_back);
+        {
+            auto& s = pool->s;
+            const u64 offset_in_slab = (usize)((uptr)p - (uptr)s.first_buffer_address_of_last_deallocation);
+            if (P.is_slab_of_last_deallocation_cached && offset_in_slab < s.slab_bytes_of_last_deallocation)
+                detail::deallocate_buffer_in_slab<P.num_bitmap_words_per_slab, true>(
+                    P, s, p, offset_in_slab, s.slab_of_last_deallocation, P.buffer_bytes, P.buffer_index_multiplier,
+                    P.num_buffers_per_slab, P.is_empty_slab_given_back);
+            else
+                detail::deallocate_buffer_outside_slab_of_last_deallocation<P>(s, p);
+        }
     }
 }
 
@@ -1389,7 +1442,7 @@ void* memory_resource<Tag, Tunables>::allocate_array_slowpath(usize bytes) noexc
         if constexpr (!has_slabs)
         {
             void* const p = allocate_without_slabs(pool, bytes, min_buffer_alignment<Align>);
-            atomic_fetch_add(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
+            atomic_fetch_add(&detail::num_allocated_buffers_without_slabs(pool->s), 1u, memory_order::relaxed);
             return assume_aligned<min_buffer_alignment<Align>>(p);
         }
         else
@@ -1517,7 +1570,7 @@ void memory_resource<Tag, Tunables>::deallocate_array_slowpath(void* p, usize by
         if constexpr (!has_slabs)
         {
             deallocate_without_slabs(pool, p, bytes, min_buffer_alignment<Align>);
-            atomic_fetch_sub(&pool->s.num_allocated_buffers, 1u, memory_order::relaxed);
+            atomic_fetch_sub(&detail::num_allocated_buffers_without_slabs(pool->s), 1u, memory_order::relaxed);
         }
         else
             pool->deallocate_array_buffer(*pool, p);
@@ -1602,7 +1655,7 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
     if (!pool)
         return 0;
     else if (!has_slabs)
-        return atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
+        return atomic_load(&detail::num_allocated_buffers_without_slabs(pool->s), memory_order::relaxed);
     else
     {
         if constexpr (has_thread_cache)
@@ -1614,7 +1667,7 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
         {
             if constexpr (has_array_deallocators)
                 detail::free_buffers_of_array_deallocators(*pool);
-            return pool->s.num_allocated_buffers;
+            return detail::num_allocated_buffers(pool->s);
         }
     }
 }
@@ -1637,7 +1690,7 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
               atomic_load(&_arena.num_allocated_array_extents, memory_order::relaxed);
     for_each_pool([&ret](pool_type* pool) {
         if constexpr (!has_slabs)
-            ret += atomic_load(&pool->s.num_allocated_buffers, memory_order::relaxed);
+            ret += atomic_load(&detail::num_allocated_buffers_without_slabs(pool->s), memory_order::relaxed);
         else if constexpr (has_thread_cache)
         {
             free_cached_buffers_of_calling_thread(*pool);
@@ -1647,7 +1700,7 @@ u32 memory_resource<Tag, Tunables>::num_allocated_buffers() noexcept
         {
             if constexpr (has_array_deallocators)
                 detail::free_buffers_of_array_deallocators(*pool);
-            ret += pool->s.num_allocated_buffers;
+            ret += detail::num_allocated_buffers(pool->s);
         }
     });
     return ret;

@@ -1633,10 +1633,13 @@ void destroy_pool(pool<ThreadModel>* pool) noexcept
     {
         if (s.arena && atomic_load(&s.thread_cache_key, memory_order::relaxed) != (u32)-1)
             free_buffers_of_thread_cache_bins(*pool);
+        fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);
     }
     else
+    {
         free_buffers_of_array_deallocators(*pool);
-    fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);
+        fm_assert(atomic_load(&s.num_allocations, memory_order::relaxed) == s.num_deallocations);
+    }
     if (!s.arena)
         delete pool;
     else

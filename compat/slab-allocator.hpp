@@ -258,6 +258,12 @@ static_assert(sizeof(slab_ownership_record<1>) == slab_ownership_record_bytes(1)
 template<thread_model ThreadModel> struct pool_state;
 template<thread_model ThreadModel> struct pool;
 
+// After this many consecutive frees outside the cached slab, deallocate() stops caching the slab it frees into,
+// because the check for that slab mispredicts when frees come in random order.
+constexpr inline u32 max_frees_outside_cached_slab = 4;
+// After that, it caches one again when its pool's count of deallocations is a multiple of this.
+constexpr inline u32 num_deallocations_between_caching_retries = 256;
+
 struct alignas(64) array_deallocator
 {
     // Entries of memory_resource::_cached_arrays per array_deallocator. A power of two, so that
@@ -322,18 +328,26 @@ struct pool_state<thread_model::single_threaded>
     char* first_buffer_address_of_lowest_nonfull_slab = nullptr;
     // That slab's bit in nonfull_slab_bitmap, or (u32)-1.
     u32 lowest_nonfull_slab_unit = (u32)-1;
-    u32 num_allocated_buffers = 0;
+    // Buffers ever allocated. Without slabs, those allocated now.
+    u32 num_allocations = 0;
     u32 num_given_back_slabs = 0;
     // The slab the pool kept when all its buffers were last free, or (u32)-1. It may have lost a buffer since.
     u32 kept_empty_slab = (u32)-1;
-    // The slab deallocate() last freed into, its first buffer's address and its bytes, which are 0 before the first
-    // deallocate() and after that slab went back to the arena.
+    // The slab deallocate() last cached, its first buffer's address and its bytes.
+    // The bytes are 0 while no slab is cached.
     u32 slab_of_last_deallocation = (u32)-1;
     u32 slab_bytes_of_last_deallocation = 0;
     char* first_buffer_address_of_last_deallocation = nullptr;
     // The resource's deallocators freeing into this pool, which give_back_slab() clears of a given-back slab.
     array_deallocator* array_deallocators = nullptr;
     u32 num_array_deallocators = 0;
+    // Buffers ever freed. Without slabs, 0.
+    u32 num_deallocations = 0;
+    // num_deallocations right after the last free outside the cached slab. A higher num_deallocations means a
+    // later free in that slab, unless caching has stopped.
+    u32 num_deallocations_after_last_free_outside_cached_slab = 0;
+    // Consecutive frees, up to max_frees_outside_cached_slab. At that many, deallocate() has stopped caching.
+    u8 num_frees_outside_cached_slab = 0;
     // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs.
     // The slab may have lost a buffer since.
     u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
@@ -352,6 +366,21 @@ struct pool_state<thread_model::single_threaded>
     // Freed arrays that allocate_array() returns next, last freed first. Their free bitmaps show them allocated.
     void* cached_arrays[num_cacheable_arrays(512)] = {};
 };
+
+template<thread_model ThreadModel> constexpr u32 num_allocated_buffers(const pool_state<ThreadModel>& s)
+{
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        return s.num_allocations - s.num_deallocations;
+    else
+        return s.num_allocated_buffers;
+}
+
+// Returns true when deallocate() has to cache the slab of a buffer outside the cached one.
+constexpr bool is_slab_caching_active(const pool_state<thread_model::single_threaded>& s)
+{
+    return s.num_frees_outside_cached_slab != max_frees_outside_cached_slab ||
+           s.num_deallocations % num_deallocations_between_caching_retries == 0;
+}
 
 struct thread_cache_bin;
 
@@ -477,6 +506,15 @@ thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threa
 // bin is the thread's empty bin for pool, or null when it has none. No slab is taken only to fill the bin.
 char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin) noexcept;
 // Puts p in bin, which may be null as above, or frees p when the thread caches no buffers of pool.
+// Returns the count that allocations add to and frees subtract from in a pool without slabs.
+template<thread_model ThreadModel> u32& num_allocated_buffers_without_slabs(pool_state<ThreadModel>& s) noexcept
+{
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        return s.num_allocations;
+    else
+        return s.num_allocated_buffers;
+}
+
 // A full bin first frees its older half, rounded up. Each buffer goes to its slab, whichever thread owns it.
 void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p,
                                        thread_cache_bin* bin) noexcept;
