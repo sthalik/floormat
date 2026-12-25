@@ -192,7 +192,7 @@ void object::teleport_to(usize& i, point pt, rotation new_r)
             if (upd_walls)
                 c->mark_walls_modified();
         }
-        else if (Search::is_dynamic_object(*this))
+        if (Search::is_dynamic_object(*this))
             c->mark_objects_modified();
     }
     else

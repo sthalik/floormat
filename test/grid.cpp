@@ -4454,7 +4454,7 @@ void test_grids_after_critter_changes()
     changed("removed", {COORD_E});
 }
 
-bptr<critter> add_critter_at(world& w, Vector2i px, u8 size, pass_mode pass)
+bptr<critter> add_critter_at(world& w, Vector2i px, u8 size, pass_mode pass, bptr<anim_atlas> atlas = {})
 {
     const auto pt = point::normalize_coords(point{COORD, {}, {}}, px);
     critter_proto p;
@@ -4462,6 +4462,8 @@ bptr<critter> add_critter_at(world& w, Vector2i px, u8 size, pass_mode pass)
     p.bbox_size = Vector2ub{size};
     p.offset = pt.offset();
     p.pass = pass;
+    if (atlas)
+        p.atlas = move(atlas);
     auto C = w.make_object<critter>(w.make_id(), pt.coord(), move(p));
     fm_assert(C->position() == pt);
     return C;
@@ -4784,7 +4786,9 @@ void test_object_grid_rebuild()
         auto w = world();
         const auto A = add_critter_at(w, {300, 400}, 32, pass_mode::blocked);
         const auto B = add_critter_at(w, {330, 410}, 24, pass_mode::blocked);
-        const auto C = add_critter_at(w, {600, 600}, 32, pass_mode::blocked);
+        const auto C = add_critter_at(w, {600, 600}, 32, pass_mode::blocked,
+                                      loader.anim_atlas("test-8x8", loader.ANIM_PATH));
+        fm_assert(!C->is_dynamic());
         arrayAppend(ids, A->id);
         arrayAppend(ids, B->id);
         arrayAppend(ids, C->id);
@@ -4796,6 +4800,10 @@ void test_object_grid_rebuild()
         fm_assert(g.is_stale());
         g.build_if_stale();
         check_same_cells("after a critter moved and one went", g, w[COORD], params, ids);
+        i = C->index();
+        C->teleport_to(i, point::normalize_coords(point{COORD, {}, {}}, Vector2i{200, 800}), C->r);
+        g.build_if_stale();
+        check_same_cells("after a critter with an fps 0 atlas moved", g, w[COORD], params, ids);
     }
     fm_assert(pool.free_grid_count() == 1);
     auto w = world();
