@@ -132,10 +132,10 @@ struct visibility_tests
     void collect_rects_between_threat_and_bodies(Vector2i lo, Vector2i hi, ScratchBuffer<Range2Di>& out) const;
     square_box body_at(Vector2i pos, Vector2i axis, Vector2i across, Vector2i threat) const;
     void build_runs(Vector2i threat, const square_box& body, int max_shift, Vector2i axis, Vector2i across,
-                    ArrayView<const Range2Di> from);
+                    ArrayView<Range2Di> rects);
     bool is_hidden(const square_box& body) const;
-    bool is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects);
-    bool is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects);
+    bool is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<Range2Di> rects);
+    bool is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis, ArrayView<Range2Di> rects);
     end_step end_test(Vector2i pos, Vector2i axis, Vector2i across);
     Vector2i move_spot_to_cover_end(Vector2i pos, Vector2i axis, Vector2i across);
 
@@ -240,14 +240,15 @@ square_box visibility_tests::body_at(Vector2i pos, Vector2i axis, Vector2i acros
 // A ray aimed anywhere hits a rect when it touches a closed pixel square (bresenham_line::orthogonal_at).
 // Only squares nearer than the body's near face surely come first. Open ranges let a grazing ray pass.
 void visibility_tests::build_runs(Vector2i threat, const square_box& body, int max_shift, Vector2i axis,
-                                  Vector2i across, ArrayView<const Range2Di> from)
+                                  Vector2i across, ArrayView<Range2Di> rects)
 {
     runs.clear();
-    runs.resize(NoInit, (u32)from.size());
+    runs.resize(NoInit, (u32)rects.size());
     const auto body_slopes = slopes_of({ body.d0, body.d1, body.a0 - 2*max_shift, body.a1 + 2*max_shift });
     u32 n = 0;
-    for (const auto& r : from)
+    for (auto i = 0uz; i < rects.size(); i++)
     {
+        const auto r = rects[i];
         const auto min = r.min() - threat*2, max = r.max() - threat*2;
         const auto da = (i64)Math::dot(-min, axis), db = (i64)Math::dot(-max, axis);
         // 1 is half a pixel, where the threat's own pixel ends
@@ -258,9 +259,13 @@ void visibility_tests::build_runs(Vector2i threat, const square_box& body, int m
         // Slopes the body doesn't touch at any shift up to max_shift px can't hide it.
         if (s.hi < body_slopes.lo || body_slopes.hi < s.lo)
             continue;
-        // This rect alone hides the body at every shift, so the others don't matter.
+        // This rect alone hides the body at every shift, so the others don't matter. It moves to the front
+        // because it often hides the next body, or this one from the next threat.
         if (s.lo < body_slopes.lo && body_slopes.hi < s.hi)
         {
+            for (auto j = i; j > 0; j--)
+                rects[j] = rects[j-1];
+            rects[0] = r;
             runs[0] = s;
             n = 1;
             break;
@@ -294,7 +299,7 @@ bool visibility_tests::is_hidden(const square_box& body) const
 
 // True when threat sees no pixel of a body centered on pos, judged along axis and along the axis toward threat.
 // rects holds collect_rects() over a box holding threat and the body, or over a larger one.
-bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<const Range2Di> rects)
+bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis, ArrayView<Range2Di> rects)
 {
     const auto seen_along = [&](Vector2i ax) {
         const auto ac = across_of(ax);
@@ -309,7 +314,7 @@ bool visibility_tests::is_hidden_by(Vector2i threat, Vector2i pos, Vector2i axis
 // True when the threat, at its distance from pos in each of the q.octants/2 octants on either side of its own,
 // sees no pixel of a body centered on pos and pushed along axis.
 bool visibility_tests::is_hidden_from_threat_in_neighbor_octants(Vector2i pos, Vector2i axis,
-                                                                 ArrayView<const Range2Di> rects)
+                                                                 ArrayView<Range2Di> rects)
 {
     for (auto j = 1; j <= half; j++)
         for (const auto k : { j, -j })
@@ -877,7 +882,7 @@ body_checker::body_checker(world& w, point pos, Vector2ui body_size, ArrayView<c
 
 body_checker::~body_checker() noexcept = default;
 
-bool body_checker::is_hidden_from(point threat, Vector2i axis) const
+bool body_checker::is_hidden_from(point threat, Vector2i axis)
 {
     fm_assert(_pos.chunk3().z == threat.chunk3().z);
     visibility_tests X{_w, {_pos, _body_size, threat, 0}, Search::never_continue};

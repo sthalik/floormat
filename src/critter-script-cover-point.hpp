@@ -130,7 +130,7 @@ public:
 
     /// True when threat sees no pixel of the body, tested as finder::is_hidden_at() does for a spot with axis.
     /// threat must lie in the smallest box holding all of threats.
-    bool is_hidden_from(point threat, Vector2i axis) const;
+    bool is_hidden_from(point threat, Vector2i axis);
 };
 
 } // namespace floormat::Cover::Point

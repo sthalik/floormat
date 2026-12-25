@@ -538,7 +538,7 @@ void test_body_checker()
         for (auto x = 11; x < 1024; x += 149)
         {
             const auto pos = at_px({x, y});
-            const Cover::Point::body_checker checker{w, pos, body, threats};
+            Cover::Point::body_checker checker{w, pos, body, threats};
             for (const auto& threat : threats)
                 for (const auto axis : { Cover::Point::axis_toward(threat - pos), Vector2i{1, 0}, Vector2i{0, -1} })
                 {
