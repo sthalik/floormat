@@ -6,6 +6,9 @@
 // from https://github.com/lordmulder/CRC-64
 
 #include "crc64.hpp"
+#include <array>
+#include <bit>
+#include <cstring>
 
 namespace floormat::Hash {
 namespace {
@@ -78,14 +81,42 @@ alignas(64) constexpr u64 CRC64_TABLE[256] =
     0x5dedc41a34bbeeb2ULL, 0x1f1d25f19d51d821ULL, 0xd80c07cd676f8394ULL, 0x9afce626ce85b507ULL
 };
 
+// Slicing-by-8: entry [k][b] is what byte b adds to the CRC when k more bytes follow it.
+alignas(64) constexpr auto CRC64_SLICING_TABLES = [] {
+    std::array<std::array<u64, 256>, 8> tables{};
+    for (u32 b = 0; b < 256; b++)
+        tables.data()[0].data()[b] = CRC64_TABLE[b];
+    for (u32 k = 1; k < 8; k++)
+        for (u32 b = 0; b < 256; b++)
+        {
+            const auto prev = tables.data()[k-1].data()[b];
+            tables.data()[k].data()[b] = CRC64_TABLE[prev >> 56] ^ (prev << 8);
+        }
+    return tables;
+}();
+
 } // namespace
 
 u64 crc64_update(u64 crc, const void* ptrʹ, const usize count)
 {
+    const auto* tables = CRC64_SLICING_TABLES.data();
     const auto* ptr = static_cast<const u8*>(ptrʹ);
     const auto* endptr = ptr + count;
+    while (endptr - ptr >= 8)
+    {
+        u64 next_bytes;
+        std::memcpy(&next_bytes, ptr, sizeof next_bytes);
+        if constexpr(std::endian::native == std::endian::little)
+            next_bytes = std::byteswap(next_bytes);
+        const u64 indices = crc ^ next_bytes;
+        crc = tables[7].data()[indices >> 56]          ^ tables[6].data()[(indices >> 48) & 0xFF] ^
+              tables[5].data()[(indices >> 40) & 0xFF] ^ tables[4].data()[(indices >> 32) & 0xFF] ^
+              tables[3].data()[(indices >> 24) & 0xFF] ^ tables[2].data()[(indices >> 16) & 0xFF] ^
+              tables[1].data()[(indices >>  8) & 0xFF] ^ tables[0].data()[indices & 0xFF];
+        ptr += 8;
+    }
     while (ptr < endptr)
-        crc = CRC64_TABLE[((crc >> 56) ^ (*ptr++)) & 0xFF] ^ (crc << 8);
+        crc = tables[0].data()[((crc >> 56) ^ (*ptr++)) & 0xFF] ^ (crc << 8);
     return crc;
 }
 
