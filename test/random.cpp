@@ -2,10 +2,10 @@
 #include "compat/enumerate.hpp"
 #include "compat/limits.hpp"
 #include "compat/zip.hpp"
+#include "compat/stl/algorithm/sort.hpp"
 #include "compat/stl/thread.hpp"
 #include "random/os-seed.hpp"
 #include "random/random.hpp"
-#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>

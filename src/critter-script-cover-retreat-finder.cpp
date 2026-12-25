@@ -12,7 +12,7 @@
 #include "world.hpp"
 #include "compat/assert.hpp"
 #include "compat/function-view.hpp"
-#include <algorithm>
+#include "compat/stl/algorithm/sort.hpp"
 #include <cr/GrowableArray.h>
 #include <mg/Functions.h>
 #include <mg/Range.h>

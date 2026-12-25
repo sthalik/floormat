@@ -1,6 +1,6 @@
 #include "compat/assert.hpp"
 #include "compat/thread-pool.hpp"
-#include <algorithm>
+#include "compat/stl/algorithm/sort.hpp"
 #include <array>
 #include <chrono>
 #include <thread>

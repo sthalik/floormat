@@ -6,6 +6,7 @@
 #include "compat/constantly.hpp"
 #include "compat/nanosecond.inl"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/stl/algorithm/sort.hpp"
 #include "src/anim-atlas.hpp"
 #include "src/critter.hpp"
 #include "src/critter-script.hpp"
@@ -27,7 +28,6 @@
 #include "src/point.inl"
 #include "src/intra-coord.inl"
 #include "loader/loader.hpp"
-#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdlib>

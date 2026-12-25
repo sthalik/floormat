@@ -22,9 +22,9 @@
 #include "compat/contains.hpp"
 #include "compat/nanosecond.inl"
 #include "compat/tie.hpp"
+#include "compat/stl/algorithm/sort.hpp"
 #include "floormat/main.hpp"
 #include "floormat/settings.hpp"
-#include <algorithm>
 #include <cmath>
 #include <cr/GrowableArray.h>
 #include <cr/StructuredBindings.h>

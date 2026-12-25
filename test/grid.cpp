@@ -8,6 +8,7 @@
 #include "compat/nanosecond.hpp"
 #include "compat/saturate-cast.hpp"
 #include "compat/valgrind.hpp"
+#include "compat/stl/algorithm/sort.hpp"
 #include "src/grid-pass.hpp"
 #include "src/grid-cover.hpp"
 #include "src/grid-object.hpp"
@@ -34,7 +35,6 @@
 #include <mg/Functions.h>
 #include <mg/Range.h>
 #include <hwy/targets.h>
-#include <algorithm>
 #include <bit>
 #include <cr/GrowableArray.h>
 

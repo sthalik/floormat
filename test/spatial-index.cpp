@@ -2,7 +2,7 @@
 #include "src/spatial-index.hpp"
 #include "src/spatial-index.inl"
 #include "random/random.hpp"
-#include <algorithm>
+#include "compat/stl/algorithm/sort.hpp"
 #include <bit>
 #include <type_traits>
 #include <cr/GrowableArray.h>

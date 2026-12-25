@@ -2,8 +2,8 @@
 #include "src/RTree.hpp"
 #include "src/rtree-pool.inl"
 #include "compat/limits.hpp"
+#include "compat/stl/algorithm/sort.hpp"
 #include "random/random.hpp"
-#include <algorithm>
 #include <bit>
 #include <type_traits>
 #include <utility>

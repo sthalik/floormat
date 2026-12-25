@@ -30,7 +30,6 @@
 
 #include <cerrno>
 #include <cstdio> /* std::fopen(), FILE, std::remove(), std::rename() */
-#include <algorithm> /* std::sort() */
 
 /* Checking for API level on Android */
 #ifdef CORRADE_TARGET_ANDROID
@@ -91,6 +90,8 @@
 #include <cr/String.h>
 #include <cr/StringIterable.h>
 #include "scratch-buffer.inl"
+#include "stl/algorithm/reverse.hpp"
+#include "stl/algorithm/sort.hpp"
 
 /* Not using CORRADE_TARGET_UNIX, because that is a superset */
 #if defined(__unix__) || defined(CORRADE_TARGET_EMSCRIPTEN) || defined(CORRADE_TARGET_WINDOWS)
