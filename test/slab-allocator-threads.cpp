@@ -1163,13 +1163,14 @@ template<slab::thread_model Model>
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     const slab::allocator<test_object<48>, R> b{&r};
-    constexpr u32 num_buffers_per_slab = 64, n = 3 * num_buffers_per_slab;
+    constexpr auto P = R::template pool_constants<1024, 1>;
+    constexpr u32 n = num_buffers_in_slabs(P, 3);
     char* p[n];
     for (u32 i = 0; i < n; i++)
         p[i] = allocate_bytes(a);
     const u32 bump_offset = r.arena().bump_offset;
     run_threads<1>([&](u32) {
-        for (u32 i = num_buffers_per_slab; i < n; i++)
+        for (u32 i = P.num_buffers_in_first_slab; i < n; i++)
             a.deallocate(p[i]);
     });
     fm_assert(a.num_committed_slabs() == 2);
@@ -1178,7 +1179,7 @@ template<slab::thread_model Model>
     write_pattern(q, 48, 193);
     fm_assert(has_pattern(q, 48, 193));
     b.deallocate(q);
-    for (u32 i = 0; i < num_buffers_per_slab; i++)
+    for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
         a.deallocate(p[i]);
     fm_assert(a.num_allocated_buffers() == 0 && b.num_allocated_buffers() == 0);
 }
@@ -1273,9 +1274,10 @@ template<bool IsEmptySlabGivenBack>
 template<slab::thread_model Model, usize Align>
 [[fm_noinline]] void test_array_extent_sizes()
 {
-    constexpr slab::tunables settings{.arena_reservation_bytes = usize{128} << 20, .max_slab_bytes = 8192,
+    constexpr slab::tunables settings{.arena_reservation_bytes = usize{128} << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
-                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+                                      .thread_model = Model, .max_slab_bytes = 8192,
+                                      .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<void, settings>;
     R r;
     constexpr u32 sizes[] = {8193, 12289, 16387, 32769, 65539, (16 << 20) - 1, 16 << 20,
@@ -1972,9 +1974,10 @@ void free_buffer_then_give_back_empty_slabs(void* resource) noexcept
 template<slab::thread_model Model, bool IsEmptySlabGivenBack, u32 Size>
 [[fm_noinline]] void test_unused_new_slab_reclaimed()
 {
-    constexpr slab::tunables settings{.max_slab_bytes = 8 << 10, .max_first_slab_bytes = 8 << 10,
+    constexpr slab::tunables settings{.max_first_slab_bytes = 8 << 10,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
-                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .thread_model = Model, .max_slab_bytes = 8192,
+                                      .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = IsEmptySlabGivenBack,
                                       .emptied_slab_byte_reclaim_threshold = 0};
     using R = slab::memory_resource<void, settings>;
@@ -2141,10 +2144,11 @@ template<slab::thread_model Model, bool IsEmptySlabGivenBack, u32 Size>
 template<slab::thread_model Model, u32 Align, bool HasFreeLastExtent = false>
 [[fm_noinline]] void test_fitting_free_extents_at_capacity()
 {
-    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20, .max_slab_bytes = 8192,
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
                                       .max_array_extent_bytes = 1 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
-                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+                                      .thread_model = Model, .max_slab_bytes = 8192,
+                                      .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<void, settings>;
     for (u32 bytes : std::array{32800u, 65568u})
         for (bool is_deallocation_order_reversed : std::array{false, true})
@@ -2346,10 +2350,11 @@ template<slab::thread_model Model>
 [[fm_noinline]] void test_large_array_deallocated_during_first_slab_creation()
 {
     constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
-                                       .max_slab_bytes = 8192, .max_first_slab_bytes = 8192,
+                                       .max_first_slab_bytes = 8192,
                                        .max_array_extent_bytes = 8192,
                                        .bytes_until_superpages = slab::tunables::no_superpages,
-                                       .thread_model = Model, .buffer_source = slab::buffer_source::slabs};
+                                       .thread_model = Model, .max_slab_bytes = 8192,
+                                       .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<void, settings>;
     for (u32 round = 0; round < 127; round++)
     {
@@ -2425,7 +2430,9 @@ template<slab::thread_model Model, u32 Size, bool IsEmptySlabGivenBack>
                     if (t < 6)
                         r.release_unused_memory();
                     else if (t == 6)
-                        fm_assert((r.template num_allocated_buffers<Size, 16>() <= n));
+                        // The count includes buffers in the allocating thread's bin.
+                        fm_assert((r.template num_allocated_buffers<Size, 16>() <=
+                                   n + slab::detail::max_thread_cache_buffers));
                     else
                         fm_assert((r.template num_committed_slabs<Size, 16>() <= n));
         });
@@ -2485,8 +2492,9 @@ void touch_buffers_of_new_slabs(R& r, u32 num_bytes, u32 thread)
 template<slab::thread_model Model, usize Align>
 [[fm_noinline]] void test_operator_new_large_buffers()
 {
-    constexpr slab::tunables tunables{.max_slab_bytes = 8192, .max_array_extent_bytes = 65536,
-                                      .thread_model = Model, .buffer_source = slab::buffer_source::operator_new};
+    constexpr slab::tunables tunables{.max_array_extent_bytes = 65536,
+                                      .thread_model = Model, .max_slab_bytes = 8192,
+                                      .buffer_source = slab::buffer_source::operator_new};
     using R = slab::memory_resource<void, tunables>;
     R r;
     char* const small = static_cast<char*>(r.template allocate<37, 1>());
