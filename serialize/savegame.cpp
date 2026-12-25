@@ -489,6 +489,8 @@ struct writer final : visitor_<true, true>
 
     std::vector<serialized_atlas> atlas_array{};
     gtl::flat_hash_map<const void*, u32> atlas_map{hash_initial_size};
+    const void* cached_atlas = nullptr;
+    atlasid cached_atlas_id = 0;
 
     std::vector<serialized_chunk> chunk_array{};
 
@@ -582,10 +584,8 @@ ok:     void();
         visit(intern_string(name), f);
     }
 
-    [[nodiscard]] atlasid intern_atlas(const void* atlas, atlas_type type)
+    [[nodiscard, fm_noinline]] atlasid find_or_add_atlas(const void* atlas, atlas_type type)
     {
-        atlas_array.reserve(vector_initial_size);
-        fm_assert(atlas != nullptr);
         auto [kv, fresh] = atlas_map.try_emplace(atlas, (u32)-1);
         if (!fresh)
         {
@@ -603,11 +603,23 @@ ok:     void();
             intern_atlas_(atlas, type, byte_writer{s});
             auto id = (u32)atlas_array.size();
             fm_assert(s.bytes_written() == s.bytes_allocated());
+            atlas_array.reserve(vector_initial_size);
             atlas_array.emplace_back(move(buf), atlas, type);
             kv->second = id;
             fm_assert(id < null<atlasid>);
             return atlasid{id};
         }
+    }
+
+    [[nodiscard]] atlasid intern_atlas(const void* atlas, atlas_type type)
+    {
+        fm_assert(atlas != nullptr);
+        if (atlas != cached_atlas)
+        {
+            cached_atlas_id = find_or_add_atlas(atlas, type);
+            cached_atlas = atlas;
+        }
+        return cached_atlas_id;
     }
 
     atlasid maybe_intern_atlas(const void* atlas, atlas_type type)
