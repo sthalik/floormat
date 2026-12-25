@@ -6,13 +6,13 @@
 namespace floormat {
 
 template<typename T>
-constexpr HeapArray<T>::HeapArray(element_type* pointer) noexcept requires std::is_bounded_array_v<T>:
+constexpr HeapArray<T>::HeapArray(element_type* pointer) noexcept requires detail::heap_array::is_bounded_array<T>:
     _pointer{pointer}
 {}
 
 template<typename T>
 constexpr HeapArray<T>::HeapArray(element_type* pointer, usize size) noexcept
-    requires (!std::is_bounded_array_v<T>):
+    requires (!detail::heap_array::is_bounded_array<T>):
     _pointer{pointer}, _size{size}
 {}
 
@@ -89,22 +89,22 @@ constexpr auto HeapArray<T>::release() noexcept -> element_type*
 }
 
 template<typename T>
-constexpr HeapArray<T>::HeapArray(ValueInitT, usize size) requires (!std::is_bounded_array_v<T>):
+constexpr HeapArray<T>::HeapArray(ValueInitT, usize size) requires (!detail::heap_array::is_bounded_array<T>):
     _pointer{new element_type[size]()}, _size{size}
 {}
 
 template<typename T>
-constexpr HeapArray<T>::HeapArray(DefaultInitT, usize size) requires (!std::is_bounded_array_v<T>):
+constexpr HeapArray<T>::HeapArray(DefaultInitT, usize size) requires (!detail::heap_array::is_bounded_array<T>):
     _pointer{new element_type[size]}, _size{size}
 {}
 
 template<typename T>
-constexpr HeapArray<T>::HeapArray(ValueInitT) requires std::is_bounded_array_v<T>:
+constexpr HeapArray<T>::HeapArray(ValueInitT) requires detail::heap_array::is_bounded_array<T>:
     _pointer{new element_type[std::extent_v<T>]()}
 {}
 
 template<typename T>
-constexpr HeapArray<T>::HeapArray(DefaultInitT) requires std::is_bounded_array_v<T>:
+constexpr HeapArray<T>::HeapArray(DefaultInitT) requires detail::heap_array::is_bounded_array<T>:
     _pointer{new element_type[std::extent_v<T>]}
 {}
 
@@ -129,13 +129,14 @@ constexpr HeapArray<T>::~HeapArray() noexcept
 }
 
 template<typename T>
-constexpr void HeapArray<T>::reset(element_type* pointer) noexcept requires std::is_bounded_array_v<T>
+constexpr void HeapArray<T>::reset(element_type* pointer) noexcept requires detail::heap_array::is_bounded_array<T>
 {
     *this = HeapArray{pointer};
 }
 
 template<typename T>
-constexpr void HeapArray<T>::reset(element_type* pointer, usize size) noexcept requires (!std::is_bounded_array_v<T>)
+constexpr void HeapArray<T>::reset(element_type* pointer, usize size) noexcept
+    requires (!detail::heap_array::is_bounded_array<T>)
 {
     *this = HeapArray{pointer, size};
 }
