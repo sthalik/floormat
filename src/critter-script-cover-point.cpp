@@ -72,6 +72,13 @@ struct candidate
     u32 blocker_px;
 };
 
+// A body position that find() tested without shifting it across axis.
+struct tested_position
+{
+    Vector2i pos, axis;
+    bool is_hidden;
+};
+
 struct cell_info
 {
     bool hidden, blocked;
@@ -734,6 +741,7 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
         return start + axis*lo_px;
     };
 
+    ScratchBuffer<tested_position> tested_positions;
     for (const auto& cand : cands)
     {
         const auto axis = axis_toward(T - cand.center);
@@ -741,9 +749,20 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
         auto p = place(cand.center, axis);
         if (!p)
             continue;
+        // Candidates in line with each other along axis end up at the same position.
+        auto j = 0u;
+        while (j < tested_positions.size() && (tested_positions[j].pos != *p || tested_positions[j].axis != axis))
+            j++;
+        if (j < tested_positions.size())
+        {
+            if (!ret.found && !tested_positions[j].is_hidden)
+                ret.rejected++;
+            continue;
+        }
         auto body = X.body_at(*p, axis, across, T);
         X.build_runs(T, body, range, axis, across, rects);
         auto seen = !X.is_hidden(body);
+        const auto is_hidden_unshifted = !seen;
         if (seen)
         {
             if (const auto t = shift_to_cover(body))
@@ -755,7 +774,10 @@ result finder::find(world& w, Grid::GridRegistry& pools, Grid::Cover::Params par
                 }
             seen = !X.is_hidden(body);
         }
-        if (seen || !X.is_hidden_from_threat_in_neighbor_octants(*p, axis, rects))
+        seen = seen || !X.is_hidden_from_threat_in_neighbor_octants(*p, axis, rects);
+        if (is_hidden_unshifted)
+            tested_positions.push_back({*p, axis, !seen});
+        if (seen)
         {
             if (!ret.found)
                 ret.rejected++;
