@@ -30,8 +30,9 @@ concept can_count_committed_slabs = requires (const A& a) { a.num_committed_slab
 using default_resource = slab::memory_resource<void>;
 static_assert(default_resource::size_class_index(1, 1) == default_resource::size_class_index(16, 16));
 static_assert(default_resource::size_class_index(32, 32) != default_resource::size_class_index(32, 16));
-static_assert(default_resource::size_class_index(65536, 8192) < default_resource::num_size_classes);
-static_assert(default_resource::size_class_index(65537, 16) == (u32)-1);
+static_assert(default_resource::size_class_index(default_resource::tunables.max_slab_bytes, 8192) <
+              default_resource::num_size_classes);
+static_assert(default_resource::size_class_index(default_resource::tunables.max_slab_bytes + 1, 16) == (u32)-1);
 static_assert(can_allocate<default_resource, 16, 8192> && !can_allocate<default_resource, 16, 16384>);
 static_assert(!can_allocate<default_resource, 16, 0> && !can_allocate<default_resource, 16, 3>);
 static_assert(can_allocate_array<default_resource, 8192> && !can_allocate_array<default_resource, 16384>);

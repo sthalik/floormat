@@ -74,8 +74,6 @@ struct tunables
 
     // A power of two, at most 64 GiB.
     usize arena_reservation_bytes = sizeof(void*) == 8 ? usize{64} << 30 : usize{256} << 20;
-    // From 8 KiB to 2 MiB. An object whose rounded size is larger is allocated as an array.
-    u32 max_slab_bytes = 64 << 10;
     // The first slab holds at most these bytes, unless one buffer needs more.
     u32 max_first_slab_bytes = 64 << 10;
     // From max_slab_bytes to 32 MiB. An array whose rounded size is larger gets a mapping of its own.
@@ -84,6 +82,9 @@ struct tunables
     // Past it, one live extent keeps its whole 2 MiB page committed.
     u32 bytes_until_superpages = 1 << 20;
     slab::thread_model thread_model = slab::thread_model::single_threaded;
+    // From 8 KiB to 2 MiB. An object whose rounded size is larger is allocated as an array.
+    // Under multi_threaded, 256 KiB can make passing buffers from one thread to another 3 times slower.
+    u32 max_slab_bytes = thread_model == slab::thread_model::multi_threaded ? 64 << 10 : 256 << 10;
     bool is_slab_of_last_deallocation_cached = true;
     slab::buffer_source buffer_source = fm_LSAN || fm_VALGRIND || fm_ALLOC_TRACE_SHIM
                                         ? slab::buffer_source::operator_new
@@ -119,7 +120,7 @@ struct tunables
     // Merging them only in decommit passes and on allocations finding no free extent let the arena keep growing.
     usize uncoalesced_byte_coalesce_threshold = 64 << 20;
     // Free extents smaller than this stay committed until release_unused_memory().
-    // With the default max_slab_bytes, every slab holds at least 32 KiB.
+    // By default, every slab holds at least 32 KiB.
     u32 min_decommitted_extent_bytes = 32 << 10;
     // When true, free extents reaching past bytes_until_superpages stay committed until release_unused_memory().
     // When false, they're decommitted with the others, and on Windows recommitted as small pages.

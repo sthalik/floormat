@@ -213,9 +213,8 @@ template<slab::tunables Tunables>
 {
     using R = slab::memory_resource<void, Tunables>;
     using allocator = slab::std_allocator<key_value, R>;
-    constexpr u32 n = 10000;
     // The list fills several slabs, which a pool without is_empty_slab_given_back keeps after they empty.
-    static_assert(n * sizeof(key_value) > 2 * Tunables.max_slab_bytes);
+    constexpr u32 n = 3 * Tunables.max_slab_bytes / sizeof(key_value);
     R r;
     {
         std::list<key_value, allocator> list{allocator{&r}};
@@ -519,7 +518,7 @@ template<slab::tunables Tunables>
 {
     using R = slab::memory_resource<void, Tunables>;
     using A = slab::std_allocator<u64, R>;
-    constexpr u32 n = 20000;
+    constexpr u32 n = 40000;
     static_assert(n * sizeof(u64) > Tunables.max_slab_bytes);
     R r;
     {
@@ -634,9 +633,12 @@ template<slab::thread_model Model, usize... I>
 [[fm_noinline]] void test_std_allocator_objects_at_each_bitmap_word_count(std::index_sequence<I...>)
 {
     using R = slab::memory_resource<void, with_pool_per_type(Model)>;
-    static_assert(((R::template pool_constants<(usize)16 << I, 1>.num_bitmap_words_per_slab == 64u >> I) && ...));
+    // A slab holds at most 4096 buffers.
+    constexpr usize smallest_object_bytes = R::tunables.max_slab_bytes / 4096;
+    static_assert(((R::template pool_constants<(smallest_object_bytes << I), 1>.num_bitmap_words_per_slab ==
+                    64u >> I) && ...));
     R r;
-    (check_std_allocator_objects<test_object<(usize)16 << I>>(r, (u32)I), ...);
+    (check_std_allocator_objects<test_object<(smallest_object_bytes << I)>>(r, (u32)I), ...);
 }
 
 } // namespace

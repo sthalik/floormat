@@ -51,6 +51,13 @@ constexpr slab::tunables without_pool_per_type(slab::thread_model thread_model,
             .is_empty_slab_given_back = true};
 }
 
+// Returns how many buffers a pool's first num_slabs slabs hold.
+// That is also the index of the first buffer in the slab after them.
+constexpr u32 num_buffers_in_slabs(const slab::detail::pool_constants& P, u32 num_slabs)
+{
+    return num_slabs == 0 ? 0 : P.num_buffers_in_first_slab + (num_slabs - 1) * P.num_buffers_per_slab;
+}
+
 template<typename T, typename R>
 char* allocate_bytes(const slab::allocator<T, R>& a)
 {

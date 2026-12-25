@@ -102,9 +102,10 @@ void test_buffer_freed_again_after_merge()
 // Frees the 32-byte pool's buffer at the arena's start through the 16-byte pool, whose slab 0 was given back.
 void test_buffer_freed_into_given_back_slab()
 {
-    constexpr slab::tunables tunables{.max_slab_bytes = 8192, .max_first_slab_bytes = 8192,
+    constexpr slab::tunables tunables{.max_first_slab_bytes = 8192,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
-                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .thread_model = multi_threaded, .max_slab_bytes = 8192,
+                                      .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = true};
     using R = slab::memory_resource<void, tunables>;
     constexpr u32 num_buffers_per_slab = R::pool_constants<16, 16>.num_buffers_per_slab;
