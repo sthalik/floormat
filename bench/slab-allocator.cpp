@@ -387,7 +387,7 @@ void Slab_ContendedRandomReplacement(benchmark::State& state)
     state.SetItemsProcessed(state.iterations());
 }
 
-template<typename Resource, u32 N>
+template<typename Resource, u32 N, usize BufferBytes = object_bytes>
 void Slab_ContendedProducerConsumer(benchmark::State& state)
 {
     static_assert(std::has_single_bit(N));
@@ -400,7 +400,7 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
     u32 i = 0;
     if (state.thread_index() == 0)
     {
-        deallocate_object(r, allocate_object(r));
+        r.template deallocate<BufferBytes, object_align>(r.template allocate<BufferBytes, object_align>());
         for (auto _ : state)
         {
             for (u32 c = 0; c < num_consumers; c++)
@@ -408,7 +408,9 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
                 void*& slot = rings[c][i];
                 while (atomic_load(&slot, memory_order::acquire))
                     cpu_relax();
-                atomic_store(&slot, allocate_object(r), memory_order::release);
+                void* const p = r.template allocate<BufferBytes, object_align>();
+                *static_cast<u64*>(p) = 0;
+                atomic_store(&slot, p, memory_order::release);
             }
             i = (i + 1) & (N - 1);
         }
@@ -423,7 +425,7 @@ void Slab_ContendedProducerConsumer(benchmark::State& state)
             while (!(p = atomic_load(&ring[i], memory_order::acquire)))
                 cpu_relax();
             atomic_store(&ring[i], nullptr, memory_order::release);
-            deallocate_object(r, static_cast<allocated_object*>(p));
+            r.template deallocate<BufferBytes, object_align>(p);
             i = (i + 1) & (N - 1);
         }
     }
@@ -1313,11 +1315,20 @@ void register_contended_cases(const std::string& name)
         for (int num_threads : {1, 2, 4, 8, 12, 16, 24})
             b->Threads(num_threads);
     }
-    benchmark::Benchmark* const b = benchmark::RegisterBenchmark(
-        "Slab_ContendedProducerConsumer/" + name + "/n:1024", &Slab_ContendedProducerConsumer<Resource, 1024>);
-    b->UseRealTime();
-    for (int num_threads : {2, 4, 8, 12, 16, 24})
-        b->Threads(num_threads);
+    for (benchmark::Benchmark* b : {
+             benchmark::RegisterBenchmark("Slab_ContendedProducerConsumer/" + name + "/n:1024",
+                                          &Slab_ContendedProducerConsumer<Resource, 1024>),
+             // These rows' buffers come back to a slab that isn't full yet, so its owner still allocates from it.
+             benchmark::RegisterBenchmark("Slab_ContendedProducerConsumer/" + name + "/n:64",
+                                          &Slab_ContendedProducerConsumer<Resource, 64>),
+             benchmark::RegisterBenchmark("Slab_ContendedProducerConsumer/" + name + "/n:1024/buffer_bytes:16",
+                                          &Slab_ContendedProducerConsumer<Resource, 1024, 16>),
+         })
+    {
+        b->UseRealTime();
+        for (int num_threads : {2, 4, 8, 12, 16, 24})
+            b->Threads(num_threads);
+    }
     // Shares of frees made by a thread other than the allocating one, near candy_crush_saga, systemui and
     // system_server in the Android traces.
     constexpr std::pair<const char*, double> remote_free_shares[] = {{"0.005", .005}, {"0.1", .1}, {"0.175", .175}};
