@@ -37,6 +37,28 @@ template<atomic_type T> T atomic_exchange(volatile T* p, std::type_identity_t<T>
 template<atomic_type T> bool atomic_compare_exchange(volatile T* p, T& expected, std::type_identity_t<T> desired, memory_order o = memory_order::seq_cst, bool weak = false) noexcept;
 template<atomic_type T> bool atomic_compare_exchange_weak(volatile T* p, T& expected, std::type_identity_t<T> desired, memory_order o = memory_order::seq_cst) noexcept;
 
+// These call the void* versions. Clang and GCC let a void* access alias any pointer, which the standard doesn't.
+template<typename T> requires (!std::is_void_v<T>)
+[[nodiscard]] T* atomic_load(T* const volatile* p, memory_order o = memory_order::seq_cst) noexcept
+{
+    return static_cast<T*>(atomic_load(reinterpret_cast<void* const volatile*>(p), o));
+}
+
+template<typename T> requires (!std::is_void_v<T>)
+T* atomic_exchange(T* volatile* p, std::type_identity_t<T>* x, memory_order o = memory_order::seq_cst) noexcept
+{
+    return static_cast<T*>(atomic_exchange(reinterpret_cast<void* volatile*>(p), x, o));
+}
+
+template<typename T> requires (!std::is_void_v<T>)
+bool atomic_compare_exchange(T* volatile* p, T*& expected, std::type_identity_t<T>* desired, memory_order o = memory_order::seq_cst, bool weak = false) noexcept
+{
+    void* e = expected;
+    bool ret = atomic_compare_exchange(reinterpret_cast<void* volatile*>(p), e, desired, o, weak);
+    expected = static_cast<T*>(e);
+    return ret;
+}
+
 template<atomic_type T> requires std::integral<T> T atomic_fetch_add(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
 template<atomic_type T> requires std::integral<T> T atomic_fetch_sub(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
 template<atomic_type T> requires std::integral<T> T atomic_fetch_and(volatile T* p, std::type_identity_t<T> x, memory_order o = memory_order::seq_cst) noexcept;
