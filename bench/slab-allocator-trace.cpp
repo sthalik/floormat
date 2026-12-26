@@ -207,7 +207,24 @@ void slab_replayer<Resource>::deallocate(void* p, const replay_event& e) noexcep
     deallocate_aligned_array(r, p, e.bytes, e.align_log2);
 }
 
-template<typename Replayer>
+// By default only calloc's buffers are filled, so a faster allocator saves a larger share of the time than it
+// would in a program that fills its buffers.
+bool is_buffer_written_every_64_bytes()
+{
+    static const bool value = [] {
+        const char* const s = std::getenv("FLOORMAT_ALLOC_TRACE_WRITE_EVERY_64_BYTES");
+        return s && *s;
+    }();
+    return value;
+}
+
+void write_every_64_bytes(void* p, usize from, usize to)
+{
+    for (usize i = from; i < to; i += 64)
+        static_cast<volatile char*>(p)[i] = 1;
+}
+
+template<typename Replayer, bool IsBufferWrittenEvery64Bytes>
 void replay_events(Replayer& h, ArrayView<const replay_event> events, void** slots)
 {
     for (const replay_event& e : events)
@@ -217,15 +234,28 @@ void replay_events(Replayer& h, ArrayView<const replay_event> events, void** slo
         case replay_op::malloc_bytes:
         case replay_op::calloc_bytes:
             slots[e.slot] = h.allocate(e);
+            if constexpr (IsBufferWrittenEvery64Bytes)
+                write_every_64_bytes(slots[e.slot], 0, e.bytes);
             break;
         case replay_op::realloc_bytes:
             slots[e.slot] = h.reallocate(slots[e.old_slot], e);
+            if constexpr (IsBufferWrittenEvery64Bytes)
+                write_every_64_bytes(slots[e.slot], e.old_bytes, e.bytes);
             break;
         case replay_op::delete_object:
         case replay_op::free_bytes:
             h.deallocate(slots[e.slot], e);
             break;
         }
+}
+
+template<typename Replayer>
+void replay_events(Replayer& h, ArrayView<const replay_event> events, void** slots)
+{
+    if (is_buffer_written_every_64_bytes())
+        replay_events<Replayer, true>(h, events, slots);
+    else
+        replay_events<Replayer, false>(h, events, slots);
 }
 
 #ifdef __linux__
@@ -315,6 +345,8 @@ void Slab_ReplayTrace(benchmark::State& state, StringView workload)
             rss_less_lazy_free_sum / (double)num_samples_taken / (1 << 20);
         state.counters["peak_rss_less_lazy_free_mib"] = rss_less_lazy_free_peak / (1 << 20);
 #endif
+        if (is_buffer_written_every_64_bytes())
+            state.SetLabel("buffers written every 64 bytes");
         state.SetItemsProcessed(state.iterations() * (i64)t->events.size());
         state.counters["events"] = (double)t->events.size();
         state.counters["allocations"] = t->num_allocations;
