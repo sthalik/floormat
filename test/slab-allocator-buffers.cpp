@@ -553,7 +553,7 @@ void allocate_aligned_slab(const slab::allocator<T, R>& a, ArrayView<char*> p)
 }
 
 template<slab::thread_model Model>
-[[fm_noinline]] void test_merge_of_several_slabs()
+[[fm_noinline]] void test_buffers_of_several_slabs_reused()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -728,8 +728,8 @@ void run_slab_allocator_buffer_tests()
     test_deallocation_at_boundary_inside_unit<single_threaded>();
     test_deallocation_at_boundary_inside_unit<multi_threaded>();
     test_aligned_pools_after_16_aligned_slab();
-    test_merge_of_several_slabs<single_threaded>();
-    test_merge_of_several_slabs<multi_threaded>();
+    test_buffers_of_several_slabs_reused<single_threaded>();
+    test_buffers_of_several_slabs_reused<multi_threaded>();
     test_deallocation_far_below_lowest_nonfull_slab<single_threaded>();
     test_deallocation_far_below_lowest_nonfull_slab<multi_threaded>();
     test_slabs_of_one_word_and_of_4096_buffers<single_threaded>();

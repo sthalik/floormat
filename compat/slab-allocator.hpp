@@ -260,30 +260,30 @@ template<thread_model ThreadModel> struct pool;
 
 // After this many consecutive frees outside the cached slab, deallocate() stops caching the slab it frees into,
 // because the check for that slab mispredicts when frees come in random order.
-constexpr inline u32 max_frees_outside_cached_slab = 4;
+constexpr inline u32 max_consecutive_slab_misses = 4;
 // After that, it caches one again when its pool's count of deallocations is a multiple of this.
 constexpr inline u32 num_deallocations_between_caching_retries = 256;
 
-struct alignas(64) array_deallocator
+struct alignas(64) small_array_cache
 {
-    // Entries of memory_resource::_cached_arrays per array_deallocator. A power of two, so that
+    // Entries of memory_resource::_cached_arrays per small_array_cache. A power of two, so that
     // next_freed_array_index alone shows whether no array or max_cached_buffers arrays are cached.
     static constexpr u32 num_cached_buffer_entries = 64, max_cached_buffers = num_cached_buffer_entries - 1;
     // The most buffers one refill_cached_buffers() call takes from a slab, the one it returns included.
     static constexpr u32 max_buffers_per_refill = 32;
 
     // Called when no buffer is cached. Until the pool exists, it creates the pool.
-    char* (*allocate_array_buffer)(array_deallocator&, usize bytes) noexcept = nullptr;
+    char* (*allocate_array_buffer)(small_array_cache&, usize bytes) noexcept = nullptr;
     // Called when max_cached_buffers buffers are cached.
-    void (*deallocate_array_buffer)(array_deallocator&, void* p) noexcept = nullptr;
+    void (*deallocate_array_buffer)(small_array_cache&, void* p) noexcept = nullptr;
     union
     {
         // The memory_resource. Active until the pool exists.
         void* resource = nullptr;
         detail::pool<thread_model::single_threaded>* pool;
     };
-    // The slab the last free through one of the pool's deallocators went to. Its bytes are 0 before the first free
-    // and after that slab went back to the arena.
+    // The slab the last free through one of the pool's caches went to. Its bytes are 0 before the first free and
+    // after that slab went back to the arena.
     char* first_buffer_address_of_last_deallocation = nullptr;
     void* free_bitmap_of_last_deallocation = nullptr;
     u32 slab_of_last_deallocation = (u32)-1;
@@ -295,10 +295,10 @@ struct alignas(64) array_deallocator
     // num_cached_buffer_entries.
     u32 next_freed_array_index = 0;
 };
-// Finding the array_deallocator for a byte count takes more instructions unless this is a power of two up to 128.
-static_assert(sizeof(array_deallocator) == 64);
-static_assert(std::has_single_bit(array_deallocator::num_cached_buffer_entries) &&
-              array_deallocator::max_buffers_per_refill <= array_deallocator::num_cached_buffer_entries);
+// Finding the small_array_cache for a byte count takes more instructions unless this is a power of two up to 128.
+static_assert(sizeof(small_array_cache) == 64);
+static_assert(std::has_single_bit(small_array_cache::num_cached_buffer_entries) &&
+              small_array_cache::max_buffers_per_refill <= small_array_cache::num_cached_buffer_entries);
 
 // Pools of arrays above max_bytes_per_cached_array cache none.
 constexpr inline u32 max_cached_array_bytes_per_pool = 16 << 10, max_bytes_per_cached_array = 8 << 10;
@@ -338,16 +338,16 @@ struct pool_state<thread_model::single_threaded>
     u32 slab_of_last_deallocation = (u32)-1;
     u32 slab_bytes_of_last_deallocation = 0;
     char* first_buffer_address_of_last_deallocation = nullptr;
-    // The resource's deallocators freeing into this pool, which give_back_slab() clears of a given-back slab.
-    array_deallocator* array_deallocators = nullptr;
-    u32 num_array_deallocators = 0;
+    // The resource's caches freeing into this pool, which give_back_slab() clears of a given-back slab.
+    small_array_cache* small_array_caches = nullptr;
+    u32 num_small_array_caches = 0;
     // Buffers ever freed. Without slabs, 0.
     u32 num_deallocations = 0;
-    // num_deallocations right after the last free outside the cached slab. A higher num_deallocations means a
-    // later free in that slab, unless caching has stopped.
-    u32 num_deallocations_after_last_free_outside_cached_slab = 0;
-    // Consecutive frees, up to max_frees_outside_cached_slab. At that many, deallocate() has stopped caching.
-    u8 num_frees_outside_cached_slab = 0;
+    // num_deallocations right after the last miss, a free outside the cached slab. A higher num_deallocations
+    // means a later free in that slab, unless caching has stopped.
+    u32 num_deallocations_at_last_slab_miss = 0;
+    // Consecutive misses, up to max_consecutive_slab_misses. At that many, deallocate() has stopped caching.
+    u8 num_consecutive_slab_misses = 0;
     // Bit k of level 0 is set when slab k emptied after the pool last gave back its empty slabs.
     // The slab may have lost a buffer since.
     u64* emptied_slab_bitmap[pool_constants::max_given_back_slab_bitmap_levels] = {};
@@ -378,7 +378,7 @@ template<thread_model ThreadModel> constexpr u32 num_allocated_buffers(const poo
 // Returns true when deallocate() has to cache the slab of a buffer outside the cached one.
 constexpr bool is_slab_caching_active(const pool_state<thread_model::single_threaded>& s)
 {
-    return s.num_frees_outside_cached_slab != max_frees_outside_cached_slab ||
+    return s.num_consecutive_slab_misses != max_consecutive_slab_misses ||
            s.num_deallocations % num_deallocations_between_caching_retries == 0;
 }
 
@@ -526,10 +526,10 @@ void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool)
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
 
-// Frees the arrays cached by the pool and its array deallocators into their slabs.
-void free_buffers_of_array_deallocators(pool<thread_model::single_threaded>& pool) noexcept;
+// Frees the arrays cached by the pool and its small array caches into their slabs.
+void free_cached_arrays(pool<thread_model::single_threaded>& pool) noexcept;
 
-// Frees the arrays cached by the pool and its array deallocators, and creates a slab when there were none.
+// Frees the arrays cached by the pool and its small array caches, and creates a slab when there were none.
 // No slab of the pool may have a free buffer.
 template<u32 NumWords>
 void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s);
@@ -563,7 +563,7 @@ template<thread_model ThreadModel> void destroy_pool(pool<ThreadModel>* pool) no
 [[nodiscard]] void* allocate_large_buffer(usize bytes, usize alignment) noexcept;
 void deallocate_large_buffer(void* p, usize bytes) noexcept;
 #ifndef FM_NO_DEBUG3
-struct allocated_buffer
+struct allocation_record
 {
     // The buffer's pool, or its memory_resource when it has none.
     void* owner;
@@ -572,10 +572,10 @@ struct allocated_buffer
 };
 
 // Aborts when a buffer is already allocated at p.
-void add_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept;
+void add_allocation_record(const void* p, const allocation_record& record) noexcept;
 // Both abort unless this very buffer is allocated at p.
-void remove_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept;
-void check_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept;
+void remove_allocation_record(const void* p, const allocation_record& record) noexcept;
+void check_allocation_record(const void* p, const allocation_record& record) noexcept;
 #endif
 
 #ifndef FM_NO_DEBUG3
@@ -596,7 +596,7 @@ public:
 #endif
 struct no_thread_collision_check {};
 struct no_guard_page_memory_resource {};
-struct no_array_deallocators {};
+struct no_small_array_caches {};
 struct no_cached_arrays {};
 
 constexpr inline u32 max_pool_per_type_indexes = 1 << 16;
@@ -621,7 +621,7 @@ class memory_resource final
     static constexpr bool is_multi_threaded = Tunables.thread_model == thread_model::multi_threaded;
     static constexpr bool has_slabs = Tunables.buffer_source == buffer_source::slabs;
     static constexpr bool has_thread_cache = is_multi_threaded && has_slabs;
-    static constexpr bool has_array_deallocators =
+    static constexpr bool has_array_caches =
         !is_multi_threaded && has_slabs && Tunables.is_slab_of_last_deallocation_cached;
     template<typename T> static constexpr bool has_own_pool = Tunables.has_pool_per_type && !std::is_void_v<T>;
     using pool_type = detail::pool<Tunables.thread_model>;
@@ -668,19 +668,17 @@ class memory_resource final
     [[fm_always_inline]] static void deallocate_buffer_with_thread_cache(pool_type& pool, void* p) noexcept;
     // With thread-owned slabs, the calling thread's empty slabs of pool then go to the pool.
     [[fm_always_inline]] static void free_cached_buffers_of_calling_thread(pool_type& pool) noexcept;
-    // Returns a buffer cached in d or one from its pool.
-    [[fm_always_inline]] char* allocate_buffer_with_array_deallocator(detail::array_deallocator& d,
-                                                                      usize bytes) noexcept;
-    // Stored in array_deallocator::allocate_array_buffer until d's pool exists.
-    static char* create_pool_and_allocate_array_buffer(detail::array_deallocator& d, usize bytes) noexcept;
-    // Caches p in d, or frees it into its slab.
-    [[fm_always_inline]] void deallocate_buffer_with_array_deallocator(detail::array_deallocator& d,
-                                                                       void* p) noexcept;
+    // Returns a cached buffer or one from the cache's pool.
+    [[fm_always_inline]] char* allocate_small_array(detail::small_array_cache& cache, usize bytes) noexcept;
+    // Stored in small_array_cache::allocate_array_buffer until the cache's pool exists.
+    static char* create_pool_and_allocate_array_buffer(detail::small_array_cache& cache, usize bytes) noexcept;
+    // Caches p, or frees it into its slab.
+    [[fm_always_inline]] void deallocate_small_array(detail::small_array_cache& cache, void* p) noexcept;
     // Under single_threaded and only in Debug, asserts while the result lives that no other thread is inside
     // a call of the resource.
     auto check_thread_collision() noexcept;
 #ifndef FM_NO_DEBUG3
-    detail::allocated_buffer allocated_buffer_with(pool_type* pool, usize bytes, usize alignment) noexcept;
+    detail::allocation_record make_allocation_record(pool_type* pool, usize bytes, usize alignment) noexcept;
     template<usize Align> pool_type* find_array_pool(usize bytes) const noexcept;
 #endif
     // Only Debug records the allocated buffers. The last three abort unless the buffer at p is allocated and
@@ -709,13 +707,13 @@ class memory_resource final
     void* _array_size_class_pools[num_pool_pointer_copies + 1] = {};
     // Entry (bytes + 15) / 16 frees arrays of those bytes and caches some for allocate_array(). Its slab of last
     // deallocation lets the free find the free bitmap without loading the pool pointer first.
-    [[fm_no_unique_address]] std::conditional_t<has_array_deallocators,
-                                            detail::array_deallocator[num_pool_pointer_copies + 1],
-                                            detail::no_array_deallocators> _array_deallocators;
-    // Holds the cached_buffers of every entry of _array_deallocators, one after another.
+    [[fm_no_unique_address]] std::conditional_t<has_array_caches,
+                                            detail::small_array_cache[num_pool_pointer_copies + 1],
+                                            detail::no_small_array_caches> _small_array_caches;
+    // Holds the cached_buffers of every entry of _small_array_caches, one after another.
     [[fm_no_unique_address]] std::conditional_t<
-        has_array_deallocators,
-        void*[(num_pool_pointer_copies + 1) * detail::array_deallocator::num_cached_buffer_entries],
+        has_array_caches,
+        void*[(num_pool_pointer_copies + 1) * detail::small_array_cache::num_cached_buffer_entries],
         detail::no_cached_arrays> _cached_arrays = {};
     u32 _is_pool_creation_in_progress = 0;
     virtual_memory _pool_pointer_memory;

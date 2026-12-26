@@ -177,7 +177,7 @@ template<slab::thread_model Model>
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() <= 1);
 }
 
-[[fm_noinline]] void test_merge_over_summary_words()
+[[fm_noinline]] void test_shuffled_frees_in_4096_buffer_slabs()
 {
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     R r;
@@ -217,7 +217,7 @@ template<slab::thread_model Model>
     fm_assert(a.num_allocated_buffers() == 0 && a.num_committed_slabs() == 1);
 }
 
-bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
+bool is_buffer_freed_and_reused(u32 i, u32 num_buffers_per_slab)
 {
     const u32 slab = i / num_buffers_per_slab;
     if (slab == 3 || slab == 7 || slab == 8 || slab == 12)
@@ -226,7 +226,7 @@ bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
         return (slab == 0 || slab == 5 || slab == 10 || slab == 16) && i % num_buffers_per_slab == 4;
 }
 
-[[fm_noinline]] void test_merge_over_shared_words()
+[[fm_noinline]] void test_only_freed_buffers_poisoned_and_reused()
 {
     using T = u32_array<1793>;
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
@@ -248,7 +248,7 @@ bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
     u32 freed[n], order[n];
     u32 num_freed = 0;
     for (u32 i = 0; i < n; i++)
-        if (is_freed_by_merge_test(i, num_buffers_per_slab))
+        if (is_buffer_freed_and_reused(i, num_buffers_per_slab))
             freed[num_freed++] = i;
     fm_assert(num_freed == 36);
     std::copy_n(freed, num_freed, order);
@@ -259,7 +259,7 @@ bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
     for (u32 slab : {0u, 3u, 5u, 10u, 16u})
         for (u32 i = slab * num_buffers_per_slab; i < (slab + 1) * num_buffers_per_slab; i++)
         {
-            fm_assert(is_poisoned(p[i] + 16) == is_freed_by_merge_test(i, num_buffers_per_slab));
+            fm_assert(is_poisoned(p[i] + 16) == is_buffer_freed_and_reused(i, num_buffers_per_slab));
             fm_assert(is_poisoned(p[i] + sizeof(T)) && is_poisoned(p[i] + buffer_bytes - 1));
         }
 #endif
@@ -277,7 +277,7 @@ bool is_freed_by_merge_test(u32 i, u32 num_buffers_per_slab)
     fm_assert(a.num_committed_slabs() == num_slabs);
     for (u32 i = 0; i < n; i++)
     {
-        fm_assert(has_pattern(p[i], sizeof(T), is_freed_by_merge_test(i, num_buffers_per_slab) ? n + i : i));
+        fm_assert(has_pattern(p[i], sizeof(T), is_buffer_freed_and_reused(i, num_buffers_per_slab) ? n + i : i));
         a.deallocate(p[i]);
     }
     fm_assert(a.num_allocated_buffers() == 0);
@@ -680,8 +680,8 @@ constexpr u32 has_remote_deallocations_bit = slab::detail::has_remote_deallocati
     s.num_allocated_buffers--;
 #ifndef FM_NO_DEBUG3
     auto* const pool = slab::detail::current_thread_cache.bins[s.thread_cache_key]->pool;
-    slab::detail::remove_allocated_buffer(buffers[remotely_freed_index],
-                                          {.owner = pool, .bytes = 0, .alignment_shift = 0});
+    slab::detail::remove_allocation_record(buffers[remotely_freed_index],
+                                           {.owner = pool, .bytes = 0, .alignment_shift = 0});
 #endif
 
     r.deallocate<64, 8>(buffers[freed_index]);
@@ -1157,7 +1157,7 @@ template<u32... Sizes>
 }
 
 template<slab::thread_model Model>
-[[fm_noinline]] void test_slab_given_back_in_merge()
+[[fm_noinline]] void test_slabs_emptied_by_another_thread_given_back()
 {
     using R = slab::memory_resource<void, without_guard_pages(Model)>;
     R r;
@@ -2567,8 +2567,8 @@ void Test::test_slab_allocator_threads()
     test_repeated_deallocation();
     test_batches_after_deallocation<single_threaded>();
     test_batches_after_deallocation<multi_threaded>();
-    test_merge_over_summary_words();
-    test_merge_over_shared_words();
+    test_shuffled_frees_in_4096_buffer_slabs();
+    test_only_freed_buffers_poisoned_and_reused();
     test_lock_free_poisoning<without_guard_pages(multi_threaded)>();
     test_live_bytes_with_deallocating_threads<without_guard_pages(multi_threaded)>();
     test_one_allocating_thread<without_guard_pages(multi_threaded)>();
@@ -2610,7 +2610,7 @@ void Test::test_slab_allocator_threads()
     test_random_replacement_in_large_pool<64>();
     test_random_replacement_in_large_pool<1024>();
     test_guard_pages_with_deallocating_threads();
-    test_slab_given_back_in_merge<multi_threaded>();
+    test_slabs_emptied_by_another_thread_given_back<multi_threaded>();
     test_emptied_slab_bytes_with_deallocating_threads<false>();
     test_emptied_slab_bytes_with_deallocating_threads<true>();
     test_array_extent_sizes<single_threaded, 16>();
