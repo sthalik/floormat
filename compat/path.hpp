@@ -64,6 +64,9 @@ Optional<String> currentDirectory();
 Optional<String> homeDirectory();
 Optional<String> configurationDirectory(StringView name);
 Optional<String> temporaryDirectory();
+// Creates an empty file in temporaryDirectory(). The guard deletes it and must not outlive the name.
+// When it fails, it prints an error and returns an empty name.
+Pair<String, ScopeGuard> createTemporaryFile(StringView prefix, StringView suffix);
 
 Optional<Array<String>> list(StringView path, ListFlags flags = {});
 Optional<size_t> size(StringView filename);

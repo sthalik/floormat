@@ -28,6 +28,7 @@
 
 #include "path.hpp"
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio> /* std::fopen(), FILE, std::remove(), std::rename() */
 
@@ -46,7 +47,7 @@
 
 /* Unix, Emscripten file & directory access */
 #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
-#include <cstdlib> /* std::getenv() */
+#include <cstdlib> /* std::getenv(), mkstemps() */
 #include <cstring>
 #include <sys/stat.h>
 #include <dirent.h>
@@ -994,6 +995,60 @@ Containers::Optional<Containers::String> temporaryDirectory() {
     #else
     Error{} << "Path::temporaryDirectory(): not implemented on this platform";
     return {};
+    #endif
+}
+
+Containers::Pair<Containers::String, Containers::ScopeGuard> createTemporaryFile(const Containers::StringView prefix, const Containers::StringView suffix) {
+    const Containers::Optional<Containers::String> directory = temporaryDirectory();
+    if(!directory)
+        return {Containers::String{}, Containers::ScopeGuard{NoCreate}};
+
+    /* The guard points to the characters, which would move together with a
+       String that isn't allocated */
+    const auto withGuard = [](Containers::String&& path) {
+        Containers::ScopeGuard guard{path.data(), [](char* p) { Path::remove(p); }};
+        return Containers::Pair<Containers::String, Containers::ScopeGuard>{Utility::move(path), Utility::move(guard)};
+    };
+
+    #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
+    Containers::String path{AllocatedInit, Containers::StringView{join(*directory, ""_s.join({prefix, "-XXXXXX"_s, suffix}))}};
+    const int fd = mkstemps(path.data(), int(suffix.size()));
+    if(fd != -1) {
+        close(fd);
+        return withGuard(Utility::move(path));
+    }
+    const int error = errno;
+    Error err;
+    err << "Path::createTemporaryFile(): can't create" << path << Debug::nospace << ":";
+    Utility::Implementation::printErrnoErrorString(err, error);
+    return {Containers::String{}, Containers::ScopeGuard{NoCreate}};
+
+    #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
+    /* Not GetTempFileNameW(), which uses only three characters of the prefix
+       and always appends .TMP */
+    static std::atomic<unsigned> counter{0};
+    ScratchBuffer<wchar_t> buffer;
+    for(;;) {
+        char id[32];
+        std::snprintf(id, sizeof(id), "-%lu-%u", GetCurrentProcessId(), counter++);
+        Containers::String path{AllocatedInit, Containers::StringView{join(*directory, ""_s.join({prefix, id, suffix}))}};
+        const HANDLE file = CreateFileW(utf8_to_utf16(buffer, path), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if(file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+            return withGuard(Utility::move(path));
+        }
+        /* An earlier process with the same ID may have left the file behind */
+        const DWORD error = GetLastError();
+        if(error != ERROR_FILE_EXISTS) {
+            Error err;
+            err << "Path::createTemporaryFile(): can't create" << path << Debug::nospace << ":";
+            Utility::Implementation::printWindowsErrorString(err, error);
+            return {Containers::String{}, Containers::ScopeGuard{NoCreate}};
+        }
+    }
+
+    #else
+    #error
     #endif
 }
 

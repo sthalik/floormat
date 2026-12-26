@@ -11,8 +11,10 @@
 #include <cr/Array.h>
 #include <cr/Optional.h>
 #include <cr/Pair.h>
+#include <cr/ScopeGuard.h>
 #include <cr/String.h>
 #include <cr/StringIterable.h>
+#include <cr/StructuredBindings.h>
 #include <mg/Functions.h>
 #ifdef _WIN32
 #include "compat/utf8-to-utf16.hpp"
@@ -666,6 +668,49 @@ void test_system_directories()
     fm_assert(Path::isDirectory(*temporary));
 }
 
+void test_create_temporary_file()
+{
+    const auto dir = Path::temporaryDirectory();
+    fm_assert(dir);
+    String names[2];
+    {
+        const auto [filename1, _] = Path::createTemporaryFile("test-path hýždě"_s, ".dat"_s);
+        const auto [filename2, _] = Path::createTemporaryFile("test-path hýždě"_s, ".dat"_s);
+        fm_assert(filename1 != filename2);
+        names[0] = filename1;
+        names[1] = filename2;
+        for (const String& name : names)
+        {
+            check_file(name, ""_s);
+            fm_assert_equal(StringView{*dir}, Path::path(name));
+            fm_assert(Path::filename(name).hasPrefix("test-path hýždě-"_s));
+            fm_assert(name.hasSuffix(".dat"_s));
+        }
+        fm_assert(Path::write(filename1, "a"_s));
+        check_file(filename1, "a"_s);
+        check_file(filename2, ""_s);
+    }
+    for (const String& name : names)
+        fm_assert(!Path::exists(name));
+
+    // Moving a String this short moves its characters too, unless it's allocated.
+    String name;
+    {
+        auto file = Path::createTemporaryFile("a"_s, {});
+        const auto [filename, _] = move(file);
+        name = filename;
+        fm_assert(Path::exists(name));
+    }
+    fm_assert(!Path::exists(name));
+
+    const auto create_file = [] {
+        const auto [filename, _] = Path::createTemporaryFile("nonexistent/a"_s, {});
+        return bool(filename);
+    };
+    check_fails(create_file,
+                error_for("Path::createTemporaryFile(): can't create "_s, *dir, "/nonexistent/a-"_s));
+}
+
 void test_list()
 {
     using enum Path::ListFlag;
@@ -1083,6 +1128,7 @@ void test_path()
     test_current_directory();
     test_library_location();
     test_system_directories();
+    test_create_temporary_file();
     test_list();
 #ifndef _WIN32
     test_symlinks();
