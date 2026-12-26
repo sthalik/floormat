@@ -430,6 +430,72 @@ template<u32 Size>
     fm_assert(s.num_cached_arrays == 1);
 }
 
+// In an arena past 512 MiB, a free that finds the pool's array cache full also frees the older half of the cache,
+// unless the oldest cached array is near.
+template<u32 BufferBytes>
+[[fm_noinline]] void test_first_cached_arrays_freed_together()
+{
+    constexpr slab::tunables tunables{.bytes_until_superpages = slab::tunables::no_superpages,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<void, tunables>;
+    constexpr auto P = R::template pool_constants<BufferBytes, 16>;
+    constexpr u32 max_cached = BufferBytes <= 512 ? slab::detail::small_array_cache::max_cached_buffers
+                                                  : slab::detail::num_cacheable_arrays(BufferBytes),
+                  num_freed_together = max_cached / 2 + 1, num_freed = max_cached + 1 + num_freed_together,
+                  num_arrays = num_buffers_in_slabs(P, 2);
+    static_assert(num_freed < P.num_buffers_in_first_slab);
+    R r;
+    constexpr u32 large_array_bytes = 32 << 20;
+    void* large_arrays[(512 << 20) / large_array_bytes + 1];
+
+    volatile usize hidden_bytes = BufferBytes;
+    const usize bytes = hidden_bytes;
+    Array<char*> p{NoInit, num_arrays};
+    for (u32 i = 0; i < num_arrays; i++)
+    {
+        if (i == P.num_buffers_in_first_slab)
+            for (void*& x : large_arrays)
+                x = r.template allocate_array<16>(large_array_bytes);
+        p[i] = static_cast<char*>(r.template allocate_array<16>(bytes));
+        write_pattern(p[i], BufferBytes, i);
+    }
+    fm_assert(slab::detail::has_pagemap_exceeding_l2_cache(r.arena()) && p[num_arrays - 1] - p[0] > 512 << 20);
+    // Empties the cache, which can hold buffers taken from the slab and never allocated.
+    r.release_unused_memory();
+    const auto& s = *r.template pool_state<BufferBytes, 16>();
+    fm_assert(num_allocated_buffers(s) == num_arrays && s.num_slabs_created == 2);
+
+    u32 freed[num_freed], num_cached = 0;
+    for (u32 i = 0; i < num_freed; i++)
+    {
+        // Two frees find the cache full, one near the oldest cached array and one in the other slab.
+        const u32 k = freed[i] = i <= max_cached ? i : num_arrays - 1 - i;
+        fm_assert(has_pattern(p[k], BufferBytes, k));
+        r.template deallocate_array<16>(p[k], bytes);
+        if (num_cached < max_cached)
+            num_cached++;
+        else if (i > max_cached)
+            num_cached -= max_cached / 2;
+        fm_assert(num_allocated_buffers(s) == num_arrays - 1 - i + num_cached);
+    }
+    for (u32 i = num_freed; i-- > 0; )
+    {
+        char* const q = static_cast<char*>(r.template allocate_array<16>(bytes));
+        fm_assert(num_freed - i >= num_freed_together || q == p[freed[i]]);
+        write_pattern(q, BufferBytes, num_arrays + i);
+        p[freed[i]] = q;
+    }
+    // Arrays sharing a buffer would have overwritten each other's pattern.
+    for (u32 i = 0; i < num_freed; i++)
+        fm_assert(has_pattern(p[freed[i]], BufferBytes, num_arrays + i));
+    fm_assert(s.num_slabs_created == 2);
+    for (char* x : p)
+        r.template deallocate_array<16>(x, bytes);
+    for (void* x : large_arrays)
+        r.template deallocate_array<16>(x, large_array_bytes);
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
 [[fm_noinline]] void test_object_reusing_cached_array_before_creating_slab()
 {
     using R = slab::memory_resource<void, with_8_kib_slabs>;
@@ -1460,6 +1526,11 @@ void run_slab_allocator_extent_tests()
     test_arrays_cached_for_other_size_reused_before_creating_slab();
     test_full_reservation_reusing_slabs_of_cached_arrays();
     test_freed_arrays_above_512_bytes_reused_last_freed_first();
+    if constexpr (sizeof(void*) == 8)
+    {
+        test_first_cached_arrays_freed_together<48>();
+        test_first_cached_arrays_freed_together<2560>();
+    }
     test_object_reusing_cached_array_before_creating_slab();
     test_slabs_of_cached_arrays_given_back();
     test_shorter_array_from_cache_poisoned_past_its_end();

@@ -262,6 +262,9 @@ template<u32 NumWords, bool IsSlabOfLastDeallocationCached, bool IsEmptySlabGive
 [[fm_noinline]] void deallocate_buffer_in_pool(pool<thread_model::single_threaded>& pool, void* p) noexcept
 {
     const pool_constants& P = pool.P;
+    if constexpr (IsSlabOfLastDeallocationCached)
+        if (has_pagemap_exceeding_l2_cache(*pool.s.arena) && pool.s.num_cached_arrays > 1) [[unlikely]]
+            prefetch_and_free_first_cached_arrays<NumWords>(P, pool.s, p);
     deallocate_buffer<NumWords>(P, pool.s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes,
                                 P.num_buffers_per_slab, IsSlabOfLastDeallocationCached, IsEmptySlabGivenBack);
 }
@@ -474,6 +477,8 @@ template<u32 NumWords, bool IsEmptySlabGivenBack>
 {
     const pool_constants& P = pool.P;
     pool_state<thread_model::single_threaded>& s = pool.s;
+    if (has_pagemap_exceeding_l2_cache(*s.arena)) [[unlikely]]
+        prefetch_and_free_first_cached_arrays<NumWords>(P, s, p);
     // The small array caches copy the cached slab, so this free has to cache its own.
     s.num_consecutive_slab_misses = 0;
     deallocate_buffer<NumWords>(P, s, p, P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes,

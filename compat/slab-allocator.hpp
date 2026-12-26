@@ -529,6 +529,19 @@ u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threa
 // Frees the arrays cached by the pool and its small array caches into their slabs.
 void free_cached_arrays(pool<thread_model::single_threaded>& pool) noexcept;
 
+// Returns true when the pagemap entries below a.bump_offset may exceed the CPU's L2 cache.
+constexpr bool has_pagemap_exceeding_l2_cache(const arena& a)
+{
+    constexpr u32 max_entries_in_l2_cache = (512 << 10) / sizeof(u32);
+    return a.bump_offset / (arena::bytes_per_pagemap_entry / 16) > max_entries_in_l2_cache;
+}
+
+// When an array cache of the pool is full and its oldest array is far from p, frees the older half of it after
+// prefetching what freeing them and p reads and writes. The caller frees p.
+template<u32 NumWords>
+void prefetch_and_free_first_cached_arrays(const pool_constants& P, pool_state<thread_model::single_threaded>& s,
+                                           void* p) noexcept;
+
 // Frees the arrays cached by the pool and its small array caches, and creates a slab when there were none.
 // No slab of the pool may have a free buffer.
 template<u32 NumWords>
