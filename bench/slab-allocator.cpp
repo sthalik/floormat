@@ -7,7 +7,9 @@
 #include "compat/virtual-memory.hpp"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <new>
 #include <random>
 #include <string>
@@ -1371,6 +1373,127 @@ void register_merge_cases(const std::string& name)
 }
 
 #ifdef FM_SLAB_BENCH_LARGE_HEAP
+template<typename Resource, bool HasLargeArrays>
+void Slab_ReplacementInLargeHeap(benchmark::State& state)
+{
+    using clock = std::chrono::steady_clock;
+    const auto ns_since = [](clock::time_point start) {
+        return (double)std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now() - start).count();
+    };
+    constexpr u32 num_sizes = 4096, num_replacements_per_batch = 64;
+    const u64 heap_bytes = (u64)state.range(0) << 30, seed = (u64)state.range(1);
+
+    std::mt19937_64 size_rng{0x9e3779b97f4a7c15 + seed};
+    Array<u32> sizes{ValueInit, num_sizes};
+    u64 total_size = 0;
+    for (u32& size : sizes)
+    {
+        if constexpr (HasLargeArrays)
+            size = random_array_extent_bytes(size_rng, 1 << 20);
+        else
+            size = (u32)(16 * std::exp2(std::uniform_real_distribution<double>{0, 6}(size_rng))) / 8 * 8;
+        total_size += size;
+    }
+    const u32 num_arrays = (u32)(heap_bytes / (total_size / num_sizes));
+
+    Resource r;
+    Array<u64*> arrays = mapped_array<u64*>(num_arrays);
+    Array<u16> size_indices = mapped_array<u16>(num_arrays);
+    u64 random_bits = 0x9e3779b97f4a7c15 * (seed + 1);
+    const auto next_random_bits = [&] [[fm_always_inline]] () {
+        return random_bits = random_bits * 6364136223846793005 + 1442695040888963407;
+    };
+
+    // Every array is written and read in full, as a program would do. Otherwise an allocator without a header
+    // beside each array avoids cache misses that the program's own accesses would cause.
+    const auto allocate_and_write_array = [&] [[fm_always_inline]] (u32 i, u64 size_index) {
+        size_indices[i] = (u16)size_index;
+        const u32 size = sizes[size_index];
+        arrays[i] = static_cast<u64*>(allocate_array(r, size));
+        std::fill_n(arrays[i], size / sizeof(u64), (u64)i);
+    };
+    const auto check_and_free_array = [&] [[fm_always_inline]] (u32 i) {
+        const u32 size = sizes[size_indices[i]];
+        u64 differing_bits = 0;
+        for (u32 k = 0; k < size / sizeof(u64); k++)
+            differing_bits |= arrays[i][k] ^ i;
+        fm_assert(differing_bits == 0);
+        deallocate_array(r, arrays[i], size);
+    };
+
+    const auto fill_start = clock::now();
+    for (u32 i = 0; i < num_arrays; i++)
+        allocate_and_write_array(i, next_random_bits() >> 52);
+    const double fill_ns = ns_since(fill_start);
+
+    const auto replace_arrays = [&] [[fm_always_inline]] (u32 count) {
+        for (u32 k = 0; k < count; k++)
+        {
+            const u64 x = next_random_bits();
+            const u32 i = (u32)((x >> 32) * num_arrays >> 32);
+            check_and_free_array(i);
+            allocate_and_write_array(i, x >> 20 & (num_sizes - 1));
+        }
+    };
+    replace_arrays(num_arrays);
+
+    for (auto _ : state)
+        replace_arrays(num_replacements_per_batch);
+
+    double max_batch_ns = 0;
+    for (benchmark::IterationCount i = 0; i < state.max_iterations; i++)
+    {
+        const auto start = clock::now();
+        replace_arrays(num_replacements_per_batch);
+        max_batch_ns = std::max(max_batch_ns, ns_since(start));
+    }
+
+#ifdef __linux__
+    unsigned long resident_pages = 0;
+    std::FILE* const f = std::fopen("/proc/self/statm", "r");
+    fm_assert(f);
+    fm_assert(std::fscanf(f, "%*u %lu", &resident_pages) == 1);
+    std::fclose(f);
+    const double table_bytes = (double)num_arrays * (sizeof(void*) + sizeof(u16));
+    const double resident_bytes = (double)resident_pages * (double)virtual_memory::page_size();
+    state.counters["resident_gib"] = (resident_bytes - table_bytes) / (1 << 30);
+#endif
+    u64 live_bytes = 0;
+    for (u32 i = 0; i < num_arrays; i++)
+        live_bytes += sizes[size_indices[i]];
+    double used_reservation_bytes = 0;
+    if constexpr (has_arena<Resource>)
+        used_reservation_bytes = (double)r.arena().bump_offset * 16;
+
+    const auto free_start = clock::now();
+    for (u32 i = 0; i < num_arrays; i++)
+        check_and_free_array(i);
+    const double free_ns = ns_since(free_start);
+
+    state.counters["num_arrays"] = num_arrays;
+    state.counters["fill_ns_per_array"] = fill_ns / num_arrays;
+    state.counters["free_ns_per_array"] = free_ns / num_arrays;
+    state.counters["max_batch_us"] = max_batch_ns / 1000;
+    state.counters["live_gib_at_end"] = (double)live_bytes / (1 << 30);
+    state.counters["used_reservation_gib"] = used_reservation_bytes / (1 << 30);
+    state.SetItemsProcessed(state.iterations() * num_replacements_per_batch);
+}
+
+template<typename Resource>
+void register_replacement_in_large_heap_cases(const std::string& name)
+{
+    std::vector<i64> live_gib = {1, 4, 8};
+    if (const char* const s = std::getenv("FLOORMAT_LARGE_HEAP_RUN_16_AND_32_GIB"); s && *s)
+        live_gib.insert(live_gib.end(), {16, 32});
+    const auto add_args = [&](benchmark::Benchmark* b, u32 num_batches) {
+        b->ArgNames({"live_gib", "seed"})->ArgsProduct({live_gib, {1, 2, 3, 4}})->Iterations(num_batches);
+    };
+    add_args(benchmark::RegisterBenchmark("Slab_ReplacementInLargeHeap/" + name + "/arrays:small",
+                                          &Slab_ReplacementInLargeHeap<Resource, false>), 1 << 16);
+    add_args(benchmark::RegisterBenchmark("Slab_ReplacementInLargeHeap/" + name + "/arrays:large",
+                                          &Slab_ReplacementInLargeHeap<Resource, true>), 1 << 10);
+}
+
 template<typename Resource>
 void register_large_heap_cases(const std::string& name)
 {
@@ -1493,6 +1616,9 @@ void register_large_heap_cases(const std::string& name)
     register_large_heap_cases<new_delete_resource>("new_delete");
     register_large_heap_cases<slab_resource<single_threaded>>("single_threaded");
     register_large_heap_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_replacement_in_large_heap_cases<new_delete_resource>("new_delete");
+    register_replacement_in_large_heap_cases<slab_resource<single_threaded>>("single_threaded");
+    register_replacement_in_large_heap_cases<slab_resource<multi_threaded>>("multi_threaded");
     constexpr u32 large_heap_n = 16777216;
     register_random_read_cases_with_n<new_delete_resource, large_heap_n>("new_delete");
     register_random_read_cases_with_n<slab_resource<single_threaded>, large_heap_n>("single_threaded");
