@@ -385,7 +385,8 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
 }
 
 // Returns the slab holding p, a buffer of the pool.
-[[fm_always_inline]] u32 find_buffer_slab(const pool_state<thread_model::multi_threaded>& s, const void* p)
+template<thread_model ThreadModel>
+[[fm_always_inline]] u32 find_buffer_slab(const pool_state<ThreadModel>& s, const void* p)
 {
     constexpr u32 bytes_per_pagemap_entry = arena::bytes_per_pagemap_entry;
     constexpr u32 extent_start_mask = (1u << arena::num_extent_start_bits) - 1;
@@ -1434,6 +1435,70 @@ void free_cached_arrays(const pool_constants& P, pool_state<thread_model::single
     s.num_cached_arrays = 0;
 }
 
+// Freed one at a time, each array waits for its pagemap entry and then for its slab's free bitmap.
+template<u32 NumWords>
+[[fm_noinline]] void prefetch_and_free_first_cached_arrays(const pool_constants& P,
+                                                           pool_state<thread_model::single_threaded>& s,
+                                                           void* p) noexcept
+{
+    constexpr u32 num_entries = small_array_cache::num_cached_buffer_entries;
+    void** cached_arrays = nullptr;
+    u32* next_freed_array_index = nullptr;
+    u32 num_cached_arrays = 0;
+    for (u32 i = 0; i < s.num_small_array_caches; i++)
+    {
+        small_array_cache& cache = s.small_array_caches[i];
+        if (cache.next_freed_array_index % num_entries == small_array_cache::max_cached_buffers)
+        {
+            cached_arrays = cache.cached_buffers;
+            next_freed_array_index = &cache.next_freed_array_index;
+            num_cached_arrays = small_array_cache::max_cached_buffers;
+            break;
+        }
+    }
+    if (!num_cached_arrays && s.num_cached_arrays == s.max_cached_arrays)
+    {
+        cached_arrays = s.cached_arrays;
+        next_freed_array_index = &s.num_cached_arrays;
+        num_cached_arrays = s.num_cached_arrays;
+    }
+    // The pagemap entries and free bitmaps of slabs this close together mostly stay in the CPU's L2 cache.
+    constexpr iptr max_near_bytes = 32 << 20;
+    const iptr bytes_from_oldest = num_cached_arrays ? (iptr)((uptr)p - (uptr)cached_arrays[0]) : 0;
+    if (bytes_from_oldest > max_near_bytes || bytes_from_oldest < -max_near_bytes)
+    {
+        const u32 num_freed_arrays = num_cached_arrays / 2;
+        *next_freed_array_index -= num_freed_arrays;
+        void* arrays[num_entries / 2 + 1];
+        u32 slabs[num_entries / 2 + 1];
+        fm_debug_assert(num_freed_arrays < std::size(arrays));
+        std::memcpy(arrays, cached_arrays, num_freed_arrays * sizeof *arrays);
+        arrays[num_freed_arrays] = p;
+        std::memmove(cached_arrays, cached_arrays + num_freed_arrays,
+                     (num_cached_arrays - num_freed_arrays) * sizeof *cached_arrays);
+
+        auto* const F = static_cast<slab_free_bitmap<NumWords>*>(s.free_bitmaps);
+        for (u32 j = 0; j <= num_freed_arrays; j++)
+        {
+            slabs[j] = find_buffer_slab(s, arrays[j]);
+            __builtin_prefetch(&F[slabs[j]], 1);
+        }
+        for (u32 j = 0; j <= num_freed_arrays; j++)
+        {
+            auto& f = F[slabs[j]];
+            const usize offset = (usize)((uptr)arrays[j] - (uptr)s.arena_base);
+            const u64 offset_in_slab = (u64)offset - (u64)f.first_buffer_offset * 16;
+            const u32 i = (u32)((offset_in_slab * P.buffer_index_multiplier) >> 32);
+            // A wrong pointer can give any i. Freeing it aborts later.
+            __builtin_prefetch(&f.words[i / 64 % NumWords], 1);
+        }
+        for (u32 j = 0; j < num_freed_arrays; j++)
+            deallocate_buffer_outside_slab_of_last_deallocation<NumWords>(
+                P, s, arrays[j], P.buffer_bytes, P.buffer_index_multiplier, P.slab_bytes, P.num_buffers_per_slab,
+                false, P.is_empty_slab_given_back);
+    }
+}
+
 void free_cached_arrays(pool<thread_model::single_threaded>& pool) noexcept
 {
     if (pool.s.num_small_array_caches || pool.s.num_cached_arrays)
@@ -1802,6 +1867,20 @@ u32 find_or_assign_pool_per_type_index(u32& index, StringView type_name) noexcep
     }
 }
 
+template void prefetch_and_free_first_cached_arrays<1>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
+template void prefetch_and_free_first_cached_arrays<2>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
+template void prefetch_and_free_first_cached_arrays<4>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
+template void prefetch_and_free_first_cached_arrays<8>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
+template void prefetch_and_free_first_cached_arrays<16>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
+template void prefetch_and_free_first_cached_arrays<32>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
+template void prefetch_and_free_first_cached_arrays<64>(const pool_constants&,
+    pool_state<thread_model::single_threaded>&, void*) noexcept;
 template void create_nonfull_slab<1>(const pool_constants&, pool_state<thread_model::single_threaded>&);
 template void create_nonfull_slab<2>(const pool_constants&, pool_state<thread_model::single_threaded>&);
 template void create_nonfull_slab<4>(const pool_constants&, pool_state<thread_model::single_threaded>&);
