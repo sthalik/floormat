@@ -65,4 +65,5 @@ int main()
     run("guard_page_memory_resource_threads", floormat::Test::test_guard_page_memory_resource_threads);
     run("slab_allocator_threads", floormat::Test::test_slab_allocator_threads);
     run("thread_pool", floormat::Test::test_thread_pool);
+    run("executor", floormat::Test::test_executor);
 }

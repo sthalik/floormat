@@ -160,6 +160,7 @@ constexpr test_entry test_list[] = {
 #endif
     FM_TEST(test_event_count),
     FM_TEST(test_thread_pool),
+    FM_TEST(test_executor),
     FM_TEST(test_search_result_threads),
     FM_TEST(test_inplace_function),
     FM_TEST(test_inplace_array),
