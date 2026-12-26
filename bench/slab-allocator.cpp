@@ -177,6 +177,17 @@ constexpr slab::tunables with_free_extent_decommitted_lazily(slab::tunables tuna
     return tunables;
 }
 
+constexpr slab::tunables with_free_superpages_kept_committed(slab::thread_model thread_model)
+{
+    slab::tunables tunables = without_guard_pages(thread_model);
+    tunables.is_free_superpage_kept_committed = true;
+    return tunables;
+}
+
+template<slab::thread_model ThreadModel>
+using slab_resource_with_free_superpages_kept_committed =
+    slab::memory_resource<void, with_free_superpages_kept_committed(ThreadModel)>;
+
 #ifdef _WIN32
 template<typename T>
 double share_on_superpages(const Array<T*>& objects)
@@ -1384,6 +1395,34 @@ void register_merge_cases(const std::string& name)
 }
 
 #ifdef FM_SLAB_BENCH_LARGE_HEAP
+// Two allocators take turns at allocating 256 MiB in arrays and freeing it all. Sharing free 2 MiB pages saves
+// at most what this loses against the case where each allocator keeps its own.
+template<typename Resource>
+void Slab_GrowAndShrinkInTurns(benchmark::State& state)
+{
+    const usize array_bytes = (usize)state.range(0);
+    const u32 num_arrays = (u32)((usize{256} << 20) / array_bytes);
+    Resource resources[2];
+    Array<char*> arrays = mapped_array<char*>(num_arrays);
+    const auto grow_and_shrink = [&](Resource& r) {
+        for (char*& p : arrays)
+        {
+            p = static_cast<char*>(r.template allocate_array<16>(array_bytes));
+            for (usize i = 0; i < array_bytes; i += 4096)
+                p[i] = 0;
+        }
+        benchmark::ClobberMemory();
+        for (char* p : arrays)
+            r.template deallocate_array<16>(p, array_bytes);
+    };
+    for (Resource& r : resources)
+        grow_and_shrink(r);
+    for (auto _ : state)
+        for (Resource& r : resources)
+            grow_and_shrink(r);
+    state.SetBytesProcessed(state.iterations() * (i64{512} << 20));
+}
+
 template<typename Resource, bool HasLargeArrays>
 void Slab_ReplacementInLargeHeap(benchmark::State& state)
 {
@@ -1503,6 +1542,13 @@ void register_replacement_in_large_heap_cases(const std::string& name)
                                           &Slab_ReplacementInLargeHeap<Resource, false>), 1 << 16);
     add_args(benchmark::RegisterBenchmark("Slab_ReplacementInLargeHeap/" + name + "/arrays:large",
                                           &Slab_ReplacementInLargeHeap<Resource, true>), 1 << 10);
+}
+
+template<typename Resource>
+void register_grow_and_shrink_cases(const std::string& name)
+{
+    benchmark::RegisterBenchmark("Slab_GrowAndShrinkInTurns/" + name, &Slab_GrowAndShrinkInTurns<Resource>)
+        ->ArgName("array_bytes")->Arg(64)->Arg(4096)->Arg(256 << 10)->Unit(benchmark::kMillisecond);
 }
 
 template<typename Resource>
@@ -1630,6 +1676,12 @@ void register_large_heap_cases(const std::string& name)
     register_replacement_in_large_heap_cases<new_delete_resource>("new_delete");
     register_replacement_in_large_heap_cases<slab_resource<single_threaded>>("single_threaded");
     register_replacement_in_large_heap_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_grow_and_shrink_cases<new_delete_resource>("new_delete");
+    register_grow_and_shrink_cases<slab_resource<single_threaded>>("single_threaded");
+    register_grow_and_shrink_cases<slab_resource_with_free_superpages_kept_committed<single_threaded>>(
+        "free_superpages_kept_committed");
+    register_grow_and_shrink_cases<slab::memory_resource<void, with_free_extent_decommitted_lazily(
+        without_guard_pages(single_threaded), false)>>("free_extents_decommitted_eagerly");
     constexpr u32 large_heap_n = 16777216;
     register_random_read_cases_with_n<new_delete_resource, large_heap_n>("new_delete");
     register_random_read_cases_with_n<slab_resource<single_threaded>, large_heap_n>("single_threaded");
