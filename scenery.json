@@ -72,8 +72,8 @@
     "type": "generic",
     "atlas-name": "furniture/shelf4",
     "pass-mode": "shoot-through",
-    "bbox-offset": "4 x 0",
-    "bbox-size": "108 x 64"
+    "bbox-offset": "4 x 4",
+    "bbox-size": "110 x 46"
   },
   {
     "name": "shelf6",
