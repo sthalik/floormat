@@ -33,8 +33,11 @@
 #include <cr/Array.h>
 #include <cr/GrowableArray.h>
 #include <cr/Optional.h>
+#include <cr/Pair.h>
+#include <cr/ScopeGuard.h>
 #include <cr/String.h>
 #include <cr/StringView.h>
+#include <cr/StructuredBindings.h>
 #include <benchmark/benchmark.h>
 #ifdef __linux__
 #include <cstdio>
@@ -476,10 +479,9 @@ auto make_world_load_workload(String path)
     };
 }
 
-auto make_world_save_workload(const String& from)
+auto make_world_save_workload(const String& from, String to)
 {
     auto w = world::deserialize(from, loader_policy::warn);
-    String to = "bench/slab-trace-save.dat"_s;
     w.serialize(to);
     return [w = std::move(w), to = std::move(to)]() mutable { w.serialize(to); };
 }
@@ -495,13 +497,11 @@ auto make_world_create_workload()
     return run_workload;
 }
 
-String generated_save_path()
+void make_generated_save(const String& filename)
 {
-    String path = "bench/slab-trace-generated.dat"_s;
     auto w = world();
     make_generated_world(w, 16);
-    w.serialize(path);
-    return path;
+    w.serialize(filename);
 }
 
 Array<String> json_paths_in(StringView dir, StringView excluded_name)
@@ -552,7 +552,9 @@ void Slab_RecordTrace(benchmark::State& state, const char* workload, MakeWorkloa
 {
     if (const trace_recorder r = find_trace_recorder(state, workload); r.start)
     {
-        auto run_workload = make_workload();
+        const auto [filename, _] = Path::createTemporaryFile("slab-trace"_s, ".dat"_s);
+        fm_assert(filename);
+        auto run_workload = make_workload(filename);
         for (auto _ : state)
         {
             r.start(r.path.data());
@@ -577,31 +579,37 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
     if (!dir || !*dir)
         return 0;
 #ifdef __linux__
-    register_record_case("world_load_proto_31", [] {
+    register_record_case("world_load_proto_31", [](const String&) {
         return make_world_load_workload("bench/save/proto-31-quicksave.dat"_s);
     });
-    register_record_case("world_load_proto_32", [] {
+    register_record_case("world_load_proto_32", [](const String&) {
         return make_world_load_workload("bench/save/proto-32-quicksave.dat"_s);
     });
-    register_record_case("world_load_proto_32_copy_4", [] {
+    register_record_case("world_load_proto_32_copy_4", [](const String&) {
         return make_world_load_workload("bench/save/proto-32-quicksave-copy-4.dat"_s);
     });
-    register_record_case("world_load_generated", [] { return make_world_load_workload(generated_save_path()); });
-    register_record_case("world_save_proto_32", [] {
-        return make_world_save_workload("bench/save/proto-32-quicksave.dat"_s);
+    register_record_case("world_load_generated", [](const String& filename) {
+        make_generated_save(filename);
+        return make_world_load_workload(filename);
     });
-    register_record_case("world_save_proto_32_copy_4", [] {
-        return make_world_save_workload("bench/save/proto-32-quicksave-copy-4.dat"_s);
+    register_record_case("world_save_proto_32", [](const String& filename) {
+        return make_world_save_workload("bench/save/proto-32-quicksave.dat"_s, filename);
     });
-    register_record_case("world_save_generated", [] { return make_world_save_workload(generated_save_path()); });
-    register_record_case("world_create_generated", [] { return make_world_create_workload(); });
+    register_record_case("world_save_proto_32_copy_4", [](const String& filename) {
+        return make_world_save_workload("bench/save/proto-32-quicksave-copy-4.dat"_s, filename);
+    });
+    register_record_case("world_save_generated", [](const String& filename) {
+        make_generated_save(filename);
+        return make_world_save_workload(filename, filename);
+    });
+    register_record_case("world_create_generated", [](const String&) { return make_world_create_workload(); });
     if constexpr (decltype(json_memory_resource)::tunables.buffer_source == slab::buffer_source::slabs)
         benchmark::RegisterBenchmark("Slab_RecordTrace/json_atlas_defs", [](benchmark::State& state) {
             state.SkipWithError("needs a build that defines fm_ALLOC_TRACE_SHIM=1, since the shim doesn't see "
                                 "the slab buffers that nlohmann_json gets from json_memory_resource");
         })->Iterations(1);
     else
-        register_record_case("json_atlas_defs", [] { return make_json_atlas_defs_workload(); });
+        register_record_case("json_atlas_defs", [](const String&) { return make_json_atlas_defs_workload(); });
 #endif
     using enum slab::thread_model;
     // Static, since the registered cases keep views of these names.
