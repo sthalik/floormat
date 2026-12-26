@@ -2,6 +2,7 @@
 #include "alloc-trace-replay.hpp"
 #include "compat/slab-allocator.inl"
 #include "compat/assert.hpp"
+#include "compat/atomic.hpp"
 #include "compat/path.hpp"
 #include "compat/borrowed-ptr.inl"
 #include "compat/format.inl"
@@ -24,10 +25,13 @@
 #include "serialize/anim.hpp"
 #include "serialize/json-wrapper.hpp"
 #include <algorithm>
+#include <barrier>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <new>
 #include <string>
+#include <thread>
 #include <utility>
 #include <cr/Algorithms.h>
 #include <cr/Array.h>
@@ -80,6 +84,19 @@ Optional<replay_trace> read_replay_trace(StringView workload)
     Array<trace_record> records{NoInit, data->size() / sizeof(trace_record)};
     Utility::copy(*data, arrayCast<char>(records));
     return convert_trace(records);
+}
+
+Optional<replay_trace> read_replayable_trace(benchmark::State& state, StringView workload)
+{
+    Optional<replay_trace> t = read_replay_trace(workload);
+    if (!t)
+        state.SkipWithError("no trace in FLOORMAT_ALLOC_TRACE_DIR");
+    else if (!t->is_replayable)
+    {
+        state.SkipWithError("the trace has a record of a kind, size or alignment that the replayers don't support");
+        t = NullOpt;
+    }
+    return t;
 }
 
 struct system_replayer
@@ -227,38 +244,125 @@ void write_every_64_bytes(void* p, usize from, usize to)
         static_cast<volatile char*>(p)[i] = 1;
 }
 
-template<typename Replayer, bool IsBufferWrittenEvery64Bytes>
-void replay_events(Replayer& h, ArrayView<const replay_event> events, void** slots)
+struct unshared_slots
+{
+    void* take_buffer(u32 slot);
+    void put_buffer(u32 slot, void* p);
+
+    void** slots;
+};
+
+void* unshared_slots::take_buffer(u32 slot) { return slots[slot]; }
+void unshared_slots::put_buffer(u32 slot, void* p) { slots[slot] = p; }
+
+struct wait_stats { u64 num_waits, num_ns_waited; };
+
+struct shared_slots
+{
+    // Waits until another thread has put the buffer there.
+    void* take_buffer(u32 slot);
+    void put_buffer(u32 slot, void* p);
+    template<typename F> void wait_until(F is_ready);
+
+    void** slots;
+    wait_stats& waits;
+};
+
+template<typename F>
+[[fm_noinline]] void shared_slots::wait_until(F is_ready)
+{
+    using namespace std::chrono;
+    constexpr u32 num_checks_before_yielding = 128;
+    const auto from = steady_clock::now();
+    for (u32 i = 0; !is_ready(); i++)
+        if (i < num_checks_before_yielding)
+            cpu_relax();
+        else
+            std::this_thread::yield();
+    waits.num_waits++;
+    waits.num_ns_waited += (u64)duration_cast<nanoseconds>(steady_clock::now() - from).count();
+}
+
+void* shared_slots::take_buffer(u32 slot)
+{
+    void*& s = slots[slot];
+    void* p = atomic_load(&s, memory_order::acquire);
+    if (!p) [[unlikely]]
+    {
+        wait_until([&s] { return atomic_load(&s, memory_order::acquire) != nullptr; });
+        p = atomic_load(&s, memory_order::acquire);
+    }
+    atomic_store(&s, nullptr, memory_order::relaxed);
+    return p;
+}
+
+void shared_slots::put_buffer(u32 slot, void* p)
+{
+    atomic_store(&slots[slot], p, memory_order::release);
+}
+
+template<typename Replayer, bool IsBufferWrittenEvery64Bytes, typename Slots>
+void replay_events(Replayer& h, ArrayView<const replay_event> events, Slots slots)
 {
     for (const replay_event& e : events)
         switch (e.op)
         {
         case replay_op::new_object:
         case replay_op::malloc_bytes:
-        case replay_op::calloc_bytes:
-            slots[e.slot] = h.allocate(e);
+        case replay_op::calloc_bytes: {
+            void* const p = h.allocate(e);
             if constexpr (IsBufferWrittenEvery64Bytes)
-                write_every_64_bytes(slots[e.slot], 0, e.bytes);
+                write_every_64_bytes(p, 0, e.bytes);
+            slots.put_buffer(e.slot, p);
             break;
-        case replay_op::realloc_bytes:
-            slots[e.slot] = h.reallocate(slots[e.old_slot], e);
+        }
+        case replay_op::realloc_bytes: {
+            void* const p = h.reallocate(slots.take_buffer(e.old_slot), e);
             if constexpr (IsBufferWrittenEvery64Bytes)
-                write_every_64_bytes(slots[e.slot], e.old_bytes, e.bytes);
+                write_every_64_bytes(p, e.old_bytes, e.bytes);
+            slots.put_buffer(e.slot, p);
             break;
+        }
         case replay_op::delete_object:
         case replay_op::free_bytes:
-            h.deallocate(slots[e.slot], e);
+            h.deallocate(slots.take_buffer(e.slot), e);
             break;
         }
 }
 
-template<typename Replayer>
-void replay_events(Replayer& h, ArrayView<const replay_event> events, void** slots)
+template<typename Replayer, typename Slots>
+void replay_events(Replayer& h, ArrayView<const replay_event> events, Slots slots)
 {
     if (is_buffer_written_every_64_bytes())
         replay_events<Replayer, true>(h, events, slots);
     else
         replay_events<Replayer, false>(h, events, slots);
+}
+
+struct alignas(64) replay_progress { u32 num_finished_epochs; };
+
+template<typename Replayer>
+void replay_events_of_thread(Replayer& h, const threaded_replay_trace& t, u32 thread, shared_slots slots,
+                             ArrayView<replay_progress> progress)
+{
+    const replay_thread& x = t.threads[thread];
+    u32 from = 0;
+    for (u32 epoch = 0; epoch < x.epoch_ends.size(); epoch++)
+    {
+        if (epoch >= 2)
+            for (const replay_progress& p : progress)
+            {
+                const auto is_ready = [&] {
+                    return atomic_load(&p.num_finished_epochs, memory_order::acquire) >= epoch - 1;
+                };
+                if (!is_ready())
+                    slots.wait_until(is_ready);
+            }
+        const u32 to = x.epoch_ends[epoch];
+        replay_events(h, x.events.slice(from, to), slots);
+        from = to;
+        atomic_store(&progress[thread].num_finished_epochs, epoch + 1, memory_order::release);
+    }
 }
 
 #ifdef __linux__
@@ -289,20 +393,16 @@ template<typename Replayer> constexpr bool is_slab_replayer = requires (const Re
 template<typename Replayer>
 void Slab_ReplayTrace(benchmark::State& state, StringView workload)
 {
-    const Optional<replay_trace> t = read_replay_trace(workload);
-    if (!t)
-        state.SkipWithError("no trace in FLOORMAT_ALLOC_TRACE_DIR");
-    else if (!t->is_replayable)
-        state.SkipWithError("the trace has a record of a kind, size or alignment that the replayers don't support");
-    else
+    if (const Optional<replay_trace> t = read_replayable_trace(state, workload))
     {
-        Array<void*> slots{ValueInit, t->num_slots};
+        Array<void*> buffers{ValueInit, t->num_slots};
+        const unshared_slots slots{buffers.data()};
 #ifdef __linux__
         const resident_bytes before_replayer = read_resident_bytes();
 #endif
         Replayer h;
         // Untimed, so the timed replays measure a heap in its steady state.
-        replay_events(h, t->events, slots.data());
+        replay_events(h, t->events, slots);
         u64 num_passes_before = 0, num_extents_decommitted_before = 0;
         if constexpr (is_slab_replayer<Replayer>)
         {
@@ -311,7 +411,7 @@ void Slab_ReplayTrace(benchmark::State& state, StringView workload)
         }
         for (auto _ : state)
         {
-            replay_events(h, t->events, slots.data());
+            replay_events(h, t->events, slots);
             benchmark::ClobberMemory();
         }
         double num_passes = 0, num_extents_decommitted = 0;
@@ -332,7 +432,7 @@ void Slab_ReplayTrace(benchmark::State& state, StringView workload)
         usize num_samples_taken = 0;
         for (usize i = 0; i < num_events; i += events_per_sample)
         {
-            replay_events(h, t->events.slice(i, std::min(num_events, i + events_per_sample)), slots.data());
+            replay_events(h, t->events.slice(i, std::min(num_events, i + events_per_sample)), slots);
             const resident_bytes b = read_resident_bytes();
             const double rss = b.rss - before_replayer.rss;
             const double rss_less_lazy_free = b.rss_less_lazy_free - before_replayer.rss_less_lazy_free;
@@ -357,6 +457,99 @@ void Slab_ReplayTrace(benchmark::State& state, StringView workload)
         state.counters["max_live_kib"] = (double)t->max_live_bytes / 1024;
         state.counters["unmatched_frees"] = t->num_unmatched_frees;
         state.counters["freed_at_end"] = t->num_freed_at_end;
+    }
+}
+
+struct alignas(64) replay_times
+{
+    wait_stats waits;
+    u64 num_ns_busy;
+};
+
+// The time reported is the sum over the threads of the time they spent outside waits for each other. A thread runs
+// without competition while the others wait, so what sharing costs or saves is understated.
+template<typename Replayer>
+void Slab_ReplayTraceWithThreads(benchmark::State& state, StringView workload)
+{
+    const Optional<replay_trace> recorded = read_replayable_trace(state, workload);
+    if (recorded && recorded->num_recorded_threads == 1)
+        state.SkipWithMessage("the trace doesn't tell threads apart");
+    else if (recorded)
+    {
+        struct alignas(64) cache_line { void* slots[8]; };
+
+        const u32 num_threads = (u32)state.range(0);
+        const threaded_replay_trace t = divide_among_threads(*recorded, num_threads);
+        Array<cache_line> cache_lines{ValueInit, t.num_slots / array_size(cache_line{}.slots)};
+        Array<replay_progress> progress{ValueInit, num_threads};
+        Array<replay_times> times{ValueInit, num_threads};
+        Replayer h;
+        bool is_finished = false;
+        std::barrier barrier{(std::ptrdiff_t)num_threads};
+
+        const auto replay_share_of_thread = [&](u32 thread) {
+            using namespace std::chrono;
+            wait_stats waits{};
+            const auto from = steady_clock::now();
+            replay_events_of_thread(h, t, thread, {reinterpret_cast<void**>(cache_lines.data()), waits}, progress);
+            const u64 num_ns = (u64)duration_cast<nanoseconds>(steady_clock::now() - from).count();
+            times[thread] = {waits, num_ns - waits.num_ns_waited};
+        };
+        const auto replay_on_all_threads = [&] {
+            for (replay_progress& p : progress)
+                p.num_finished_epochs = 0;
+            barrier.arrive_and_wait();
+            replay_share_of_thread(0);
+            barrier.arrive_and_wait();
+        };
+
+        Array<std::thread> threads{ValueInit, num_threads - 1};
+        for (u32 i = 0; i < threads.size(); i++)
+            threads[i] = std::thread{[&, i] {
+                for (;;)
+                {
+                    barrier.arrive_and_wait();
+                    if (is_finished)
+                        break;
+                    replay_share_of_thread(i + 1);
+                    barrier.arrive_and_wait();
+                }
+            }};
+        // Untimed, so the timed replays measure a heap in its steady state.
+        replay_on_all_threads();
+        replay_times sum{};
+        for (auto _ : state)
+        {
+            replay_on_all_threads();
+            u64 num_ns_busy = 0;
+            for (const replay_times& x : times)
+            {
+                num_ns_busy += x.num_ns_busy;
+                sum.waits.num_waits += x.waits.num_waits;
+                sum.waits.num_ns_waited += x.waits.num_ns_waited;
+            }
+            sum.num_ns_busy += num_ns_busy;
+            state.SetIterationTime((double)num_ns_busy * 1e-9);
+        }
+        is_finished = true;
+        barrier.arrive_and_wait();
+        for (std::thread& x : threads)
+            x.join();
+        for (const cache_line& line : cache_lines)
+            for (const void* p : line.slots)
+                fm_assert(!p);
+
+        if (is_buffer_written_every_64_bytes())
+            state.SetLabel("buffers written every 64 bytes");
+        state.SetItemsProcessed(state.iterations() * (i64)recorded->events.size());
+        state.counters["events"] = (double)recorded->events.size();
+        state.counters["recorded_threads"] = recorded->num_recorded_threads;
+        state.counters["frees"] = t.num_frees;
+        state.counters["cross_thread_frees"] = t.num_cross_thread_frees;
+        state.counters["recorded_cross_thread_frees"] = t.num_recorded_cross_thread_frees;
+        state.counters["waits"] = benchmark::Counter{(double)sum.waits.num_waits, benchmark::Counter::kAvgIterations};
+        state.counters["waiting_time_fraction"] =
+            (double)sum.waits.num_ns_waited / (double)(sum.waits.num_ns_waited + sum.num_ns_busy);
     }
 }
 
@@ -631,6 +824,15 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
                                      &Slab_ReplayTrace<slab_replayer<trace_resource<multi_threaded>>>,
                                      workload)
             ->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark("Slab_ReplayTraceWithThreads/system" + suffix,
+                                     &Slab_ReplayTraceWithThreads<system_replayer>, workload)
+            ->ArgName("replay_threads")->RangeMultiplier(2)->Range(2, 8)
+            ->UseManualTime()->Unit(benchmark::kMicrosecond);
+        benchmark::RegisterBenchmark("Slab_ReplayTraceWithThreads/multi_threaded" + suffix,
+                                     &Slab_ReplayTraceWithThreads<slab_replayer<trace_resource<multi_threaded>>>,
+                                     workload)
+            ->ArgName("replay_threads")->RangeMultiplier(2)->Range(2, 8)
+            ->UseManualTime()->Unit(benchmark::kMicrosecond);
         constexpr auto none = slab::decommit_policy::none;
         benchmark::RegisterBenchmark(
             "Slab_ReplayTrace/single_threaded/automatic_decommitting:off" + suffix,

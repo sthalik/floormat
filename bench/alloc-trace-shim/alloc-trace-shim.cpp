@@ -30,7 +30,7 @@ std::atomic<bool> is_tracing;
 pthread_t traced_thread;
 char trace_path[4096];
 
-inline void append_record(uint32_t kind, const void* p, const void* old, size_t bytes, size_t align)
+inline void append_record(uint16_t kind, const void* p, const void* old, size_t bytes, size_t align)
 {
     if (!is_tracing.load(std::memory_order_acquire) || !pthread_equal(pthread_self(), traced_thread))
         return;
