@@ -65,18 +65,15 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList
     // the box spans [center - lo, center + hi)
     const auto lo = Vector2i(e.bbox_size/2), hi = Vector2i(e.bbox_size) - lo;
 
-    // The south and east faces sample the lightmap just outside the middle of their foot,
-    // since the box's own shadow covers its inside.
-    const auto box_mid = Vector3(center).xy() + Vector2(hi - lo)*.5f,
-               outside_se = Vector3(center).xy() + Vector2(hi) + Vector2{Quads::lightmap_sample_point_distance_from_face};
-    const auto south_lightmap_sample_point = Vector2{box_mid.x(), outside_se.y()},
-               east_lightmap_sample_point  = Vector2{outside_se.x(), box_mid.y()};
+    // One point lights the whole sprite. It lies outside the box, whose own shadow covers the inside.
+    const auto lightmap_sample_point = Vector3(center).xy() + Vector2(hi)
+                                       + Vector2{Quads::lightmap_sample_point_distance_from_face};
 
     if (is_dynamic)
     {
         const auto depth = Depth::value_at(center, depth_offset);
         auto v = Quads::make_vertexes(quad, uv3, depth);
-        Quads::set_lightmap_sample_point(v, outside_se);
+        Quads::set_lightmap_sample_point(v, lightmap_sample_point);
         sb.emit(v, depth);
     }
     else
@@ -136,8 +133,6 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList
                 continue;
             const float ta = t_at(xa), tb = t_at(xb);
             const u32 da = depth_at(xa), db = depth_at(xb);
-            // left of the SE corner is the south face
-            const auto lightmap_sample_point = xb <= x_se ? south_lightmap_sample_point : east_lightmap_sample_point;
 
             if (ta > 0.f || tb > 0.f)
             {
