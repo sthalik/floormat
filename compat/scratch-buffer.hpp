@@ -1,6 +1,7 @@
 #pragma once
 #include "defs.hpp"
 #include "is-one-of.hpp"
+#include "range-access.hpp"
 #include <concepts>
 #include <type_traits>
 
@@ -56,6 +57,8 @@ public:
 
     T& push_back(const T& value);
     T& push_back(T&& value);
+    // r must not point into this buffer, whose memory is freed when it grows.
+    template<typename R> requires sized_range<R> void append_range(R&& r);
     void pop_back() noexcept;
     void clear() noexcept;
     void reserve(u32 n);
