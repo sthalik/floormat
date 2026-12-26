@@ -59,6 +59,12 @@ static_assert(!can_write_or_append<const char*> && !can_write_or_append<char*>);
 static_assert(!can_write_or_append<const char(&)[4]> && !can_write_or_append<char(&)[4]>);
 static_assert(!can_write_or_append<void*>);
 
+template<typename... Ts> concept Joinable = requires(Ts&&... args) { Path::join(forward<Ts>(args)...); };
+
+static_assert(Joinable<ScratchBuffer<char>&, const StringIterable&> && Joinable<StringView, StringView>);
+static_assert(!Joinable<ScratchBuffer<char>&, StringView> && !Joinable<ScratchBuffer<char>&, const String&>);
+static_assert(!Joinable<ScratchBuffer<char>&, const char(&)[4]> && !Joinable<ScratchBuffer<char>&, const char*>);
+
 StringView test_dir() { return "test/path"_s; }
 
 String in_test_dir(StringView name) { return Path::join(test_dir(), name); }
@@ -413,17 +419,34 @@ void test_join()
         { "\\\\?\\C:\\"_s, "file.txt"_s, "\\\\?\\C:\\file.txt"_s, "\\\\?\\C:\\/file.txt"_s },
         { "//?/C:/foo"_s, "bar/file.txt"_s, "//?/C:/foo/bar/file.txt"_s, "//?/C:/foo/bar/file.txt"_s },
     };
+    ScratchBuffer<char> buffer;
+    const auto check = [&buffer](const StringIterable& paths, StringView expected) {
+        fm_assert_equal(expected, StringView{Path::join(paths)});
+        const StringView joined = Path::join(buffer, paths);
+        fm_assert_equal(expected, joined);
+        fm_assert(joined.data() == buffer.data() && joined.flags() & StringViewFlag::NullTerminated);
+        fm_assert(joined.data()[joined.size()] == '\0');
+    };
+
     for (const auto& x : cases)
     {
-        const String joined = Path::join(x.path, x.filename);
-        fm_assert_equal(is_windows ? x.joined : x.unix_joined, StringView{joined});
+        const StringView expected = is_windows ? x.joined : x.unix_joined;
+        fm_assert_equal(expected, StringView{Path::join(x.path, x.filename)});
+        check({x.path, x.filename}, expected);
     }
 
-    fm_assert(Path::join({"foo"_s, "bar"_s, "file.txt"_s}) == "foo/bar/file.txt"_s);
-    fm_assert(Path::join({"foo"_s, "/bar"_s, "file.txt"_s}) == "/bar/file.txt"_s);
-    fm_assert(Path::join({"foo"_s, ""_s, "file.txt"_s}) == "foo/file.txt"_s);
-    fm_assert(Path::join({"file.txt"_s}) == "file.txt"_s);
-    fm_assert(Path::join({}) == ""_s);
+    check({"foo"_s, "bar"_s, "file.txt"_s}, "foo/bar/file.txt"_s);
+    check({"foo"_s, "/bar"_s, "file.txt"_s}, "/bar/file.txt"_s);
+    check({"foo"_s, ""_s, "file.txt"_s}, "foo/file.txt"_s);
+    check({""_s, ""_s, "file.txt"_s}, "file.txt"_s);
+    check({"foo"_s, "bar"_s, ""_s}, "foo/bar/"_s);
+    check({"file.txt"_s}, "file.txt"_s);
+    check({}, ""_s);
+    check({"\\\\?\\C:\\foo"_s, "a/b"_s, "c/d"_s},
+          is_windows ? "\\\\?\\C:\\foo\\a\\b\\c\\d"_s : "\\\\?\\C:\\foo/a/b/c/d"_s);
+
+    const String long_name{DirectInit, 3001, 'x'};
+    check({"foo"_s, long_name, "bar"_s}, ""_s.join({"foo/"_s, long_name, "/bar"_s}));
 }
 
 void test_exists()

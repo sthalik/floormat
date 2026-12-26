@@ -287,43 +287,43 @@ Containers::Pair<Containers::StringView, Containers::StringView> splitExtension(
     return {path.prefix(foundDot.begin()), path.suffix(foundDot.begin())};
 }
 
-Containers::String join(const Containers::StringView path, const Containers::StringView filename) {
-    /* A filename with a root, drive-relative C:file included, replaces the
-       path */
-    if(!path || rootSize(filename, isExtendedLengthPath(filename)))
-        return filename;
+Containers::StringView join(ScratchBuffer<char>& buffer, const Containers::StringIterable& paths) {
+    buffer.clear();
+    for(std::size_t i = 0; i != paths.size(); ++i) {
+        const Containers::StringView filename = paths[i];
 
-    const bool isExtendedLength = isExtendedLengthPath(path);
-    const Containers::StringView separator =
-        isSeparator(path.back(), isExtendedLength) ? ""_s :
-        isExtendedLength ? "\\"_s : "/"_s;
-    Containers::String out = separator.join({path, filename});
+        /* A filename with a root, drive-relative C:file included, replaces the
+           path */
+        if(rootSize(filename, isExtendedLengthPath(filename)))
+            buffer.clear();
+        if(buffer.empty()) {
+            buffer.append_range(filename);
+            continue;
+        }
 
-    /* Windows converts no / after exactly \\?\ */
-    if(isExtendedLength)
-        for(char& c: out.exceptPrefix(path.size()))
-            if(c == '/')
-                c = '\\';
+        const bool isExtendedLength = isExtendedLengthPath(buffer);
+        if(!isSeparator(buffer.back(), isExtendedLength))
+            buffer.push_back(isExtendedLength ? '\\' : '/');
+        const std::uint32_t filenameBegin = buffer.size();
+        buffer.append_range(filename);
 
-    return out;
+        /* Windows converts no / after exactly \\?\ */
+        if(isExtendedLength)
+            for(std::uint32_t j = filenameBegin; j != buffer.size(); ++j)
+                if(buffer[j] == '/')
+                    buffer[j] = '\\';
+    }
+
+    return buffer;
 }
 
 Containers::String join(const Containers::StringIterable& paths) {
-    if(paths.isEmpty())
-        return {};
+    ScratchBuffer<char> buffer;
+    return join(buffer, paths);
+}
 
-    /** @todo once growable strings are a thing, do this in a loop instead of
-        recursing and allocating once for every item! One possibility would be
-        to find earliest absolute path (or begin, if none), strip trailing /
-        from all paths after, and then "/"_s.join() everything. Unfortunately
-        stripping of trailing /s would mean we have to store the modified views
-        somewhere, which is an additional allocation. Wait with that until
-        allocators with fixed memory are a thing? */
-    Containers::String path = paths.front();
-    for(std::size_t i = 1; i != paths.size(); ++i)
-        path = join(path, paths[i]);
-
-    return path;
+Containers::String join(const Containers::StringView path, const Containers::StringView filename) {
+    return join({path, filename});
 }
 
 bool exists(const Containers::StringView filename) {
@@ -1066,6 +1066,7 @@ Containers::Optional<Containers::Array<Containers::String>> list(const Container
 
     Containers::Array<Containers::String> list;
 
+    ScratchBuffer<char> buffer;
     dirent* entry;
     /* readdir() should fail only if the directory pointer is invalid, which
        we already checked above -- so the error handling is done oly for stat()
@@ -1103,7 +1104,7 @@ Containers::Optional<Containers::Array<Containers::String>> list(const Container
             /** @todo once we figure out a way to test, handle errors from
                 stat() (print warnings), add a to make those fail the whole
                 operation instead of carrying on; same in glob() */
-            if(stat((join(path, entry->d_name)).data(), &st) == 0) {
+            if(stat(join(buffer, {path, entry->d_name}).data(), &st) == 0) {
                 if(flags >= ListFlag::SkipDirectories && S_ISDIR(st.st_mode))
                     continue;
                 if(flags >= ListFlag::SkipFiles && S_ISREG(st.st_mode))
