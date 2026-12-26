@@ -1050,6 +1050,36 @@ void Slab_ContendedRandomArrayReplacement(benchmark::State& state)
     state.SetItemsProcessed(state.iterations());
 }
 
+// Each thread allocates N arrays of 32 to 256 KiB and frees them, like a program's temporary arrays.
+template<typename Resource, u32 N, bool IsEveryCacheLineWritten>
+void Slab_ContendedAllocateThenDeallocateArrays(benchmark::State& state)
+{
+    constexpr u32 num_sizes = 1024;
+    static_assert(num_sizes % N == 0);
+    static Resource r;
+    std::mt19937_64 rng{0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1)};
+    Array<u32> sizes = mapped_array<u32>(num_sizes);
+    for (u32& size : sizes)
+        size = random_array_extent_bytes(rng, 256 << 10);
+    char* arrays[N];
+    u32 i = 0;
+    for (auto _ : state)
+    {
+        for (u32 k = 0; k < N; k++)
+        {
+            const u32 bytes = sizes[i + k];
+            arrays[k] = static_cast<char*>(allocate_array(r, bytes));
+            for (u32 j = 0; j < (IsEveryCacheLineWritten ? bytes : 1); j += 64)
+                arrays[k][j] = (char)j;
+        }
+        benchmark::ClobberMemory();
+        for (u32 k = 0; k < N; k++)
+            deallocate_array(r, arrays[k], sizes[i + k]);
+        i = (i + N) % num_sizes;
+    }
+    state.SetItemsProcessed(state.iterations() * N);
+}
+
 // Each allocation fits neither a listed freed array nor a free extent, so allocate_extent() first coalesces
 // the array of the other size, freed just before.
 template<typename Resource>
@@ -1320,6 +1350,11 @@ void register_contended_cases(const std::string& name)
                                           &Slab_ContendedRandomReplacement<Resource, 1024, 16384>),
              benchmark::RegisterBenchmark("Slab_ContendedRandomArrayReplacement/" + name + "/n:256",
                                           &Slab_ContendedRandomArrayReplacement<Resource, 256>),
+             benchmark::RegisterBenchmark("Slab_ContendedAllocateThenDeallocateArrays/" + name + "/n:4",
+                                          &Slab_ContendedAllocateThenDeallocateArrays<Resource, 4, false>),
+             benchmark::RegisterBenchmark(
+                 "Slab_ContendedAllocateThenDeallocateArrays/" + name + "/n:4/every_cache_line_written",
+                 &Slab_ContendedAllocateThenDeallocateArrays<Resource, 4, true>),
          })
     {
         b->UseRealTime();
