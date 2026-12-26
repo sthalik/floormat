@@ -89,7 +89,7 @@ void test_buffer_freed_again_after_cache_flush()
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     // Each size takes its own NumWords instantiation of free_first_buffers_of_thread_cache_bin().
     static_assert(R::template pool_constants<16, 16>.num_bitmap_words_per_slab > 1);
-    static_assert(R::template pool_constants<1024, 16>.num_bitmap_words_per_slab == 1);
+    static_assert(R::template pool_constants<4096, 16>.num_bitmap_words_per_slab == 1);
     R r;
     void* const p = r.template allocate<Size, 16>();
     [[maybe_unused]] void* const q = r.template allocate<Size, 16>();
@@ -175,9 +175,9 @@ void Test::test_slab_16_byte_buffer_freed_again_after_cache_flush()
     test_buffer_freed_again_after_cache_flush<16>();
 }
 
-void Test::test_slab_1024_byte_buffer_freed_again_after_cache_flush()
+void Test::test_slab_4096_byte_buffer_freed_again_after_cache_flush()
 {
-    test_buffer_freed_again_after_cache_flush<1024>();
+    test_buffer_freed_again_after_cache_flush<4096>();
 }
 
 void Test::test_slab_array_extent_freed_twice_single_threaded()

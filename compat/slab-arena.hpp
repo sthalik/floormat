@@ -83,8 +83,10 @@ struct tunables
     u32 bytes_until_superpages = 1 << 20;
     slab::thread_model thread_model = slab::thread_model::single_threaded;
     // From 8 KiB to 2 MiB. An object whose rounded size is larger is allocated as an array.
-    // Under multi_threaded, 256 KiB can make passing buffers from one thread to another 3 times slower.
-    u32 max_slab_bytes = thread_model == slab::thread_model::multi_threaded ? 64 << 10 : 256 << 10;
+    u32 max_slab_bytes = 256 << 10;
+    // Under multi_threaded, takes the place of a larger max_slab_bytes for buffers over 8 KiB. Threads don't cache
+    // those, and with 256 KiB slabs, replacing 16 KiB buffers took up to 20% longer.
+    u32 max_slab_bytes_of_uncached_buffers = 64 << 10;
     bool is_slab_of_last_deallocation_cached = true;
     slab::buffer_source buffer_source = fm_LSAN || fm_VALGRIND || fm_ALLOC_TRACE_SHIM
                                         ? slab::buffer_source::operator_new

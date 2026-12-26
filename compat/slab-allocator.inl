@@ -648,7 +648,7 @@ constexpr u32 memory_resource<Tag, Tunables>::size_class_index(usize size, usize
     fm_assert((alignment & (alignment - 1)) == 0 && alignment <= max_alignment);
     const usize align = alignment < 16 ? 16 : alignment;
     const usize bytes = ((size ? size : 1) + align - 1) / align * align;
-    if (bytes > Tunables.max_slab_bytes)
+    if (bytes > detail::max_pool_buffer_bytes(Tunables))
         return (u32)-1;
     else
     {
@@ -668,10 +668,10 @@ constexpr u32 memory_resource<Tag, Tunables>::array_size_class_index(usize bytes
     {
         const u32 index = detail::array_size_class_indexes[(bytes + 15) / 16];
         [[assume(index < detail::max_array_size_class_bytes / 16)]];
-        if constexpr (Tunables.max_slab_bytes >= detail::max_array_size_class_bytes)
+        if constexpr (detail::max_pool_buffer_bytes(Tunables) >= detail::max_array_size_class_bytes)
             return index;
         else
-            return index < Tunables.max_slab_bytes / 16 ? index : (u32)-1;
+            return index < detail::max_pool_buffer_bytes(Tunables) / 16 ? index : (u32)-1;
     }
     else
         return size_class_index(detail::array_size_class_bytes(bytes, Align), Align);
@@ -1373,7 +1373,7 @@ inline void* memory_resource<Tag, Tunables>::allocate_array(usize bytes) noexcep
                         return assume_aligned<16>(p);
                     }
             const u32 num_words = detail::num_bitmap_words_per_slab(
-                detail::num_buffers_per_slab(buffer_bytes, Tunables.max_slab_bytes));
+                detail::num_buffers_per_slab(buffer_bytes, Tunables));
             void* const buffer = detail::call_with_num_bitmap_words(num_words, [=](auto n) {
                 constexpr u32 N = decltype(n)::value;
                 char* p;
@@ -1504,7 +1504,7 @@ inline void memory_resource<Tag, Tunables>::deallocate_array(void* p, usize byte
         if constexpr (has_array_caches && Align <= 16)
             if (buffer_bytes <= detail::max_bytes_per_cached_array && detail::try_cache_array(*pool, p))
                 return;
-        const u32 num_buffers_per_slab = (u32)detail::num_buffers_per_slab(buffer_bytes, Tunables.max_slab_bytes);
+        const u32 num_buffers_per_slab = (u32)detail::num_buffers_per_slab(buffer_bytes, Tunables);
         const u32 num_words = detail::num_bitmap_words_per_slab(num_buffers_per_slab);
         detail::call_with_num_bitmap_words(num_words, [=](auto n) {
             constexpr u32 N = decltype(n)::value;

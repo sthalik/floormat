@@ -816,7 +816,7 @@ template<slab::thread_model Model, u32 EmptySlabIndex>
 {
     using R = slab::memory_resource<void, without_guard_pages_or_superpages(Model)>;
     constexpr auto P = R::template pool_constants<48, 1>;
-    static_assert(P.first_slab_bytes < 64 << 10 && (Model == multi_threaded || P.slab_bytes > 64 << 10));
+    static_assert(P.first_slab_bytes < 64 << 10 && P.slab_bytes > 64 << 10);
     constexpr u32 num_buffers = num_buffers_in_slabs(P, 3);
     constexpr u32 empty_slab_begin = num_buffers_in_slabs(P, EmptySlabIndex);
     constexpr u32 empty_slab_end = num_buffers_in_slabs(P, EmptySlabIndex + 1);
@@ -857,7 +857,7 @@ template<slab::thread_model Model, u32 EmptySlabIndex>
                                       .decommit_delay_in_passes = 1};
     using R = slab::memory_resource<void, tunables>;
     constexpr auto P = R::template pool_constants<48, 1>;
-    static_assert(P.first_slab_bytes < 64 << 10 && (Model == multi_threaded || P.slab_bytes > 64 << 10));
+    static_assert(P.first_slab_bytes < 64 << 10 && P.slab_bytes > 64 << 10);
     constexpr u32 num_buffers = num_buffers_in_slabs(P, 4), first_buffer_of_slab_3 = num_buffers_in_slabs(P, 3);
     constexpr u32 empty_slab_begin = num_buffers_in_slabs(P, EmptySlabIndex);
     constexpr u32 empty_slab_end = num_buffers_in_slabs(P, EmptySlabIndex + 1);

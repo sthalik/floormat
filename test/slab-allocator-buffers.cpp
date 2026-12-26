@@ -13,10 +13,12 @@ namespace {
 
 using enum slab::thread_model;
 
-// Returns true when the default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte slab.
-constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes)
+// Returns true when thread_model's default tunables put num_buffers buffer_bytes-byte buffers in a slab_bytes-byte
+// slab.
+constexpr bool has_slab_size(u32 buffer_bytes, u32 num_buffers, u32 slab_bytes,
+                             slab::thread_model thread_model = single_threaded)
 {
-    const slab::detail::pool_constants P{buffer_bytes, 16, slab::tunables{}};
+    const slab::detail::pool_constants P{buffer_bytes, 16, slab::tunables{.thread_model = thread_model}};
     return P.buffer_bytes == buffer_bytes && P.num_buffers_per_slab == num_buffers && P.slab_bytes == slab_bytes;
 }
 
@@ -26,6 +28,12 @@ static_assert(has_slab_size(6000, 43, 258000));
 static_assert(has_slab_size(7184, 36, 258624));
 static_assert(has_slab_size(40960, 6, 245760));
 static_assert(has_slab_size(262144, 1, 262144));
+static_assert(has_slab_size(64, 4096, 262144, multi_threaded));
+static_assert(has_slab_size(8192, 32, 262144, multi_threaded));
+static_assert(has_slab_size(8208, 7, 57456, multi_threaded));
+static_assert(has_slab_size(65536, 1, 65536, multi_threaded));
+static_assert(slab::memory_resource<void, slab::tunables{.thread_model = multi_threaded}>::
+              size_class_index(65552, 16) == (u32)-1);
 static_assert(slab::detail::pool_constants{7172, 4, slab::tunables{}}.buffer_bytes == 7184);
 static_assert(slab::detail::pool_constants{48, 16, slab::tunables{}}.num_bitmap_words_per_slab == 64);
 static_assert(slab::detail::pool_constants{6000, 16, slab::tunables{}}.num_bitmap_words_per_slab == 1);

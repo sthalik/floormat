@@ -20,6 +20,22 @@ constexpr u64 num_buffers_per_slab(u64 buffer_bytes, u64 max_slab_bytes)
     return max_slab_bytes / buffer_bytes < 4096 ? max_slab_bytes / buffer_bytes : 4096;
 }
 
+// Returns the size of the largest buffers that pools hold.
+constexpr u32 max_pool_buffer_bytes(const tunables& tunables)
+{
+    if (tunables.thread_model == thread_model::multi_threaded &&
+        tunables.max_slab_bytes > tunables.max_slab_bytes_of_uncached_buffers)
+        return tunables.max_slab_bytes_of_uncached_buffers;
+    else
+        return tunables.max_slab_bytes;
+}
+
+constexpr u64 num_buffers_per_slab(u64 buffer_bytes, const tunables& tunables)
+{
+    return num_buffers_per_slab(buffer_bytes, buffer_bytes > 8 << 10 ? max_pool_buffer_bytes(tunables)
+                                                                     : tunables.max_slab_bytes);
+}
+
 // A power of two, so that the slow paths need few instantiations.
 constexpr u32 num_bitmap_words_per_slab(u64 num_buffers_per_slab)
 {
@@ -92,11 +108,11 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     fm_assert((alignment & (alignment - 1)) == 0 && alignment <= 8192);
     const u64 align = alignment < 16 ? 16 : alignment;
     const u64 bytes = round_up(size ? size : 1, align);
-    fm_assert(bytes <= tunables.max_slab_bytes);
+    fm_assert(bytes <= max_pool_buffer_bytes(tunables));
     buffer_bytes = to_u32(bytes);
     buffer_index_multiplier = to_u32(detail::buffer_index_multiplier(bytes));
     buffer_align = to_u32(align);
-    const u64 num_buffers = detail::num_buffers_per_slab(bytes, tunables.max_slab_bytes);
+    const u64 num_buffers = detail::num_buffers_per_slab(bytes, tunables);
     num_buffers_per_slab = to_u32(num_buffers);
     num_bitmap_words_per_slab = detail::num_bitmap_words_per_slab(num_buffers);
     slab_bytes = to_u32(num_buffers * bytes);
@@ -447,6 +463,8 @@ constexpr u32 thread_cache_bin_capacity(u32 buffer_bytes)
     // A bin of one buffer would be flushed on each free after the first.
     return capacity >= 2 ? capacity : 0;
 }
+// num_buffers_per_slab() gives buffers that no thread caches smaller slabs.
+static_assert(thread_cache_bin_capacity(8 << 10) > 0 && thread_cache_bin_capacity((8 << 10) + 16) == 0);
 
 // One thread's slabs of one pool with thread-owned slabs.
 struct owned_slab_state
@@ -750,6 +768,7 @@ public:
     static_assert((Tunables.arena_reservation_bytes & (Tunables.arena_reservation_bytes - 1)) == 0);
     static_assert(Tunables.max_slab_bytes >= 8192 && Tunables.max_slab_bytes <= 2 << 20 &&
                   Tunables.max_slab_bytes <= Tunables.arena_reservation_bytes);
+    static_assert(Tunables.max_slab_bytes_of_uncached_buffers >= 8192);
     static_assert(Tunables.max_first_slab_bytes >= 8192 && Tunables.max_first_slab_bytes <= 2 << 20);
     static_assert(Tunables.max_array_extent_bytes >= Tunables.max_slab_bytes &&
                   Tunables.max_array_extent_bytes <= 32 << 20 &&
@@ -778,15 +797,16 @@ public:
     // reserve_pool_pointers() commits the pages holding the pool pointers of 16-byte aligned array size classes.
     // find_size_class_pool() reads these without testing _committed_pool_pointer_pages.
     static constexpr u32 num_pool_pointers_committed_at_reservation = [] {
-        constexpr u32 bytes = Tunables.max_slab_bytes < detail::max_array_size_class_bytes
-                              ? (u32)Tunables.max_slab_bytes : detail::max_array_size_class_bytes;
+        constexpr u32 max_buffer_bytes = detail::max_pool_buffer_bytes(Tunables);
+        constexpr u32 bytes = max_buffer_bytes < detail::max_array_size_class_bytes
+                              ? max_buffer_bytes : detail::max_array_size_class_bytes;
         constexpr u32 num_pages = (bytes / 16 + pool_pointers_per_page - 1) / pool_pointers_per_page;
         constexpr u32 n = num_pages * pool_pointers_per_page;
         return n < num_pool_pointers ? n : num_pool_pointers;
     }();
 
     // Returns the size class of size bytes at alignment, a power of two up to max_alignment,
-    // or (u32)-1 when size rounded up to a multiple of 16 and of alignment exceeds Tunables.max_slab_bytes.
+    // or (u32)-1 when size rounded up to a multiple of 16 and of alignment exceeds max_pool_buffer_bytes().
     static constexpr u32 size_class_index(usize size, usize alignment);
     // Returns size_class_index(detail::array_size_class_bytes(bytes, Align), Align).
     // The bytes must be at most detail::max_array_size_class_bytes.
@@ -839,7 +859,7 @@ constexpr u32 memory_resource<Tag, Tunables>::first_size_class_index(u32 alignme
 {
     u32 ret = 0;
     for (u32 shift = 4; shift < alignment_shift; shift++)
-        ret += Tunables.max_slab_bytes >> shift;
+        ret += detail::max_pool_buffer_bytes(Tunables) >> shift;
     return ret;
 }
 

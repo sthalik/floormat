@@ -229,7 +229,12 @@ bool is_buffer_freed_and_reused(u32 i, u32 num_buffers_per_slab)
 [[fm_noinline]] void test_only_freed_buffers_poisoned_and_reused()
 {
     using T = u32_array<1793>;
-    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    constexpr slab::tunables tunables = [] {
+        slab::tunables t = without_guard_pages(multi_threaded);
+        t.max_slab_bytes = 64 << 10;
+        return t;
+    }();
+    using R = slab::memory_resource<void, tunables>;
     R r;
     const slab::allocator<T, R> a{&r};
     constexpr u32 buffer_bytes = 7184, num_buffers_per_slab = 9, slab_bytes = 64656, num_slabs = 17;
@@ -1132,7 +1137,7 @@ template<u32... Sizes>
     constexpr auto settings = slab::tunables{.arena_reservation_bytes = 4 << 20,
                                              .max_array_extent_bytes = 1 << 20,
                                              .bytes_until_superpages = slab::tunables::no_superpages,
-                                             .thread_model = multi_threaded,
+                                             .thread_model = multi_threaded, .max_slab_bytes = 64 << 10,
                                              .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<void, settings>;
     constexpr u32 num_sizes = sizeof...(Sizes), num_rounds = 4;
@@ -1238,7 +1243,8 @@ template<bool IsEmptySlabGivenBack>
 {
     constexpr slab::tunables settings{.max_first_slab_bytes = 64 << 10,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
-                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .thread_model = multi_threaded, .max_slab_bytes = 64 << 10,
+                                      .buffer_source = slab::buffer_source::slabs,
                                       .is_empty_slab_given_back = IsEmptySlabGivenBack};
     using R = slab::memory_resource<void, settings>;
     constexpr u32 num_threads = 4, num_pools = 4, num_slabs_per_pool = 9, num_slabs_emptied_first = 7;
@@ -1943,7 +1949,7 @@ void record_pool_lock_during_decommit(void*) noexcept
                                       .freed_byte_decommit_threshold = 1 << 20,
                                       .decommit_delay_in_passes = 1};
     using R = slab::memory_resource<void, tunables>;
-    constexpr u32 num_full_slabs = 40, max_buffers = 4096;
+    constexpr u32 num_full_slabs = 10, max_buffers = 4096;
     R r;
     const slab::allocator<test_object<1024>, R> a{&r};
     char* buffers[max_buffers];
@@ -2288,7 +2294,7 @@ template<u32... I>
 constexpr slab::tunables with_2_mib_slab_limit(slab::thread_model model, slab::buffer_source source)
 {
     auto tunables = with_pool_per_type(model, source);
-    tunables.max_slab_bytes = 2 << 20;
+    tunables.max_slab_bytes = tunables.max_slab_bytes_of_uncached_buffers = 2 << 20;
     return tunables;
 }
 

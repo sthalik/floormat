@@ -86,7 +86,7 @@ constexpr test_entry test_list[] = {
     FM_XFAIL_TEST(test_slab_cached_array_freed_twice),
     FM_XFAIL_TEST_CASES(test_slab_wrong_deallocation_with_cached_arrays, 8),
     FM_XFAIL_TEST(test_slab_16_byte_buffer_freed_again_after_cache_flush),
-    FM_XFAIL_TEST(test_slab_1024_byte_buffer_freed_again_after_cache_flush),
+    FM_XFAIL_TEST(test_slab_4096_byte_buffer_freed_again_after_cache_flush),
     FM_XFAIL_TEST(test_slab_array_extent_freed_twice_single_threaded),
     FM_XFAIL_TEST(test_slab_array_extent_freed_twice_multi_threaded),
     FM_XFAIL_TEST(test_slab_buffer_freed_into_given_back_slab),
