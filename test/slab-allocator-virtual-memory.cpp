@@ -1361,7 +1361,7 @@ template<slab::thread_model Model, u8 DecommitDelayInPasses>
 }
 
 template<slab::thread_model Model>
-[[fm_noinline]] void test_slabs_given_back_by_merge_decommitted()
+[[fm_noinline]] void test_all_but_one_empty_slab_decommitted()
 {
     constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
                                       .bytes_until_superpages = slab::tunables::no_superpages,
@@ -1550,7 +1550,7 @@ void run_slab_allocator_virtual_memory_tests()
     test_decommit_delay_in_passes<multi_threaded, 3>();
     test_reused_older_free_extents_not_postponing_decommitting<single_threaded>();
     test_reused_older_free_extents_not_postponing_decommitting<multi_threaded>();
-    test_slabs_given_back_by_merge_decommitted<multi_threaded>();
+    test_all_but_one_empty_slab_decommitted<multi_threaded>();
     {
         constexpr auto threshold = slab::decommit_policy::freed_byte_threshold;
         constexpr auto watermarks = slab::decommit_policy::committed_free_byte_watermarks;

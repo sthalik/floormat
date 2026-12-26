@@ -128,7 +128,7 @@ template<bool IsSlabOfLastDeallocationCached>
     fm_assert(a.num_allocated_buffers() == 0);
 }
 
-[[fm_noinline]] void test_given_back_slab_cleared_from_array_deallocators()
+[[fm_noinline]] void test_given_back_slab_cleared_from_small_array_caches()
 {
     constexpr slab::tunables tunables = [] {
         slab::tunables t = with_8_kib_slabs;
@@ -139,7 +139,7 @@ template<bool IsSlabOfLastDeallocationCached>
     using R = slab::memory_resource<void, tunables>;
     constexpr auto& P = R::pool_constants<512, 16>;
     constexpr u32 num_arrays = P.num_buffers_in_first_slab + P.num_buffers_per_slab;
-    static_assert(P.num_buffers_per_slab > slab::detail::array_deallocator::max_cached_buffers);
+    static_assert(P.num_buffers_per_slab > slab::detail::small_array_cache::max_cached_buffers);
     R r;
     volatile usize hidden_bytes = 512;
     const usize bytes = hidden_bytes;
@@ -149,16 +149,16 @@ template<bool IsSlabOfLastDeallocationCached>
     for (u32 i = P.num_buffers_in_first_slab; i < num_arrays; i++)
         r.deallocate_array<16>(p[i], bytes);
     const auto& s = *r.pool_state<512, 16>();
-    const slab::detail::array_deallocator& d = s.array_deallocators[s.num_array_deallocators - 1];
-    fm_assert(d.slab_of_last_deallocation == 1 && d.slab_bytes_of_last_deallocation != 0);
+    const slab::detail::small_array_cache& cache = s.small_array_caches[s.num_small_array_caches - 1];
+    fm_assert(cache.slab_of_last_deallocation == 1 && cache.slab_bytes_of_last_deallocation != 0);
     r.release_unused_memory();
-    fm_assert(s.num_given_back_slabs == 1 && d.slab_bytes_of_last_deallocation == 0);
+    fm_assert(s.num_given_back_slabs == 1 && cache.slab_bytes_of_last_deallocation == 0);
     for (u32 i = 0; i < P.num_buffers_in_first_slab; i++)
         r.deallocate_array<16>(p[i], bytes);
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
-[[fm_noinline]] void test_slab_caching_stopped_by_consecutive_frees_outside_it()
+[[fm_noinline]] void test_slab_caching_stopped_by_consecutive_misses()
 {
     constexpr slab::tunables tunables = [] {
         slab::tunables t = with_8_kib_slabs;
@@ -167,7 +167,7 @@ template<bool IsSlabOfLastDeallocationCached>
     }();
     using R = slab::memory_resource<void, tunables>;
     constexpr auto& P = R::pool_constants<512, 16>;
-    constexpr u32 max_frees = slab::detail::max_frees_outside_cached_slab,
+    constexpr u32 max_misses = slab::detail::max_consecutive_slab_misses,
                   num_frees_until_caching = slab::detail::num_deallocations_between_caching_retries,
                   num_slabs = 2 * num_frees_until_caching / P.num_buffers_per_slab + 1,
                   num_buffers = P.num_buffers_in_first_slab + num_slabs * P.num_buffers_per_slab;
@@ -176,7 +176,7 @@ template<bool IsSlabOfLastDeallocationCached>
     for (void*& x : p)
         x = r.allocate<512, 16>();
     volatile usize hidden_bytes = 512;
-    void* arrays[slab::detail::array_deallocator::max_cached_buffers];
+    void* arrays[slab::detail::small_array_cache::max_cached_buffers];
     for (void*& x : arrays)
         x = r.allocate_array<16>(hidden_bytes);
     // With as many arrays cached as fit, deallocate_array() frees the next one.
@@ -190,25 +190,25 @@ template<bool IsSlabOfLastDeallocationCached>
         return p[P.num_buffers_in_first_slab + slab * P.num_buffers_per_slab + index];
     };
     u32 i = 0;
-    for (; i < num_frees_until_caching + max_frees + 7; i++)
+    for (; i < num_frees_until_caching + max_misses + 7; i++)
     {
         r.deallocate<512, 16>(buffer(i));
-        fm_assert((s.slab_bytes_of_last_deallocation != 0) == (i % num_frees_until_caching < max_frees - 1));
+        fm_assert((s.slab_bytes_of_last_deallocation != 0) == (i % num_frees_until_caching < max_misses - 1));
     }
 
     r.deallocate_array<16>(buffer(i++), hidden_bytes);
-    const slab::detail::array_deallocator& d = s.array_deallocators[s.num_array_deallocators - 1];
-    fm_assert(d.slab_bytes_of_last_deallocation != 0 && s.slab_bytes_of_last_deallocation != 0);
-    fm_assert(d.slab_of_last_deallocation == s.slab_of_last_deallocation);
+    const slab::detail::small_array_cache& cache = s.small_array_caches[s.num_small_array_caches - 1];
+    fm_assert(cache.slab_bytes_of_last_deallocation != 0 && s.slab_bytes_of_last_deallocation != 0);
+    fm_assert(cache.slab_of_last_deallocation == s.slab_of_last_deallocation);
 
     // A free into the cached slab restarts the count.
     void*& neighbor = buffer(i - 1 + num_slabs);
     r.deallocate<512, 16>(neighbor);
     neighbor = nullptr;
-    for (u32 j = 1; j <= max_frees; j++, i++)
+    for (u32 j = 1; j <= max_misses; j++, i++)
     {
         r.deallocate<512, 16>(buffer(i));
-        fm_assert((s.slab_bytes_of_last_deallocation != 0) == (j < max_frees));
+        fm_assert((s.slab_bytes_of_last_deallocation != 0) == (j < max_misses));
     }
     for (; i < num_slabs * P.num_buffers_per_slab; i++)
         if (void* const x = buffer(i))
@@ -224,8 +224,9 @@ template<bool IsSlabOfLastDeallocationCached>
     R r;
     volatile usize hidden_bytes = 48;
     const usize bytes = hidden_bytes;
-    // More arrays than a deallocator caches, so the last ones freed go to the slab.
-    constexpr u32 num_cached = slab::detail::array_deallocator::max_cached_buffers, num_arrays = 2 * num_cached + 3;
+    // More arrays than a small_array_cache holds, so the last ones freed go to the slab.
+    constexpr u32 num_cached = slab::detail::small_array_cache::max_cached_buffers,
+                  num_arrays = 2 * num_cached + 3;
     char* p[num_arrays];
     for (u32 i = 0; i < num_arrays; i++)
     {
@@ -274,7 +275,7 @@ template<u32 Size>
     constexpr u32 num_arrays = P.num_buffers_in_first_slab + 2 * P.num_buffers_per_slab;
     constexpr u32 num_freed = (num_arrays + 2) / 3;
     constexpr u32 num_freed_in_first_slab = (P.num_buffers_in_first_slab + 2) / 3;
-    constexpr u32 max_buffers_per_refill = slab::detail::array_deallocator::max_buffers_per_refill;
+    constexpr u32 max_buffers_per_refill = slab::detail::small_array_cache::max_buffers_per_refill;
     constexpr bool is_full_refill = num_arrays - num_freed >= 8 * max_buffers_per_refill;
     constexpr u32 max_per_refill = is_full_refill ? max_buffers_per_refill : max_buffers_per_refill / 4;
     R r;
@@ -325,7 +326,7 @@ template<u32 Size>
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
-// 144 and 160 bytes have a deallocator each and share the 160-byte pool.
+// 144 and 160 bytes have a small_array_cache each and share the 160-byte pool.
 [[fm_noinline]] void test_arrays_cached_for_other_size_reused_before_creating_slab()
 {
     using R = slab::memory_resource<void, with_8_kib_slabs>;
@@ -512,7 +513,7 @@ template<u32 Size>
     using R = slab::memory_resource<void, tunables>;
     constexpr auto& P = R::pool_constants<512, 16>;
     constexpr u32 num_arrays = P.num_buffers_in_first_slab + P.num_buffers_per_slab + 1;
-    static_assert(P.num_buffers_per_slab > slab::detail::array_deallocator::max_cached_buffers);
+    static_assert(P.num_buffers_per_slab > slab::detail::small_array_cache::max_cached_buffers);
     R r;
     void* p[num_arrays];
     for (void*& x : p)
@@ -1449,8 +1450,8 @@ void run_slab_allocator_extent_tests()
     test_freed_extent_merging_with_both_neighbours();
     test_slab_index_reused_with_other_extent<true>();
     test_slab_index_reused_with_other_extent<false>();
-    test_given_back_slab_cleared_from_array_deallocators();
-    test_slab_caching_stopped_by_consecutive_frees_outside_it();
+    test_given_back_slab_cleared_from_small_array_caches();
+    test_slab_caching_stopped_by_consecutive_misses();
     test_freed_arrays_reused_last_freed_first();
     test_arrays_taken_from_lowest_free_buffers<16>();
     test_arrays_taken_from_lowest_free_buffers<48>();

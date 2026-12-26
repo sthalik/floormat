@@ -278,9 +278,9 @@ void give_back_slab(const pool_constants& P, pool_state<ThreadModel>& s, u32 sla
     {
         if (s.slab_of_last_deallocation == slab)
             s.slab_bytes_of_last_deallocation = 0;
-        for (u32 i = 0; i < s.num_array_deallocators; i++)
-            if (s.array_deallocators[i].slab_of_last_deallocation == slab)
-                s.array_deallocators[i].slab_bytes_of_last_deallocation = 0;
+        for (u32 i = 0; i < s.num_small_array_caches; i++)
+            if (s.small_array_caches[i].slab_of_last_deallocation == slab)
+                s.small_array_caches[i].slab_bytes_of_last_deallocation = 0;
     }
     if (s.emptied_slab_bitmap[0][slab / 64] & u64{1} << (slab % 64))
         subtract_from_emptied_slab_bytes(P, s, slab);
@@ -1415,7 +1415,7 @@ void set_needs_empty_slab_check(pool_state<ThreadModel>& s) noexcept
 }
 
 template<u32 NumWords>
-void free_buffers_of_array_deallocators(const pool_constants& P, pool_state<thread_model::single_threaded>& s) noexcept
+void free_cached_arrays(const pool_constants& P, pool_state<thread_model::single_threaded>& s) noexcept
 {
     const auto deallocate_buffers = [&](void* const* buffers, u32 num_buffers) {
         for (u32 i = 0; i < num_buffers; i++)
@@ -1423,28 +1423,29 @@ void free_buffers_of_array_deallocators(const pool_constants& P, pool_state<thre
                                         P.slab_bytes, P.num_buffers_per_slab, P.is_slab_of_last_deallocation_cached,
                                         P.is_empty_slab_given_back);
     };
-    for (u32 i = 0; i < s.num_array_deallocators; i++)
+    for (u32 i = 0; i < s.num_small_array_caches; i++)
     {
-        array_deallocator& d = s.array_deallocators[i];
-        deallocate_buffers(d.cached_buffers, d.next_freed_array_index % array_deallocator::num_cached_buffer_entries);
-        d.next_freed_array_index &= ~(array_deallocator::num_cached_buffer_entries - 1);
+        small_array_cache& cache = s.small_array_caches[i];
+        deallocate_buffers(cache.cached_buffers,
+                           cache.next_freed_array_index % small_array_cache::num_cached_buffer_entries);
+        cache.next_freed_array_index &= ~(small_array_cache::num_cached_buffer_entries - 1);
     }
     deallocate_buffers(s.cached_arrays, s.num_cached_arrays);
     s.num_cached_arrays = 0;
 }
 
-void free_buffers_of_array_deallocators(pool<thread_model::single_threaded>& pool) noexcept
+void free_cached_arrays(pool<thread_model::single_threaded>& pool) noexcept
 {
-    if (pool.s.num_array_deallocators || pool.s.num_cached_arrays)
+    if (pool.s.num_small_array_caches || pool.s.num_cached_arrays)
         call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
-            free_buffers_of_array_deallocators<decltype(num_words)::value>(pool.P, pool.s);
+            free_cached_arrays<decltype(num_words)::value>(pool.P, pool.s);
         });
 }
 
 template<u32 NumWords>
 void create_nonfull_slab(const pool_constants& P, pool_state<thread_model::single_threaded>& s)
 {
-    free_buffers_of_array_deallocators<NumWords>(P, s);
+    free_cached_arrays<NumWords>(P, s);
     if (!s.free_bitmap_of_lowest_nonfull_slab)
         create_slab<NumWords>(P, s);
 }
@@ -1637,7 +1638,7 @@ void destroy_pool(pool<ThreadModel>* pool) noexcept
     }
     else
     {
-        free_buffers_of_array_deallocators(*pool);
+        free_cached_arrays(*pool);
         fm_assert(atomic_load(&s.num_allocations, memory_order::relaxed) == s.num_deallocations);
     }
     if (!s.arena)
@@ -1676,7 +1677,7 @@ constexpr u32 num_address_bits = 48, num_table_level_bits = 15, num_last_table_l
 static_assert(num_address_bits == 2 * num_table_level_bits + num_last_table_level_bits + std::countr_zero(16u));
 
 // Entry i points to the entries for the addresses from i << 33. Both levels below are kept until exit.
-constinit void* allocated_buffer_table[1 << num_table_level_bits] = {};
+constinit void* allocation_record_table[1 << num_table_level_bits] = {};
 
 template<typename T>
 T* find_or_create_table_level(void** pointer, usize num_entries) noexcept
@@ -1696,67 +1697,67 @@ T* find_or_create_table_level(void** pointer, usize num_entries) noexcept
 }
 
 // Returns null when no buffer can start at p.
-allocated_buffer* find_allocated_buffer(const void* p) noexcept
+allocation_record* find_allocation_record(const void* p) noexcept
 {
     constexpr u32 num_entries = 1 << num_table_level_bits, num_last_entries = 1 << num_last_table_level_bits;
     const u64 i = (u64)(uptr)p / 16;
     if ((uptr)p % 16 != 0 || i >= u64{1} << (num_address_bits - 4))
         return nullptr;
     void** const level = find_or_create_table_level<void*>(
-        &allocated_buffer_table[i >> (num_table_level_bits + num_last_table_level_bits)], num_entries);
-    auto* const last_level = find_or_create_table_level<allocated_buffer>(
+        &allocation_record_table[i >> (num_table_level_bits + num_last_table_level_bits)], num_entries);
+    auto* const last_level = find_or_create_table_level<allocation_record>(
         &level[(i >> num_last_table_level_bits) % num_entries], num_last_entries);
     return &last_level[i % num_last_entries];
 }
 
 // found.owner is null when no buffer is allocated at p.
-void check_deallocation(const void* p, const allocated_buffer& found, const allocated_buffer& buffer) noexcept
+void check_deallocation(const void* p, const allocation_record& found, const allocation_record& record) noexcept
 {
     if (!found.owner)
         fm_abort("slab::memory_resource: no buffer is allocated at %p", p);
-    else if (found.owner != buffer.owner)
+    else if (found.owner != record.owner)
         fm_abort("slab::memory_resource: the buffer at %p is from another pool or memory_resource", p);
-    else if (found.bytes != buffer.bytes || found.alignment_shift != buffer.alignment_shift)
+    else if (found.bytes != record.bytes || found.alignment_shift != record.alignment_shift)
         fm_abort("slab::memory_resource: the buffer at %p has %zu bytes aligned to %zu, deallocated as %zu aligned "
-                 "to %zu", p, (usize)found.bytes, usize{1} << found.alignment_shift, (usize)buffer.bytes,
-                 usize{1} << buffer.alignment_shift);
+                 "to %zu", p, (usize)found.bytes, usize{1} << found.alignment_shift, (usize)record.bytes,
+                 usize{1} << record.alignment_shift);
 }
 
 } // namespace
 
-void add_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept
+void add_allocation_record(const void* p, const allocation_record& record) noexcept
 {
-    allocated_buffer* const entry = find_allocated_buffer(p);
-    fm_assert(entry && buffer.owner);
-    if (atomic_exchange(&entry->owner, buffer.owner, memory_order::acquire))
+    allocation_record* const entry = find_allocation_record(p);
+    fm_assert(entry && record.owner);
+    if (atomic_exchange(&entry->owner, record.owner, memory_order::acquire))
         fm_abort("slab::memory_resource: the buffer at %p was allocated twice", p);
-    entry->bytes = buffer.bytes;
-    entry->alignment_shift = buffer.alignment_shift;
+    entry->bytes = record.bytes;
+    entry->alignment_shift = record.alignment_shift;
 }
 
-void remove_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept
+void remove_allocation_record(const void* p, const allocation_record& record) noexcept
 {
-    allocated_buffer found{};
-    if (allocated_buffer* const entry = find_allocated_buffer(p))
+    allocation_record found{};
+    if (allocation_record* const entry = find_allocation_record(p))
     {
         // Read before the exchange, since another thread may write them once it allocates p again.
         found.bytes = entry->bytes;
         found.alignment_shift = entry->alignment_shift;
         found.owner = atomic_exchange(&entry->owner, nullptr, memory_order::release);
     }
-    check_deallocation(p, found, buffer);
+    check_deallocation(p, found, record);
 }
 
-void check_allocated_buffer(const void* p, const allocated_buffer& buffer) noexcept
+void check_allocation_record(const void* p, const allocation_record& record) noexcept
 {
-    allocated_buffer found{};
-    if (allocated_buffer* const entry = find_allocated_buffer(p))
+    allocation_record found{};
+    if (allocation_record* const entry = find_allocation_record(p))
     {
         found.bytes = entry->bytes;
         found.alignment_shift = entry->alignment_shift;
         found.owner = atomic_load(&entry->owner, memory_order::relaxed);
     }
-    check_deallocation(p, found, buffer);
+    check_deallocation(p, found, record);
 }
 
 thread_collision_check::thread_collision_check(u64& calling_thread_id) noexcept:

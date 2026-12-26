@@ -49,10 +49,10 @@ void deallocate_wrongly_with_cached_arrays(u32 i, usize bytes, usize bytes_of_ot
     using R = slab::memory_resource<void, without_guard_pages(single_threaded)>;
     static never_destroyed<R> resource;
     R& r = resource.value;
-    using slab::detail::array_deallocator;
-    const u32 num_cached = bytes <= 512 ? array_deallocator::max_cached_buffers
+    using slab::detail::small_array_cache;
+    const u32 num_cached = bytes <= 512 ? small_array_cache::max_cached_buffers
                                         : slab::detail::num_cacheable_arrays((u32)bytes);
-    char* p[array_deallocator::max_cached_buffers + 3];
+    char* p[small_array_cache::max_cached_buffers + 3];
     for (char*& x : p)
         x = static_cast<char*>(r.allocate_array<16>(bytes));
     const auto deallocate_first = [&](u32 n) {
@@ -84,7 +84,7 @@ void deallocate_wrongly_with_cached_arrays(u32 i, usize bytes, usize bytes_of_ot
 }
 
 template<u32 Size>
-void test_buffer_freed_again_after_merge()
+void test_buffer_freed_again_after_cache_flush()
 {
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     // Each size takes its own NumWords instantiation of free_first_buffers_of_thread_cache_bin().
@@ -170,14 +170,14 @@ void Test::test_slab_wrong_deallocation_with_cached_arrays(u32 i)
         deallocate_wrongly_with_cached_arrays(i - 4, 2048, 2560);
 }
 
-void Test::test_slab_16_byte_buffer_freed_again_after_merge()
+void Test::test_slab_16_byte_buffer_freed_again_after_cache_flush()
 {
-    test_buffer_freed_again_after_merge<16>();
+    test_buffer_freed_again_after_cache_flush<16>();
 }
 
-void Test::test_slab_1024_byte_buffer_freed_again_after_merge()
+void Test::test_slab_1024_byte_buffer_freed_again_after_cache_flush()
 {
-    test_buffer_freed_again_after_merge<1024>();
+    test_buffer_freed_again_after_cache_flush<1024>();
 }
 
 void Test::test_slab_array_extent_freed_twice_single_threaded()
