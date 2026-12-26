@@ -50,6 +50,10 @@ StringView filename(StringView path);
 Pair<StringView, StringView> splitExtension(StringView path);
 String join(StringView path, StringView filename);
 String join(const StringIterable& paths);
+// Overwrites buffer with the joined path and returns a view on it. No path may point into buffer.
+StringView join(ScratchBuffer<char>& buffer, const StringIterable& paths);
+// Without this, buffer would convert to StringView and be taken for the path.
+StringView join(ScratchBuffer<char>& buffer, StringView filename) = delete;
 
 bool exists(StringView filename);
 bool isDirectory(StringView path);
