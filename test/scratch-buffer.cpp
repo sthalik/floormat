@@ -216,6 +216,51 @@ void test_push_back_own_element()
     }
 }
 
+void test_append_range()
+{
+    {
+        ScratchBuffer<u32> buf;
+        buf.append_range(ArrayView<const u32>{});
+        fm_assert(buf.empty() && buf.capacity() == 0);
+
+        const u32 values[] = { 59, 61, 67 };
+        buf.append_range(values);
+        buf.append_range(ArrayView<const u32>{});
+        buf.append_range(std::array<u32, 2>{71, 73});
+        fm_assert(buf.size() == 5);
+        fm_assert(buf[0] == 59 && buf[2] == 67 && buf[3] == 71 && buf[4] == 73);
+        check_asan_annotations(buf);
+
+        const u32 capacity = buf.capacity();
+        ScratchBuffer<u32> more;
+        for (u32 i = 0; i < capacity; i++)
+            more.push_back(i*13 + 5);
+        buf.append_range(more);
+        fm_assert(buf.capacity() > capacity && buf.size() == capacity + 5);
+        fm_assert(buf[0] == 59 && buf[4] == 73);
+        for (u32 i = 0; i < capacity; i++)
+            fm_assert_equal(i*13 + 5, buf[i + 5]);
+        check_asan_annotations(buf);
+    }
+    {
+        // The elements are converted.
+        const u8 bytes[] = { 79, 83 };
+        ScratchBuffer<u32> buf;
+        buf.append_range(bytes);
+        fm_assert(buf.size() == 2 && buf[0] == 79 && buf[1] == 83);
+    }
+    {
+        const auto str = "longer than what String stores without an allocation"_s;
+        const String strings[] = { str, "short"_s };
+        ScratchBuffer<String> buf;
+        for (u32 i = 0; i < 101; i++)
+            buf.append_range(strings);
+        fm_assert_equal(202u, buf.size());
+        fm_assert(buf[0] == str && buf[200] == str && buf[201] == "short"_s && strings[0] == str);
+        check_asan_annotations(buf);
+    }
+}
+
 template<usize Size>
 void test_element_size()
 {
@@ -352,8 +397,7 @@ void test_null_character()
 ScratchBuffer<char> make_text(StringView str)
 {
     ScratchBuffer<char> buf;
-    for (char c : str)
-        buf.push_back(c);
+    buf.append_range(str);
     return buf;
 }
 
@@ -413,6 +457,7 @@ void Test::test_scratch_buffer()
     test_alignment();
     test_nontrivial_elements();
     test_push_back_own_element();
+    test_append_range();
     test_odd_size();
     test_move_and_swap();
     test_reuse();
