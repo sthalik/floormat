@@ -660,6 +660,55 @@ constexpr u32 has_remote_deallocations_bit = slab::detail::has_remote_deallocati
     fm_assert((r.num_allocated_buffers<64, 8>() == 0));
 }
 
+// One flush of the other thread's cache frees buffers of three slabs that this thread owns.
+[[fm_noinline]] void test_buffers_of_several_slabs_freed_by_other_thread(bool is_shuffled)
+{
+    using R = thread_owned_slab_resource;
+    constexpr auto P = R::pool_constants<64, 8>;
+    constexpr u32 num_slabs = 3, num_freed_remotely_per_slab = 16, index_step = 5;
+    static_assert(P.num_buffers_in_first_slab > num_freed_remotely_per_slab * index_step);
+    static_assert(num_freed_remotely_per_slab * index_step > 64);
+    const auto buffer_index = [](u32 slab, u32 i) {
+        return slab ? P.num_buffers_in_first_slab + (slab - 1) * P.num_buffers_per_slab + i : i;
+    };
+    R r;
+    Array<char*> buffers{NoInit, buffer_index(num_slabs, 0)};
+    for (char*& p : buffers)
+        p = static_cast<char*>(r.allocate<64, 8>());
+    Array<char*> freed{NoInit, num_slabs * (1 + num_freed_remotely_per_slab)};
+    for (u32 k = 0; k < num_slabs; k++)
+    {
+        freed[k] = buffers[buffer_index(k, 0)];
+        r.deallocate<64, 8>(freed[k]);
+        for (u32 i = 0; i < num_freed_remotely_per_slab; i++)
+            freed[num_slabs + k * num_freed_remotely_per_slab + i] = buffers[buffer_index(k, (i + 1) * index_step)];
+    }
+    free_cached_buffers(r);
+    const ArrayView<char*> freed_remotely = freed.exceptPrefix(num_slabs);
+    if (is_shuffled)
+        std::shuffle(freed_remotely.begin(), freed_remotely.end(), std::minstd_rand{1});
+    std::thread{[&] {
+        for (char* p : freed_remotely)
+            r.deallocate<64, 8>(p);
+        free_cached_buffers(r);
+    }}.join();
+    for (u32 k = 0; k < num_slabs; k++)
+        fm_assert(load_slab_owner(r, k) == (load_calling_thread_owner_id() | has_remote_deallocations_bit));
+    fm_assert((r.num_allocated_buffers<64, 8>() == buffers.size() - freed.size()));
+
+    Array<char*> allocated{NoInit, freed.size()};
+    for (char*& p : allocated)
+        p = static_cast<char*>(r.allocate<64, 8>());
+    std::sort(allocated.begin(), allocated.end());
+    std::sort(freed.begin(), freed.end());
+    fm_assert(std::equal(allocated.begin(), allocated.end(), freed.begin()));
+    for (u32 k = 0; k < num_slabs; k++)
+        fm_assert(load_slab_owner(r, k) == slab::detail::no_owner);
+    for (char* p : buffers)
+        r.deallocate<64, 8>(p);
+    fm_assert((r.num_allocated_buffers<64, 8>() == 0));
+}
+
 [[fm_noinline]] void test_slab_claimed_during_remote_deallocation()
 {
     using R = thread_owned_slab_resource;
@@ -2577,6 +2626,8 @@ void Test::test_slab_allocator_threads()
     test_multi_threaded<slab::memory_resource<void, with_8_kib_slabs(multi_threaded, true)>>();
     test_remote_deallocation_collected_when_slab_runs_out();
     test_full_slab_claimed_by_deallocating_thread();
+    test_buffers_of_several_slabs_freed_by_other_thread(false);
+    test_buffers_of_several_slabs_freed_by_other_thread(true);
     test_slab_claimed_during_remote_deallocation();
     test_remote_deallocations_delayed_until_cached_buffers_freed();
     // The freeing thread frees into the owner's current slab, racing the owner giving it up once full.

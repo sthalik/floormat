@@ -723,31 +723,15 @@ void keep_claimed_slab(pool<thread_model::multi_threaded>& pool, owned_slab_stat
     }
 }
 
-// Buffer i of slab, which another thread owns or owned, is allocated. Without a bin, slab_owner_id is no_owner.
+// Tells slab's owner that bits of slab's remote_deallocation_bitmap are set. When no thread owns slab, the calling
+// thread collects them. Without a bin, slab_owner_id is no_owner.
 template<u32 NumWords>
-void deallocate_buffer_remotely(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin, u32 slab, u32 i,
-                                u32 slab_owner_id)
+void flag_or_collect_remote_deallocations(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin, u32 slab,
+                                          u32 slab_owner_id)
 {
     pool_state<thread_model::multi_threaded>& s = pool.s;
     auto& r = ownership_records<NumWords>(s)[slab];
-    remote_deallocation_bitmap<NumWords>& d = r.remote_deallocations;
-    const u32 w = i / 64;
-    const u64 old = atomic_fetch_or(&d.words[w], u64{1} << (i % 64), memory_order::acq_rel);
-    fm_assert(!(old & u64{1} << (i % 64)));
-    if constexpr (NumWords > 1)
-    {
-        if (!(atomic_load(&d.summary, memory_order::acquire) & u64{1} << w))
-            atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
-    }
-    if (bin)
-        add_to_net_allocated_buffers(bin->owned_slabs, -1);
-    else
-    {
-        lock_pool(s);
-        s.num_allocated_buffers--;
-        unlock_pool(s);
-    }
-    // After the fetch_or, another thread may collect the bit and the slab's index may be reused, so a slab claimed
+    // Once the bits are set, another thread may collect them and the slab's index may be reused, so a slab claimed
     // here can be full.
     for (u32 owner = atomic_load(&r.owner, memory_order::acquire); !(owner & has_remote_deallocations_bit); )
         if (owner == no_owner && bin)
@@ -781,6 +765,80 @@ void deallocate_buffer_remotely(pool<thread_model::multi_threaded>& pool, thread
         else if (atomic_compare_exchange(&r.owner, owner, owner | has_remote_deallocations_bit,
                                          memory_order::acq_rel))
             return;
+}
+
+// Buffer i of slab, which another thread owns or owned, is allocated. Without a bin, slab_owner_id is no_owner.
+template<u32 NumWords>
+void deallocate_buffer_remotely(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin, u32 slab, u32 i,
+                                u32 slab_owner_id)
+{
+    pool_state<thread_model::multi_threaded>& s = pool.s;
+    auto& r = ownership_records<NumWords>(s)[slab];
+    remote_deallocation_bitmap<NumWords>& d = r.remote_deallocations;
+    const u32 w = i / 64;
+    const u64 old = atomic_fetch_or(&d.words[w], u64{1} << (i % 64), memory_order::acq_rel);
+    fm_assert(!(old & u64{1} << (i % 64)));
+    if constexpr (NumWords > 1)
+    {
+        if (!(atomic_load(&d.summary, memory_order::acquire) & u64{1} << w))
+            atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
+    }
+    if (bin)
+        add_to_net_allocated_buffers(bin->owned_slabs, -1);
+    else
+    {
+        lock_pool(s);
+        s.num_allocated_buffers--;
+        unlock_pool(s);
+    }
+    flag_or_collect_remote_deallocations<NumWords>(pool, bin, slab, slab_owner_id);
+}
+
+// Frees the n buffers, allocated from slabs that other threads own or owned, and overwrites the array. One atomic
+// instruction frees all that share a word of a slab's bitmap.
+template<u32 NumWords>
+[[fm_noinline]] void deallocate_buffers_remotely(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin,
+                                                 buffer_slab_and_index* buffers, u32 n)
+{
+    auto* const R = ownership_records<NumWords>(pool.s);
+    while (n)
+    {
+        const u32 slab = buffers[0].slab;
+        u64 masks[NumWords]{}, summary = 0;
+        u32 num_in_other_slabs = 0;
+        for (u32 j = 0; j < n; j++)
+            if (const auto [k, i] = buffers[j]; k == slab)
+            {
+                const u32 w = i / 64;
+                const u64 mask = u64{1} << (i % 64);
+                fm_assert(!(masks[w] & mask));
+                masks[w] |= mask;
+                summary |= u64{1} << w;
+            }
+            else
+                buffers[num_in_other_slabs++] = {k, i};
+        remote_deallocation_bitmap<NumWords>& d = R[slab].remote_deallocations;
+        for (u64 x = summary; x; x &= x - 1)
+        {
+            const u32 w = (u32)std::countr_zero(x);
+            const u64 old = atomic_fetch_or(&d.words[w], masks[w], memory_order::acq_rel);
+            fm_assert(!(old & masks[w]));
+        }
+        if constexpr (NumWords > 1)
+        {
+            if (summary & ~atomic_load(&d.summary, memory_order::acquire))
+                atomic_fetch_or(&d.summary, summary, memory_order::acq_rel);
+        }
+        add_to_net_allocated_buffers(bin.owned_slabs, -(i32)(n - num_in_other_slabs));
+        flag_or_collect_remote_deallocations<NumWords>(pool, &bin, slab, current_thread_cache.slab_owner_id);
+        n = num_in_other_slabs;
+    }
+}
+
+bool is_slab_owned_by_other_thread(u32 owner, u32 slab_owner_id)
+{
+    const u32 id = owner & ~has_remote_deallocations_bit;
+    return id != no_owner && id != owned_by_pool && id != slab_owner_id;
 }
 
 // Buffer i of slab is allocated. Without a bin, the calling thread owns no slab.
@@ -928,8 +986,17 @@ template<u32 NumWords>
             __builtin_prefetch(&R[k].free_bitmap.words[i / 64], 1);
         }
     }
+    u32 num_remote = 0;
     for (u32 j = 0; j < n; j++)
-        deallocate_buffer_in_slab<NumWords>(pool, &bin, found[j].slab, found[j].index);
+    {
+        const auto [k, i] = found[j];
+        if (is_slab_owned_by_other_thread(atomic_load(&R[k].owner, memory_order::acquire), id))
+            found[num_remote++] = {k, i};
+        else
+            deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
+    }
+    if (num_remote)
+        deallocate_buffers_remotely<NumWords>(pool, bin, found, num_remote);
 }
 
 // Frees the first of the n poisoned buffers that lie in the slab of o's last deallocation, up to the first one
@@ -985,6 +1052,57 @@ u32 deallocate_buffers_in_owned_slab_of_last_deallocation(pool<thread_model::mul
     }
 }
 
+// Frees the first of the n poisoned buffers that lie in slab, up to the first one outside it, and returns how
+// many it freed. buffers[0] lies in slab, which another thread owns or owned.
+template<u32 NumWords>
+[[fm_noinline]] u32 deallocate_first_buffers_remotely(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin,
+                                                      u32 slab, void* const* buffers, u32 n)
+{
+    const pool_constants& P = pool.P;
+    auto& r = ownership_records<NumWords>(pool.s)[slab];
+    remote_deallocation_bitmap<NumWords>& d = r.remote_deallocations;
+    const uptr first_buffer_address = (uptr)pool.s.arena_base + (usize)r.first_buffer_offset * 16;
+    const u32 slab_bytes = slab ? P.slab_bytes : P.first_slab_bytes, buffer_bytes = P.buffer_bytes;
+    const u64 multiplier = P.buffer_index_multiplier;
+    u64 offset_in_slab = (usize)((uptr)buffers[0] - first_buffer_address), word = 0, summary = 0;
+    fm_assert(offset_in_slab < slab_bytes);
+    u32 num_freed = 0, w = (u32)((offset_in_slab * multiplier) >> 32) / 64;
+    const auto set_bits_of_word = [&] [[fm_always_inline]] {
+        const u64 old = atomic_fetch_or(&d.words[w], word, memory_order::acq_rel);
+        fm_assert(!(old & word));
+        summary |= u64{1} << w;
+    };
+    do
+    {
+        const u32 i = (u32)((offset_in_slab * multiplier) >> 32);
+        fm_assert(i * buffer_bytes == offset_in_slab);
+        if constexpr (NumWords > 1)
+            if (i / 64 != w)
+            {
+                set_bits_of_word();
+                w = i / 64;
+                word = 0;
+            }
+        const u64 mask = u64{1} << (i % 64);
+        fm_assert(!(word & mask));
+        word |= mask;
+        if (++num_freed == n)
+            break;
+        offset_in_slab = (usize)((uptr)buffers[num_freed] - first_buffer_address);
+    }
+    while (offset_in_slab < slab_bytes);
+    // The slab can be given back only after this, because word's buffers count as allocated until now.
+    set_bits_of_word();
+    if constexpr (NumWords > 1)
+    {
+        if (summary & ~atomic_load(&d.summary, memory_order::acquire))
+            atomic_fetch_or(&d.summary, summary, memory_order::acq_rel);
+    }
+    add_to_net_allocated_buffers(bin.owned_slabs, -(i32)num_freed);
+    flag_or_collect_remote_deallocations<NumWords>(pool, &bin, slab, current_thread_cache.slab_owner_id);
+    return num_freed;
+}
+
 // Frees bin's first n buffers into their slabs. Testing the slab of the last deallocation first mispredicts on
 // randomly freed buffers, so it runs only when 3/4 of the first 8 lie within slab_bytes/4 of the one before.
 template<u32 NumWords>
@@ -993,6 +1111,8 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
     const u32 id = current_thread_cache.slab_owner_id;
     owned_slab_state& o = bin.owned_slabs;
     auto* const R = ownership_records<NumWords>(pool.s);
+    buffer_slab_and_index remote_buffers[max_thread_cache_buffers];
+    u32 num_remote = 0;
     const uptr max_pair_distance = pool.P.slab_bytes / 4;
     const u32 num_pairs = n > 8 ? 7 : n ? n - 1 : 0;
     u32 num_pairs_within_max_distance = 0;
@@ -1005,12 +1125,15 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
             j += deallocate_buffers_in_owned_slab_of_last_deallocation<NumWords>(pool, o, bin.buffers + j, n - j);
             if (j < n)
             {
-                const auto [k, i] = find_buffer_slab_and_index<NumWords>(pool.P, pool.s, bin.buffers[j]);
+                const u32 k = find_buffer_slab(pool.s, bin.buffers[j]);
                 const u32 owner = atomic_load(&R[k].owner, memory_order::acquire);
                 if ((owner & ~has_remote_deallocations_bit) == id) [[likely]]
                     set_slab_of_last_deallocation<NumWords>(pool, o, k);
+                else if (is_slab_owned_by_other_thread(owner, id))
+                    j += deallocate_first_buffers_remotely<NumWords>(pool, bin, k, bin.buffers + j, n - j);
                 else
                 {
+                    const u32 i = find_buffer_index<NumWords>(pool.P, pool.s, k, bin.buffers[j]);
                     deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
                     j++;
                 }
@@ -1025,9 +1148,13 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
             const u32 owner = atomic_load(&R[k].owner, memory_order::acquire);
             if ((owner & ~has_remote_deallocations_bit) == id) [[likely]]
                 deallocate_buffer_in_owned_slab<NumWords>(pool, o, k, i);
+            else if (is_slab_owned_by_other_thread(owner, id))
+                remote_buffers[num_remote++] = {k, i};
             else
                 deallocate_buffer_in_slab<NumWords>(pool, &bin, k, i);
         }
+    if (num_remote) [[unlikely]]
+        deallocate_buffers_remotely<NumWords>(pool, bin, remote_buffers, num_remote);
 }
 
 // Prefetches what allocating from the first slab on o's list reads and writes, and the links of the one after it.
