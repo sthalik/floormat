@@ -111,7 +111,7 @@
 /* Unicode helpers for Windows */
 #ifdef CORRADE_TARGET_WINDOWS
 #include <cr/Unicode.h>
-#include "utf8-to-utf16.hpp"
+#include "utf16.hpp"
 #endif
 
 #ifdef CORRADE_TARGET_EMSCRIPTEN

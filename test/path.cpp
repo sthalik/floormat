@@ -17,7 +17,7 @@
 #include <cr/StructuredBindings.h>
 #include <mg/Functions.h>
 #ifdef _WIN32
-#include "compat/utf8-to-utf16.hpp"
+#include "compat/utf16.hpp"
 #include <cwchar>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

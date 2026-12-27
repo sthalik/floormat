@@ -1,5 +1,5 @@
 #ifdef _WIN32
-#include "utf8-to-utf16.hpp"
+#include "utf16.hpp"
 #include "scratch-buffer.inl"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
