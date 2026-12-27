@@ -1051,12 +1051,11 @@ void Slab_ContendedRandomArrayReplacement(benchmark::State& state)
 }
 
 // Each thread allocates N arrays of 32 to 256 KiB and frees them, like a program's temporary arrays.
-template<typename Resource, u32 N, bool IsEveryCacheLineWritten>
-void Slab_ContendedAllocateThenDeallocateArrays(benchmark::State& state)
+template<u32 N, bool IsEveryCacheLineWritten, typename Resource>
+void allocate_then_deallocate_arrays(benchmark::State& state, Resource& r)
 {
     constexpr u32 num_sizes = 1024;
     static_assert(num_sizes % N == 0);
-    static Resource r;
     std::mt19937_64 rng{0x9e3779b97f4a7c15 * (u64)(state.thread_index() + 1)};
     Array<u32> sizes = mapped_array<u32>(num_sizes);
     for (u32& size : sizes)
@@ -1078,6 +1077,22 @@ void Slab_ContendedAllocateThenDeallocateArrays(benchmark::State& state)
         i = (i + N) % num_sizes;
     }
     state.SetItemsProcessed(state.iterations() * N);
+}
+
+template<typename Resource, u32 N, bool IsEveryCacheLineWritten>
+void Slab_ContendedAllocateThenDeallocateArrays(benchmark::State& state)
+{
+    static Resource r;
+    allocate_then_deallocate_arrays<N, IsEveryCacheLineWritten>(state, r);
+}
+
+template<typename Resource> Resource* resource_of_current_run;
+
+// Every run starts with a new allocator, so its first arrays are in memory that no earlier run wrote to.
+template<typename Resource, u32 N>
+void Slab_ContendedAllocateThenDeallocateArraysInNewAllocator(benchmark::State& state)
+{
+    allocate_then_deallocate_arrays<N, true>(state, *resource_of_current_run<Resource>);
 }
 
 // Each allocation fits neither a listed freed array nor a free extent, so allocate_extent() first coalesces
@@ -1330,6 +1345,23 @@ void register_cases(const std::string& name)
                                  &Slab_ArrayReallocatedBetweenTwoSizes<Resource>);
     register_cases_with_n<Resource, 4096>(name);
     register_cases_with_n<Resource, 262144>(name);
+}
+
+template<typename Resource>
+void register_new_allocator_cases(const std::string& name)
+{
+    benchmark::Benchmark* const b = benchmark::RegisterBenchmark(
+        "Slab_ContendedAllocateThenDeallocateArraysInNewAllocator/" + name + "/n:4",
+        &Slab_ContendedAllocateThenDeallocateArraysInNewAllocator<Resource, 4>);
+    b->Setup([](const benchmark::State&) { resource_of_current_run<Resource> = new Resource; });
+    b->Teardown([](const benchmark::State&) {
+        delete resource_of_current_run<Resource>;
+        resource_of_current_run<Resource> = nullptr;
+    });
+    // With many more iterations, most arrays would reuse memory that is already in the CPU's caches.
+    b->Iterations(16)->UseRealTime();
+    for (int num_threads : {1, 2, 4, 8, 12, 16, 24})
+        b->Threads(num_threads);
 }
 
 template<typename Resource>
@@ -1614,6 +1646,7 @@ void register_large_heap_cases(const std::string& name)
         "multi_threaded/decommit_policy:freed_byte_threshold/decommit_delay_in_passes:1");
     register_contended_cases<new_delete_resource>("new_delete");
     register_contended_cases<slab_resource<multi_threaded>>("multi_threaded");
+    register_new_allocator_cases<slab_resource<multi_threaded>>("multi_threaded");
     register_replacement_cases<new_delete_resource>("new_delete");
     register_replacement_cases<slab_resource<single_threaded>>("single_threaded");
     register_replacement_cases<slab_resource<multi_threaded>>("multi_threaded");
