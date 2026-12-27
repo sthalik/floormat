@@ -110,7 +110,6 @@
 
 /* Unicode helpers for Windows */
 #ifdef CORRADE_TARGET_WINDOWS
-#include <cr/Unicode.h>
 #include "utf16.hpp"
 #endif
 
@@ -658,7 +657,8 @@ Containers::Optional<Containers::String> moduleFileName(const HMODULE module, co
         Utility::Implementation::printWindowsErrorString(err, error);
         return {};
     }
-    return fromNativeSeparators(Utility::Unicode::narrow(Containers::ArrayView<const wchar_t>{path.data(), size}));
+    ScratchBuffer<char> buffer;
+    return fromNativeSeparators(utf16_to_utf8(buffer, Containers::ArrayView<const wchar_t>{path.data(), size}));
 }
 
 }
@@ -818,7 +818,8 @@ Containers::Optional<Containers::String> currentDirectory() {
         Utility::Implementation::printWindowsErrorString(err, error);
         return {};
     }
-    return fromNativeSeparators(Utility::Unicode::narrow(Containers::ArrayView<const wchar_t>{path.data(), size}));
+    ScratchBuffer<char> buffer;
+    return fromNativeSeparators(utf16_to_utf8(buffer, Containers::ArrayView<const wchar_t>{path.data(), size}));
 
     /* Use the root path on Emscripten */
     #elif defined(CORRADE_TARGET_EMSCRIPTEN)
@@ -881,7 +882,8 @@ Containers::Optional<Containers::String> homeDirectory() {
         Utility::Implementation::printWindowsErrorString(err, HRESULT_FACILITY(result) == FACILITY_WIN32 ? HRESULT_CODE(result) : DWORD(result));
         return {};
     }
-    return fromNativeSeparators(Utility::Unicode::narrow(path));
+    ScratchBuffer<char> buffer;
+    return fromNativeSeparators(utf16_to_utf8(buffer, path));
 
     /* Other */
     #else
@@ -936,7 +938,8 @@ Containers::Optional<Containers::String> configurationDirectory(const Containers
         Utility::Implementation::printWindowsErrorString(err, HRESULT_FACILITY(result) == FACILITY_WIN32 ? HRESULT_CODE(result) : DWORD(result));
         return {};
     }
-    return join(fromNativeSeparators(Utility::Unicode::narrow(path)), applicationName);
+    ScratchBuffer<char> buffer;
+    return join(fromNativeSeparators(utf16_to_utf8(buffer, path)), applicationName);
 
     /* Other not implemented */
     #else
@@ -988,10 +991,11 @@ Containers::Optional<Containers::String> temporaryDirectory() {
 
     /* Strip the trailing backslash unless it's the root's, as "C:" is the
        current directory of drive C */
-    Containers::String out = Utility::Unicode::narrow(Containers::arrayView(path).prefix(size));
+    ScratchBuffer<char> buffer;
+    Containers::StringView out = utf16_to_utf8(buffer, Containers::ArrayView<const wchar_t>{path, size});
     if(out.size() > rootSize(out, isExtendedLengthPath(out)))
-        out = Containers::String{out.exceptSuffix(1)};
-    return fromNativeSeparators(Utility::move(out));
+        out = out.exceptSuffix(1);
+    return fromNativeSeparators(out);
     #else
     Error{} << "Path::temporaryDirectory(): not implemented on this platform";
     return {};
@@ -1137,6 +1141,7 @@ Containers::Optional<Containers::Array<Containers::String>> list(const Container
     Containers::ScopeGuard closeHandle{hFile, FindClose};
 
     Containers::Array<Containers::String> list;
+    ScratchBuffer<char> fileBuffer;
 
     /* FindFirstFileW() already put the first entry into `data`. It's usually
        `.`, but drive roots have no dot entries, so it can be a regular file. */
@@ -1148,11 +1153,11 @@ Containers::Optional<Containers::Array<Containers::String>> list(const Container
         /** @todo symlink support */
         /** @todo are there any special files in WINAPI? */
 
-        Containers::String file = Utility::Unicode::narrow(data.cFileName);
+        const Containers::StringView file = utf16_to_utf8(fileBuffer, data.cFileName);
         if((flags >= ListFlag::SkipDotAndDotDot) && (file == "."_s || file == ".."_s))
             continue;
 
-        arrayAppend(list, Utility::move(file));
+        arrayAppend(list, file);
     } while(FindNextFileW(hFile, &data));
 
     const DWORD error = GetLastError();

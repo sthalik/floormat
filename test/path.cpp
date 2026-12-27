@@ -229,6 +229,29 @@ void test_utf8_to_utf16()
     check("\xff\xff"_s, L"\ufffd\ufffd");
     check(""_s, L"");
 }
+
+void test_utf16_to_utf8()
+{
+    ScratchBuffer<char> buffer;
+
+    const auto check = [&](const auto& text, StringView expected) {
+        const StringView actual = utf16_to_utf8(buffer, text);
+        fm_assert_equal(expected, actual);
+        fm_assert(actual.data() == buffer.data());
+        fm_assert_equal((size_t)buffer.size(), actual.size());
+        fm_assert(actual.flags() >= StringViewFlag::NullTerminated);
+        fm_assert(buffer.data()[buffer.size()] == 0);
+    };
+
+    check(L"", ""_s);
+    check(L"\u017c\U0001f34c.txt", "\xc5\xbc\xf0\x9f\x8d\x8c.txt"_s);
+    check(L"\u4e2d\u6587", "\xe4\xb8\xad\xe6\x96\x87"_s);
+    check(L"a\xd83c", "a\xef\xbf\xbd"_s);
+    check(ArrayView<const wchar_t>{L"abcdef", 3}, "abc"_s);
+    const wchar_t padded[8] = L"abc";
+    check(padded, "abc"_s);
+    check(ArrayView<const wchar_t>{}, ""_s);
+}
 #endif
 
 void test_native_separators()
@@ -1135,6 +1158,7 @@ void test_path()
 
 #ifdef _WIN32
     test_utf8_to_utf16();
+    test_utf16_to_utf8();
 #endif
     test_native_separators();
     test_split_path();
