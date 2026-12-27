@@ -225,6 +225,7 @@ constexpr T* inplace_array<T, N>::insert(const T* pos, NoInitT, u32 count)
     if constexpr (!std::is_trivially_destructible_v<T>)
         for (T* p = first; p != old_last && p != first + count; ++p)
             destroy_at(p);
+    make_elements_uninitialized(i, i + count < old_size ? i + count : old_size);
     return first;
 }
 

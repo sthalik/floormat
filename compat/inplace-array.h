@@ -74,6 +74,7 @@ class inplace_array
 
     constexpr void start_storage_lifetime();
     constexpr void start_storage_lifetime(const T& value);
+    constexpr void make_elements_uninitialized(u32 first, u32 last);
     constexpr void annotate_contiguous_container(u32 old_size, u32 new_size) noexcept;
 
 public:
@@ -270,6 +271,22 @@ constexpr void inplace_array<T, N>::start_storage_lifetime(const T& value)
 }
 
 template<typename T, usize N>
+constexpr void inplace_array<T, N>::make_elements_uninitialized(u32 first, u32 last)
+{
+    if consteval
+    {
+        for (u32 i = first; i < last; i++)
+        {
+            // Assigning to a destroyed int isn't a constant expression.
+            if constexpr (std::is_trivially_default_constructible_v<T>)
+                ::new (static_cast<void*>(data() + i)) T;
+            else if constexpr (std::is_trivially_destructible_v<T>)
+                destroy_at(data() + i);
+        }
+    }
+}
+
+template<typename T, usize N>
 constexpr void inplace_array<T, N>::annotate_contiguous_container([[maybe_unused]] u32 old_size,
                                                                   [[maybe_unused]] u32 new_size) noexcept
 {
@@ -376,6 +393,7 @@ constexpr T& inplace_array<T, N>::unchecked_push_back(NoInitT)
     fm_debug3_assert(size() < capacity());
     if (std::is_constant_evaluated() && empty())
         start_storage_lifetime();
+    make_elements_uninitialized(size(), size() + 1);
     annotate_contiguous_container(size(), size() + 1);
     return data()[_size++];
 }

@@ -112,6 +112,7 @@ constexpr void inplace_array<T, N>::resize(NoInitT, u32 count)
     {
         if (std::is_constant_evaluated() && empty())
             start_storage_lifetime();
+        make_elements_uninitialized(size(), count);
         annotate_contiguous_container(size(), count);
         _size = (stored_size_type)count;
     }

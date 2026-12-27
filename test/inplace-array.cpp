@@ -462,6 +462,81 @@ constexpr bool test_rbegin_rend()
     return true;
 }
 
+constexpr bool test_assign_to_uninitialized_elements()
+{
+    inplace_array<int, 6> a{2};
+    a.resize(NoInit, 3);
+    a[1] = 3;
+    a[2] = 5;
+    a.push_back(NoInit) = 7;
+    *a.insert(a.begin() + 1, NoInit) = 11;
+    fm_assert(has_values(a, {2, 11, 3, 5, 7}));
+    return true;
+}
+
+constexpr inplace_array<int, 4> constant_ints = [] {
+    inplace_array<int, 4> a(NoInit, 2);
+    a[0] = 2;
+    a[1] = 3;
+    return a;
+}();
+static_assert(constant_ints.size() == 2 && constant_ints[0] == 2 && constant_ints[1] == 3);
+
+template<typename T, auto AddElement, bool IsConstructed>
+constexpr int read_new_element()
+{
+    inplace_array<T, 4> a;
+    T& x = AddElement(a);
+    if constexpr (IsConstructed)
+        construct_at(&x, 5);
+    return value_of(x);
+}
+
+// Reading an uninitialized element isn't a constant expression, which leaves the requirement unsatisfied.
+template<typename T, auto AddElement, bool IsConstructed>
+concept can_read_new_element = requires {
+    typename std::integral_constant<int, read_new_element<T, AddElement, IsConstructed>()>;
+};
+
+template<typename T, auto... AddElement>
+constexpr bool is_new_element_uninitialized =
+    (... && (can_read_new_element<T, AddElement, true> && !can_read_new_element<T, AddElement, false>));
+
+constexpr auto resize_empty = [](auto& a) -> auto& { a.resize(NoInit, 1); return a[0]; };
+constexpr auto resize_non_empty = [](auto& a) -> auto& { a.emplace_back(2); a.resize(NoInit, 2); return a[1]; };
+constexpr auto resize_after_pop_back = [](auto& a) -> auto& {
+    a.emplace_back(2);
+    a.emplace_back(3);
+    a.pop_back();
+    a.resize(NoInit, 2);
+    return a[1];
+};
+constexpr auto push_back = [](auto& a) -> auto& { a.emplace_back(2); return a.push_back(NoInit); };
+constexpr auto unchecked_push_back = [](auto& a) -> auto& { a.emplace_back(2); return a.unchecked_push_back(NoInit); };
+constexpr auto try_push_back = [](auto& a) -> auto& { a.emplace_back(2); return *a.try_push_back(NoInit); };
+constexpr auto insert_one = [](auto& a) -> auto& { a.emplace_back(2); return *a.insert(a.begin(), NoInit); };
+template<u32 I>
+constexpr auto insert_two = [](auto& a) -> auto& {
+    a.emplace_back(2);
+    auto* p = a.insert(a.begin(), NoInit, 2);
+    construct_at(p + (1 - I), 3);
+    return p[I];
+};
+
+template<typename T>
+constexpr bool is_new_element_uninitialized_in_non_empty_array =
+    is_new_element_uninitialized<T, resize_non_empty, resize_after_pop_back, push_back, unchecked_push_back,
+                                 try_push_back, insert_one, insert_two<0>, insert_two<1>>;
+
+static_assert(is_new_element_uninitialized<int, resize_empty>);
+static_assert(is_new_element_uninitialized<with_default_member, resize_empty>);
+static_assert(is_new_element_uninitialized<user_provided_destructor<true>, resize_empty>);
+static_assert(is_new_element_uninitialized_in_non_empty_array<int>);
+static_assert(is_new_element_uninitialized_in_non_empty_array<with_default_member>);
+static_assert(is_new_element_uninitialized_in_non_empty_array<triple>);
+static_assert(is_new_element_uninitialized_in_non_empty_array<user_provided_destructor<true>>);
+static_assert(is_new_element_uninitialized_in_non_empty_array<user_provided_destructor<false>>);
+
 static_assert(std::is_same_v<inplace_array<int, 5>::reverse_iterator, reverse_iterator<int*>>);
 static_assert(std::is_same_v<inplace_array<int, 5>::const_reverse_iterator, reverse_iterator<const int*>>);
 
@@ -490,6 +565,7 @@ static_assert(test_comparison<triple>());
 static_assert(test_comparison<less_only>());
 static_assert(test_comparison<counted<false>>());
 static_assert(test_equality_comparable_only());
+static_assert(test_assign_to_uninitialized_elements());
 
 String long_string(u32 i)
 {
@@ -591,6 +667,7 @@ void Test::test_inplace_array()
     fm_assert(test_comparison<less_only>());
     fm_assert(test_comparison<counted<true>>());
     fm_assert(test_equality_comparable_only());
+    fm_assert(test_assign_to_uninitialized_elements());
     test_strings();
     test_non_constexpr_default_ctor();
     test_move_only();
