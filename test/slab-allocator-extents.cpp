@@ -435,8 +435,10 @@ template<u32 Size>
 template<u32 BufferBytes>
 [[fm_noinline]] void test_first_cached_arrays_freed_together()
 {
-    constexpr slab::tunables tunables{.bytes_until_superpages = slab::tunables::no_superpages,
-                                      .buffer_source = slab::buffer_source::slabs};
+    // GCC 16.2 crashes on `constexpr slab::tunables tunables{...}` when it depends on no template parameter.
+    // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=126811
+    constexpr auto tunables = slab::tunables{.bytes_until_superpages = slab::tunables::no_superpages,
+                                             .buffer_source = slab::buffer_source::slabs};
     using R = slab::memory_resource<void, tunables>;
     constexpr auto P = R::template pool_constants<BufferBytes, 16>;
     constexpr u32 max_cached = BufferBytes <= 512 ? slab::detail::small_array_cache::max_cached_buffers
