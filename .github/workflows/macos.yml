@@ -1,0 +1,69 @@
+name: macos
+
+on:
+  push:
+    branches: [ master, wip ]
+  pull_request:
+    branches: [ master, wip ]
+
+env:
+  BUILD_TYPE: Debug
+
+# Separate from cmake.yml because GitHub cancels a job that gets no Mac within 15 minutes, failing the whole run.
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26
+        #- macos-26-intel
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    # Homebrew stopped building Intel packages in 2026, so that job uses Xcode's clang and the SDL2 submodule.
+    - name: Install dependencies
+      run: |
+        if [ "$RUNNER_ARCH" = ARM64 ]; then
+          brew install SDL2 google-benchmark llvm opencv
+          echo "LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
+        else
+          echo "LLVM_BIN=/usr/bin" >> "$GITHUB_ENV"
+        fi
+
+    - uses: abdes/gha-setup-ninja@master
+      with:
+        version: 1.11.1
+
+    - name: Configure
+      run: /usr/bin/env CC="$LLVM_BIN/clang" CXX="$LLVM_BIN/clang++" cmake -G "Ninja" -S . -B build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
+
+    - name: Build
+      run: cmake --build build --config ${{env.BUILD_TYPE}} --target install
+
+    - name: Check that the opencv tools were built
+      run: ls build/install/bin/floormat-anim-crop-tool* build/install/bin/floormat-wall-tileset-tool*
+      if: runner.arch == 'ARM64'
+
+    - name: Test without a GL context
+      run: |
+        cd build/install
+        export MAGNUM_LOG=verbose UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
+        lldb --batch -o "command script import ../../.github/lldbscript.py" -- bin/floormat-test --no-gl
+      shell: bash
+      timeout-minutes: 60
+      if: ${{ !cancelled() }}
+
+    # floormat-test --no-gl runs these tests in the default build. These are the builds it never gets.
+    - name: Test atomics, the work-stealing deque and the slab allocator
+      run: |
+        sh .github/test-atomic.sh "$LLVM_BIN/clang" "$LLVM_BIN/clang++" -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
+        sh .github/test-atomic.sh "$LLVM_BIN/clang" "$LLVM_BIN/clang++" -O1 -fsanitize=thread
+        sh .github/test-atomic.sh "$LLVM_BIN/clang" "$LLVM_BIN/clang++" -O2 -DFM_NO_PLATFORM_ATOMIC_WAIT
+        sh .github/test-atomic.sh "$LLVM_BIN/clang" "$LLVM_BIN/clang++" -O2 -mmacosx-version-min=14.0
+      timeout-minutes: 60
+      if: ${{ !cancelled() }}

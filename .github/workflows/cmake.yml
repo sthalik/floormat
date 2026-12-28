@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025-vs2026, windows-11-vs2026-arm, macos-26]
+        os: [ubuntu-26.04, windows-2025-vs2026, windows-11-vs2026-arm]
         include:
         - os: ubuntu-26.04
           # Ubuntu 26.04's GCC 16.0.1 adds 2^32 - 1 in place of -1 to a u32 loop counter widened to 64 bits.
@@ -32,8 +32,6 @@ jobs:
             # Docker's default seccomp profile forbids disabling ASLR.
             options: --security-opt seccomp=unconfined
           cmake: /usr/bin/env USER=runner CC=gcc-16 CXX=g++-16 cmake
-        - os: macos-26
-          cmake: /usr/bin/env CC="$(brew --prefix llvm)/bin/clang" CXX="$(brew --prefix llvm)/bin/clang++" cmake
         - os: windows-2025-vs2026
           cmake: .\.github\workflows\build-windows.bat cmake
           toolchain: cmake/clang-cl.cmake
@@ -56,11 +54,6 @@ jobs:
         apt-get -q -y install libgl1-mesa-dri libgl-dev libglx-dev xorg-dev xvfb libopencv-dev
         apt-get -q -y install libsdl2-dev
       if: runner.os == 'Linux'
-
-    - name: Install OSX dependencies
-      run: |
-        brew install SDL2 google-benchmark llvm opencv
-      if: runner.os == 'macOS'
 
     - name: Install MSVC preview tools and v143
       run: |
@@ -161,15 +154,6 @@ jobs:
       timeout-minutes: 60
       if: ${{ !cancelled() && runner.os == 'Linux' }}
 
-    - name: Test without a GL context
-      run: |
-        cd build/install
-        export MAGNUM_LOG=verbose UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=$PWD/../../.github/ubsan.supp
-        lldb --batch -o "command script import ../../.github/lldbscript.py" -- bin/floormat-test --no-gl
-      shell: bash
-      timeout-minutes: 60
-      if: ${{ !cancelled() && runner.os == 'macOS' }}
-
     # liblldb.dll imports python3.dll.
     - uses: actions/setup-python@v5
       with:
@@ -189,17 +173,7 @@ jobs:
       timeout-minutes: 60
       if: ${{ !cancelled() && runner.os == 'Windows' }}
 
-    # floormat-test --no-gl runs these tests in the default build. These are the builds it never gets: sanitizers on macOS, and the mutex/condvar fallback of atomic_wait.
-    - name: Test atomics, the work-stealing deque and the slab allocator
-      run: |
-        llvm=$(brew --prefix llvm)/bin
-        sh .github/test-atomic.sh $llvm/clang $llvm/clang++ -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
-        sh .github/test-atomic.sh $llvm/clang $llvm/clang++ -O1 -fsanitize=thread
-        sh .github/test-atomic.sh $llvm/clang $llvm/clang++ -O2 -DFM_NO_PLATFORM_ATOMIC_WAIT
-        sh .github/test-atomic.sh $llvm/clang $llvm/clang++ -O2 -mmacosx-version-min=14.0
-      timeout-minutes: 60
-      if: ${{ !cancelled() && runner.os == 'macOS' }}
-
+    # floormat-test --no-gl never tests atomic_wait's mutex/condvar fallback, which the default build leaves out.
     - name: Test the atomic_wait fallback and the slab allocator
       run: |
         sh .github/test-atomic.sh gcc-16 g++-16 -O2 -DFM_NO_PLATFORM_ATOMIC_WAIT
