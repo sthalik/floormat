@@ -13,6 +13,9 @@ else()
          CMAKE_C_FLAGS_DEBUG "-O3 -DNDEBUG -g -ggdb"
          CMAKE_CXX_FLAGS_DEBUG "-O3 -DNDEBUG -g -ggdb")
     add_compile_options(-fsanitize=address,undefined)
+    # With any of these, GCC 16 doesn't treat comparing an object's address with nullptr as a constant expression.
+    # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=71962
+    add_compile_options(-fno-sanitize=null,nonnull-attribute,returns-nonnull-attribute)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
