@@ -217,7 +217,7 @@ struct slab_free_bitmap
     // In 16-byte units from the arena's base, or (u32)-1 after the slab went back to the arena.
     u32 first_buffer_offset;
     u32 num_allocated_buffers;
-    alignas(8) u64 summary;
+    u64 summary;
     u64 words[NumWords];
 };
 
