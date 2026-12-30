@@ -7,6 +7,7 @@
 #include <cr/Array.h>
 #include <cr/StringView.h>
 #ifdef _WIN32
+#include <csignal>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -74,6 +75,8 @@ void prepare_process_for_xfail_test()
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     SetErrorMode(GetErrorMode() | SEM_NOGPFAULTERRORBOX);
+    // Without a handler, abort() runs thread_local destructors, which deadlock on a lock the failed code holds.
+    std::signal(SIGABRT, [](int) { TerminateProcess(GetCurrentProcess(), 3); });
 #endif
 #if fm_ASAN || fm_TSAN
     // CLion sets log_path and shows every report written there as an error.
