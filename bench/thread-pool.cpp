@@ -1,18 +1,14 @@
+#include "pinned-thread-pool.hpp"
 #include "compat/assert.hpp"
-#include "compat/thread-pool.hpp"
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <thread>
-#include <vector>
-#include <benchmark/benchmark.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #else
-#include <sched.h>
 #include <time.h>
 #endif
 
@@ -22,48 +18,6 @@ namespace {
 
 using namespace std::chrono_literals;
 using std::chrono::steady_clock;
-
-// compat/cpu-topology.hpp's set_current_thread_affinity and process_affinity_mask will replace these two.
-std::vector<u32> allowed_cpus()
-{
-    std::vector<u32> cpus;
-#ifdef _WIN32
-    DWORD_PTR process_mask = 0, system_mask = 0;
-    fm_assert(GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask));
-    for (u32 i = 0; i < sizeof(process_mask) * 8; ++i)
-        if (process_mask >> i & 1)
-            cpus.push_back(i);
-#elifdef __linux__
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    fm_assert(sched_getaffinity(0, sizeof(set), &set) == 0);
-    for (u32 i = 0; i < CPU_SETSIZE; ++i)
-        if (CPU_ISSET(i, &set))
-            cpus.push_back(i);
-#else
-    for (u32 i = 0; i < std::thread::hardware_concurrency(); ++i)
-        cpus.push_back(i);
-#endif
-    return cpus;
-}
-
-void set_current_thread_affinity(const std::vector<u32>& cpus)
-{
-#ifdef _WIN32
-    DWORD_PTR mask = 0;
-    for (u32 i : cpus)
-        mask |= DWORD_PTR{1} << i;
-    fm_assert(SetThreadAffinityMask(GetCurrentThread(), mask));
-#elifdef __linux__
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    for (u32 i : cpus)
-        CPU_SET(i, &set);
-    fm_assert(sched_setaffinity(0, sizeof(set), &set) == 0);
-#else
-    (void)cpus;
-#endif
-}
 
 u64 process_cpu_time_ns()
 {
@@ -77,59 +31,6 @@ u64 process_cpu_time_ns()
     fm_assert(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0);
     return (u64)ts.tv_sec * 1000000000 + (u64)ts.tv_nsec;
 #endif
-}
-
-void burn_cpu_for(std::chrono::nanoseconds duration)
-{
-    const auto deadline = steady_clock::now() + duration;
-    while (steady_clock::now() < deadline)
-    {
-    }
-}
-
-// Runs fn(pool). On Windows and Linux, the calling thread runs on the lowest allowed logical processor and
-// worker i on the i-th one after it, and the calling thread may use all of them again afterwards.
-template<typename F>
-void run_on_pinned_pool(benchmark::State& state, thread_pool_options options, F&& fn)
-{
-    const std::vector<u32> cpus = allowed_cpus();
-    if (cpus.size() < options.num_threads)
-        state.SkipWithError("the process may run on fewer logical processors than the pool has threads");
-    else
-    {
-        set_current_thread_affinity({cpus[0]});
-        options.start_handler = [&cpus](u32 worker_index) noexcept {
-            set_current_thread_affinity({cpus[worker_index]});
-        };
-        {
-            ThreadPool pool{move(options)};
-            fn(pool);
-        }
-        set_current_thread_affinity(cpus);
-    }
-}
-
-double to_seconds(steady_clock::duration t)
-{
-    return std::chrono::duration<double>(t).count();
-}
-
-u64 to_nanoseconds(steady_clock::duration t)
-{
-    return (u64)std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
-}
-
-// Sorts times_ns.
-void set_time_counters(benchmark::State& state, std::vector<u64>& times_ns)
-{
-    if (times_ns.empty())
-        return;
-    std::sort(times_ns.begin(), times_ns.end());
-    const usize n = times_ns.size();
-    state.counters["min_ns"] = (double)times_ns[0];
-    state.counters["median_ns"] = (double)times_ns[n / 2];
-    state.counters["p99_ns"] = (double)times_ns[(n * 99 + 99) / 100 - 1];
-    state.counters["max_ns"] = (double)times_ns[n - 1];
 }
 
 void ThreadPool_Wake(benchmark::State& state)
