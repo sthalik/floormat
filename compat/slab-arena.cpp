@@ -708,6 +708,13 @@ extent_bounds take_free_extent_at(arena& a, u32 start)
     }
 }
 
+// A pass zeroes the count of an extent without a whole page to decommit, though its pages stay committed.
+u32 num_committed_pagemap_units(const extent_bounds& e)
+{
+    return e.state.has_decommitted_pages || e.state.has_lazily_decommitted_pages
+           ? e.state.num_committed_pagemap_units : num_pagemap_units(e.end - e.start);
+}
+
 // Returns the extent [start, end) merged with the free extents on either side, which leave their lists.
 template<decommit_policy DecommitPolicy>
 [[fm_always_inline]] extent_bounds merge_with_adjacent_free_extents(arena& a, usize start, usize end,
@@ -731,7 +738,7 @@ template<decommit_policy DecommitPolicy>
         merged_start = prev.start;
         state.has_decommitted_pages |= prev.state.has_decommitted_pages;
         state.has_lazily_decommitted_pages |= prev.state.has_lazily_decommitted_pages;
-        num_committed_units += prev.state.num_committed_pagemap_units + 1;
+        num_committed_units += num_committed_pagemap_units(prev) + 1;
         if (start - merged_start > largest_part_bytes)
         {
             largest_part_bytes = start - merged_start;
@@ -746,7 +753,7 @@ template<decommit_policy DecommitPolicy>
         merged_end = next.end;
         state.has_decommitted_pages |= next.state.has_decommitted_pages;
         state.has_lazily_decommitted_pages |= next.state.has_lazily_decommitted_pages;
-        num_committed_units += next.state.num_committed_pagemap_units + 1;
+        num_committed_units += num_committed_pagemap_units(next) + 1;
         if (merged_end - end > largest_part_bytes)
             state.num_decommit_passes_since_freed = next.state.num_decommit_passes_since_freed;
     }

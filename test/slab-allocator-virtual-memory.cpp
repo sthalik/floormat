@@ -1137,6 +1137,41 @@ template<slab::thread_model Model>
     fm_assert(r.arena().num_allocated_array_extents == 0);
 }
 
+// Neither of two free extents holds a whole 2 MiB page to decommit. Merged, both still count as committed.
+[[fm_noinline]] void test_committed_bytes_of_merged_extents_without_whole_superpage()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 8 << 20,
+                                      .buffer_source = slab::buffer_source::slabs,
+                                      .decommit_policy = slab::decommit_policy::freed_byte_threshold,
+                                      .freed_byte_decommit_threshold = 1 << 20,
+                                      .decommit_delay_in_passes = 0};
+    using R = slab::memory_resource<void, tunables>;
+    constexpr u32 bytes = 3 << 19, small_bytes = 65536, longer_bytes = 4 << 20;
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    void* const first = r.allocate_array<16>(tunables.bytes_until_superpages);
+    if (arena.bytes_until_superpages != slab::tunables::no_superpages)
+    {
+        char* const p = static_cast<char*>(r.allocate_array<16>(bytes));
+        void* const small = r.allocate_array<16>(small_bytes);
+        void* const q = r.allocate_array<16>(bytes);
+        void* const last = r.allocate_array<16>(small_bytes);
+        fm_assert(p == arena.base + tunables.bytes_until_superpages && q == p + bytes + small_bytes);
+        r.deallocate_array<16>(p, bytes);
+        r.deallocate_array<16>(q, bytes);
+        fm_assert(arena.num_automatic_decommit_passes == 2 && arena.num_extents_decommitted == 0);
+        r.deallocate_array<16>(small, small_bytes);
+        // No free extent holds this array, so allocating it merges the three.
+        void* const longer = r.allocate_array<16>(longer_bytes);
+        fm_assert(arena.num_automatic_decommit_passes == 2);
+        fm_assert(arena.decommittable_free_extent_bytes == 2 * bytes + small_bytes);
+        r.deallocate_array<16>(longer, longer_bytes);
+        r.deallocate_array<16>(last, small_bytes);
+    }
+    r.deallocate_array<16>(first, tunables.bytes_until_superpages);
+}
+
 template<slab::thread_model Model, slab::decommit_policy DecommitPolicy, bool IsFreeExtentDecommittedLazily>
 [[fm_noinline]] void test_automatic_decommitting()
 {
@@ -1523,6 +1558,7 @@ void run_slab_allocator_virtual_memory_tests()
     else
         fm_assert(errno == EINVAL);
 #endif
+    test_committed_bytes_of_merged_extents_without_whole_superpage();
     test_superpages_of_free_extents<false>();
     test_superpages_of_free_extents<true>();
     test_decommitted_free_extents<single_threaded, false>();
