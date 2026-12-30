@@ -75,10 +75,15 @@ namespace detail {
 
 template<typename T, auto Resource> consteval auto* global_resource() noexcept
 {
-    if constexpr (std::is_pointer_v<decltype(Resource)>)
-        return Resource;
-    else
-        return std::remove_cv_t<decltype(Resource)>::template resource<T>;
+    constexpr auto* resource = [] {
+        if constexpr (std::is_pointer_v<decltype(Resource)>)
+            return Resource;
+        else
+            return std::remove_cv_t<decltype(Resource)>::template resource<T>;
+    }();
+    static_assert(!has_global_resource<std::remove_pointer_t<decltype(resource)>>,
+                  "global_std_allocator needs a memory_resource<void>, use std_allocator for a tagged one");
+    return resource;
 }
 
 } // namespace detail
