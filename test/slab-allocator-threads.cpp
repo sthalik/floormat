@@ -1015,8 +1015,8 @@ template<u32 Size, slab::tunables Tunables, u32 NumThreads>
         {
             const auto* const s = r.template pool_state<Size, 16>();
             const auto& cache = slab::detail::current_thread_cache;
-            const i32 n = s ? cache.bins[s->thread_cache_key]->owned_slabs.net_allocated_buffers : 0;
-            fm_assert(!s || s->num_allocated_buffers + (u32)n == num_live + num_shared + num_cached);
+            const u32 n = s ? cache.bins[s->thread_cache_key]->owned_slabs.net_allocated_buffers : 0;
+            fm_assert(!s || s->num_allocated_buffers + n == num_live + num_shared + num_cached);
         }
         else
             (void)num_cached;

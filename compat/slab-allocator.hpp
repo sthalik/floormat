@@ -480,9 +480,9 @@ struct owned_slab_state
     char* first_buffer_address_of_last_deallocation;
     u32 slab_of_last_deallocation;
     u32 slab_bytes_of_last_deallocation;
-    // Buffers the thread allocated minus those it freed without the pool's lock. Stored with relaxed atomic stores,
-    // since num_allocated_buffers_with_thread_owned_slabs() reads it from other threads.
-    i32 net_allocated_buffers;
+    // Buffers the thread allocated minus those it freed without the pool's lock, modulo 2^32. Stored with relaxed
+    // atomic stores, since num_allocated_buffers_with_thread_owned_slabs() reads it from other threads.
+    u32 net_allocated_buffers;
     // Slabs on the list that the thread's own frees emptied, at most pool_constants::max_kept_empty_owned_slabs.
     u32 num_kept_empty_slabs;
 };

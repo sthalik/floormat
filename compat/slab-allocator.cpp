@@ -501,7 +501,7 @@ void mark_all_buffers_allocated(slab_free_bitmap<NumWords>& f, [[maybe_unused]] 
     }
 }
 
-void add_to_net_allocated_buffers(owned_slab_state& o, i32 n)
+void add_to_net_allocated_buffers(owned_slab_state& o, u32 n)
 {
     atomic_store(&o.net_allocated_buffers, atomic_load(&o.net_allocated_buffers, memory_order::relaxed) + n,
                  memory_order::relaxed);
@@ -700,7 +700,7 @@ template<u32 NumWords>
         f.summary |= u64{1} << w;
         f.num_allocated_buffers--;
     }
-    add_to_net_allocated_buffers(o, -1);
+    add_to_net_allocated_buffers(o, (u32)-1);
     // The current slab stays when empty, so allocating and freeing one buffer at a time takes no lock.
     if (&R[slab] != o.current_slab_record && is_slab_empty<NumWords>(P, f, slab))
         return keep_or_return_emptied_slab<NumWords>(pool, o, slab);
@@ -784,7 +784,7 @@ void deallocate_buffer_remotely(pool<thread_model::multi_threaded>& pool, thread
             atomic_fetch_or(&d.summary, u64{1} << w, memory_order::acq_rel);
     }
     if (bin)
-        add_to_net_allocated_buffers(bin->owned_slabs, -1);
+        add_to_net_allocated_buffers(bin->owned_slabs, (u32)-1);
     else
     {
         lock_pool(s);
@@ -829,7 +829,7 @@ template<u32 NumWords>
             if (summary & ~atomic_load(&d.summary, memory_order::acquire))
                 atomic_fetch_or(&d.summary, summary, memory_order::acq_rel);
         }
-        add_to_net_allocated_buffers(bin.owned_slabs, -(i32)(n - num_in_other_slabs));
+        add_to_net_allocated_buffers(bin.owned_slabs, num_in_other_slabs - n);
         flag_or_collect_remote_deallocations<NumWords>(pool, &bin, slab, current_thread_cache.slab_owner_id);
         n = num_in_other_slabs;
     }
@@ -933,7 +933,7 @@ template<u32 NumWords>
                 f.summary |= u64{1} << w;
                 f.num_allocated_buffers--;
             }
-            add_to_net_allocated_buffers(o, -1);
+            add_to_net_allocated_buffers(o, (u32)-1);
             return true;
         }
     }
@@ -1044,7 +1044,7 @@ u32 deallocate_buffers_in_owned_slab_of_last_deallocation(pool<thread_model::mul
             f.summary |= u64{1} << w;
             f.num_allocated_buffers -= num_freed;
         }
-        add_to_net_allocated_buffers(o, -(i32)num_freed);
+        add_to_net_allocated_buffers(o, 0u - num_freed);
         const u32 slab = o.slab_of_last_deallocation;
         if (o.record_of_last_deallocation != o.current_slab_record && is_slab_empty<NumWords>(P, f, slab))
             keep_or_return_emptied_slab<NumWords>(pool, o, slab);
@@ -1098,7 +1098,7 @@ template<u32 NumWords>
         if (summary & ~atomic_load(&d.summary, memory_order::acquire))
             atomic_fetch_or(&d.summary, summary, memory_order::acq_rel);
     }
-    add_to_net_allocated_buffers(bin.owned_slabs, -(i32)num_freed);
+    add_to_net_allocated_buffers(bin.owned_slabs, 0u - num_freed);
     flag_or_collect_remote_deallocations<NumWords>(pool, &bin, slab, current_thread_cache.slab_owner_id);
     return num_freed;
 }
@@ -1244,7 +1244,7 @@ char* allocate_buffers_from_owned_slabs(pool<thread_model::multi_threaded>& pool
     const u32 num_taken = n + 1 - j;
     if constexpr (NumWords > 1)
         f.num_allocated_buffers += num_taken;
-    add_to_net_allocated_buffers(o, (i32)num_taken);
+    add_to_net_allocated_buffers(o, num_taken);
     char* const p = static_cast<char*>(bin.buffers[n]);
     if (j) [[unlikely]]
         for (u32 k = 0; k + 1 < num_taken; k++)
@@ -1279,7 +1279,7 @@ void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_
         if (o.current_slab != (u32)-1)
             return_slab(o.current_slab);
     });
-    pool.s.num_allocated_buffers += (u32)o.net_allocated_buffers;
+    pool.s.num_allocated_buffers += o.net_allocated_buffers;
     unlock_pool(pool.s);
     o = state_without_owned_slabs;
 }
@@ -1464,7 +1464,7 @@ u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threa
     u32 ret = 0;
     thread_cache_lock.lock();
     for (const thread_cache_bin* bin = pool.s.first_thread_cache_bin; bin; bin = bin->next_of_pool)
-        ret += (u32)atomic_load(&bin->owned_slabs.net_allocated_buffers, memory_order::relaxed);
+        ret += atomic_load(&bin->owned_slabs.net_allocated_buffers, memory_order::relaxed);
     lock_pool(pool.s);
     ret += pool.s.num_allocated_buffers;
     unlock_pool(pool.s);
