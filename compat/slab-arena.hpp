@@ -48,7 +48,7 @@ consteval fixed_point_fraction::fixed_point_fraction(double value):
 // When memory is short, these changes make a memory_resource hold less of it, at the cost of speed.
 //
 // 1. Call release_unused_memory() after freeing a lot. It gives back all it can, whatever the tunables are.
-//    Without it, pools give back emptied slabs only when a new slab or large array finds no free extent to reuse.
+//    Without it, each pool by default keeps one empty slab until a new slab or large array finds no free extent.
 //    Under multi_threaded, each thread has to call it, because it empties only the calling thread's caches.
 // 2. Set bytes_until_superpages to no_superpages. Otherwise one live extent keeps its whole 2 MiB page committed.
 // 3. Set all of these to 0. The arena then gives back free extents each time it allocates or frees one.
@@ -127,9 +127,8 @@ struct tunables
     // When true, free extents reaching past bytes_until_superpages stay committed until release_unused_memory().
     // When false, they're decommitted with the others, and on Windows recommitted as small pages.
     bool is_free_superpage_kept_committed = false;
-    // When true, automatic decommitting keeps the commit charge until release_unused_memory(), and the system
-    // takes the pages back only when it needs memory. Off on Windows, where the commit charge can't exceed
-    // RAM plus pagefile.
+    // When true, the system takes automatically decommitted pages back only when it needs memory. Off on Windows,
+    // where they count against RAM plus pagefile until release_unused_memory().
 #ifdef _WIN32
     bool is_free_extent_decommitted_lazily = false;
 #else
@@ -226,8 +225,8 @@ struct arena
     // Free extents on no list while a thread commits or decommits pages without the lock.
     u32 num_unlisted_free_extents = 0;
     u32 num_extents_being_decommitted_automatically = 0;
-    // The decommit worklist holds free extents freed since the last automatic pass and those a pass may decommit.
-    // Its head was put on it last. Both are extent ends in 16-byte units, or (u32)-1.
+    // The decommit worklist holds the free extents that automatic passes visit. Its head was put on it last.
+    // Both are extent ends in 16-byte units, or (u32)-1.
     u32 decommit_worklist_head = (u32)-1, decommit_worklist_tail = (u32)-1;
     // As in dlmalloc, a split's remainder stays off the free lists for the next allocations while no other does.
     // Bounds are in 16-byte units, and end is 0 when there is none. Having no header, it keeps its state here.

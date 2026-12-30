@@ -565,8 +565,8 @@ void collect_remote_deallocations_while_pool_locked(const pool_constants& P,
         update_slab_bitmaps<NumWords>(P, s, slab, was_nonfull);
 }
 
-// Moves slab's free buffers to the pool's bitmaps. The caller holds the pool's lock and stored owned_by_pool in the
-// slab's owner word.
+// Moves slab's free buffers to the pool's bitmaps. The caller holds the pool's lock and stored owned_by_pool in
+// the slab's owner word.
 template<u32 NumWords>
 void return_slab_while_pool_locked(const pool_constants& P, pool_state<thread_model::multi_threaded>& s, u32 slab)
 {
@@ -859,8 +859,8 @@ void deallocate_buffer_in_slab(pool<thread_model::multi_threaded>& pool, thread_
         {
             if (atomic_compare_exchange(&R[slab].owner, owner, id, memory_order::acq_rel))
             {
-                // Threads whose remote deallocations aren't collected yet still have to flag the slab, and this thread
-                // collects them then.
+                // Threads whose remote deallocations aren't collected yet still have to flag the slab, and this
+                // thread collects them then.
                 add_to_owned_slab_list(R, bin->owned_slabs, slab);
                 if (deallocate_buffer_in_owned_slab<NumWords>(pool, bin->owned_slabs, slab, i))
                     set_slab_of_last_deallocation<NumWords>(pool, bin->owned_slabs, slab);

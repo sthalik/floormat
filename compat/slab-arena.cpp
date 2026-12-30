@@ -1493,8 +1493,8 @@ u64 committed_free_byte_low_watermark(const arena& a)
     return bytes < high_watermark ? bytes : high_watermark;
 }
 
-// Without is_forced, decommits lazily and skips recently freed extents and those under
-// min_decommitted_extent_bytes. The caller holds the lock, which is released during the system calls.
+// With is_forced, recently freed and small extents are decommitted too, and none lazily.
+// The caller holds the lock, which is released during the system calls.
 template<thread_model ThreadModel, decommit_policy DecommitPolicy>
 void decommit_extents_on_free_lists(arena& a, bool is_forced)
 {
@@ -1928,7 +1928,8 @@ allocate_from_free_extent:
                 if (start > f.start)
                     insert_into_free_list<DecommitPolicy>(a, (u32)(f.start / 16), (u32)(start / 16),
                                           remainder_state(f.state, start - f.start));
-                // Replacing the victim would relist it, writing its first and last 16 bytes after they have gone cold.
+                // Replacing the victim would relist it, writing its first and last 16 bytes
+                // after they have gone cold.
                 if (end < f.end && has_designated_victim(a))
                     insert_into_free_list<DecommitPolicy>(a, (u32)(end / 16), (u32)(f.end / 16),
                                                           remainder_state(f.state, f.end - end));
@@ -2024,7 +2025,7 @@ allocate_from_free_extent:
                 a.num_superpage_commits_started = num_superpages;
             }
 
-            // The bytes below bump and their pagemap entries are committed, though start may lie below it.
+            // The pagemap entries below bump are committed, though start may lie below it.
             const u32 first_unit = (u32)((bump + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
             const u32 end_unit = (u32)((end + bytes_per_pagemap_entry - 1) / bytes_per_pagemap_entry);
             const usize page = virtual_memory::page_size();

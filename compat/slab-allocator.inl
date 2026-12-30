@@ -163,8 +163,8 @@ deallocate_buffer_in_slab(const pool_constants& P, pool_state<thread_model::sing
         add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(f.first_buffer_offset));
 }
 
-// Frees p, which lies outside the slab cached by the last deallocation when there is one.
-// is_slab_cached is is_slab_caching_active(s), or false when the pool never caches a slab.
+// Frees p without checking whether it lies in the slab cached by the last deallocation.
+// With is_slab_cached, p's slab becomes the cached one, unless too many frees in a row missed it.
 template<u32 NumWords>
 [[fm_always_inline]] inline void deallocate_buffer_outside_slab_of_last_deallocation(
     const pool_constants& P, pool_state<thread_model::single_threaded>& s, void* p, u32 buffer_bytes,
@@ -846,7 +846,7 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* re
             detail::lock_pool(pool->s);
         if (should_wait_for_held_locks || detail::try_lock_pool(pool->s))
         {
-            // A pool that never created a slab has no slab bitmap page committed.
+            // A pool that never created a slab may not have its emptied slab bitmap committed.
             if (pool->s.needs_empty_slab_check)
                 detail::give_back_empty_slabs(pool->P, pool->s);
             detail::unlock_pool(pool->s);
@@ -874,7 +874,7 @@ void** memory_resource<Tag, Tunables>::reserve_pool_pointers() noexcept
     {
         _pool_pointer_memory.reserve(num_pool_pointers * sizeof(void*));
 #if fm_LSAN
-        // LeakSanitizer doesn't scan mmap'd memory, and without slabs only this mapping points to the pools.
+        // LeakSanitizer doesn't scan mmap'd memory, and without slabs only this mapping points to some pools.
         if constexpr (!has_slabs)
             __lsan_register_root_region(_pool_pointer_memory.data(), _pool_pointer_memory.size());
 #endif

@@ -259,7 +259,8 @@ struct slab_ownership_record
     // Links of the owning thread's list of its slabs other than its current one.
     alignas(hardware_destructive_interference_size) u32 next_owned_slab;
     u32 prev_owned_slab;
-    // The slab's free buffers while a thread owns it or it has no_owner. The pool's free bitmap shows it full then.
+    // The slab's free buffers while a thread owns it or it has no_owner.
+    // The pool's free bitmap shows it full then.
     slab_free_bitmap<NumWords> free_bitmap;
     alignas(hardware_destructive_interference_size) u32 owner;
     // Copied from the pool's slab_free_bitmap, since deallocations read owner's cache line anyway.
@@ -423,7 +424,6 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     // Read and written only under thread_cache_lock.
     thread_cache_bin* first_thread_cache_bin = nullptr;
 
-    // Written only by the allocating side.
     alignas(hardware_destructive_interference_size) void* free_bitmaps = nullptr;
     u32 lowest_nonfull_slab = (u32)-1;
     u32 lowest_nonfull_slab_unit = 0;
@@ -475,7 +475,7 @@ struct owned_slab_state
     u32 current_slab;
     // Head of the list of the thread's other slabs, each with a free buffer, or (u32)-1.
     u32 first_owned_slab;
-    // The slab the thread last freed into while owning it. Its bytes are 0 once the thread no longer owns it.
+    // A slab the thread recently freed into while owning it. Its bytes are 0 once the thread no longer owns it.
     void* record_of_last_deallocation;
     char* first_buffer_address_of_last_deallocation;
     u32 slab_of_last_deallocation;
@@ -523,7 +523,6 @@ thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threa
 // Returns a buffer from the calling thread's slabs, after filling up to half of bin, rounded up, from its slab.
 // bin is the thread's empty bin for pool, or null when it has none. No slab is taken only to fill the bin.
 char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin) noexcept;
-// Puts p in bin, which may be null as above, or frees p when the thread caches no buffers of pool.
 // Returns the count that allocations add to and frees subtract from in a pool without slabs.
 template<thread_model ThreadModel> u32& num_allocated_buffers_without_slabs(pool_state<ThreadModel>& s) noexcept
 {
@@ -533,6 +532,7 @@ template<thread_model ThreadModel> u32& num_allocated_buffers_without_slabs(pool
         return s.num_allocated_buffers;
 }
 
+// Puts p in bin, which may be null as above, or frees p when the thread caches no buffers of pool.
 // A full bin first frees its older half, rounded up. Each buffer goes to its slab, whichever thread owns it.
 void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p,
                                        thread_cache_bin* bin) noexcept;
@@ -584,8 +584,8 @@ template<thread_model ThreadModel>
 void remove_from_nonfull_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 unit);
 template<thread_model ThreadModel>
 void add_to_emptied_slab_bitmap(const pool_constants& P, pool_state<ThreadModel>& s, u32 slab);
-// With a null arena the pool holds no slab and comes from operator new, and callers change s.num_allocated_buffers
-// atomically.
+// With a null arena the pool holds no slab and comes from operator new, and callers change
+// num_allocated_buffers_without_slabs() atomically.
 template<thread_model ThreadModel> pool<ThreadModel>* create_pool(const pool_constants& P, arena* arena);
 // Every buffer of the pool must be deallocated.
 template<thread_model ThreadModel> void destroy_pool(pool<ThreadModel>* pool) noexcept;
