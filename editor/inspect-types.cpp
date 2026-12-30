@@ -297,7 +297,8 @@ struct entity_accessors<critter, inspect_intent_t> {
         auto t0 = std::tuple{
             E::type<String>::field{"name"_s,
                 [](const critter& x) { return x.name; },
-                [](critter& x, const String& value) { x.name = value; } },
+                [](critter& x, const String& value) { x.name = value; },
+                constantly(constraints::max_length{ 128 }) },
             E::type<float>::field{"speed"_s,
                 [](const critter& x) { return x.speed; },
                 [](critter& x, float value) { x.speed = Math::clamp(value, 0.f, 1e6f); }
@@ -310,8 +311,7 @@ struct entity_accessors<critter, inspect_intent_t> {
         auto t1 = std::tuple{
             E::type<bool>::field{"playable"_s,
                 [](const critter& x) { return x.playable; },
-                [](critter& x, bool value) { x.playable = value; },
-                constantly(constraints::max_length{ 128 }) },
+                [](critter& x, bool value) { x.playable = value; } },
         };
         return std::tuple_cat(t0, t1, prev);
     }
