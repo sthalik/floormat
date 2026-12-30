@@ -77,6 +77,7 @@ void test_inplace_function();
 void test_json();
 void test_json2();
 void test_json3();
+void test_latch();
 void test_loader();
 void test_loader2();
 void test_loader3();

@@ -489,7 +489,7 @@ void test_thread_cache_buffers_freed_at_resource_destruction()
 {
     using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
     auto* const r = new R;
-    std::latch is_buffer_cached{1}, is_resource_destroyed{1};
+    Latch is_buffer_cached{1}, is_resource_destroyed{1};
     std::thread t{[&] {
         r->deallocate<64, 8>(r->allocate<64, 8>());
         is_buffer_cached.count_down();
@@ -664,7 +664,7 @@ void test_owned_slabs_abandoned_at_resource_destruction()
 {
     using R = thread_owned_slab_resource;
     auto* const r = new R;
-    std::latch is_slab_owned{1}, is_resource_destroyed{1};
+    Latch is_slab_owned{1}, is_resource_destroyed{1};
     std::thread t{[&] {
         void* const p = r->allocate<64, 8>();
         r->deallocate<64, 8>(r->allocate<64, 8>());
@@ -687,7 +687,7 @@ void test_arrays_freed_by_other_thread_with_thread_owned_slabs()
     constexpr u32 num_arrays = 100;
     R r;
     char* arrays[2][num_arrays];
-    std::latch is_allocating_done{2};
+    Latch is_allocating_done{2};
     run_threads<2>([&](u32 t) {
         // volatile keeps the size from constant folding, so allocate_array() goes through allocate_array_buffer.
         volatile usize array_bytes = 48 + t;
@@ -1532,7 +1532,7 @@ void test_concurrent_reclamation()
         old_buffers[i] = allocate_buffers(i);
     for (u32 round = 0; round < 3; round++)
     {
-        std::latch first_half_done{2 * num_allocating_threads + num_trimming_threads};
+        Latch first_half_done{2 * num_allocating_threads + num_trimming_threads};
         run_threads<2 * num_allocating_threads + num_trimming_threads>([&](u32 t) {
             for (u32 half = 0; half < 2; half++)
             {

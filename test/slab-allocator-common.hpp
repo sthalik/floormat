@@ -1,9 +1,9 @@
 #pragma once
 #include "compat/slab-allocator.hpp"
 #include "compat/enumerate.hpp"
+#include "compat/latch.hpp"
 #include "compat/stl/thread.hpp"
 #include <array>
-#include <latch>
 #include <source_location>
 
 namespace floormat::slab_test {
@@ -68,7 +68,7 @@ void free_cached_buffers(T& allocator_or_resource)
 template<u32 N, typename F>
 void run_threads(F&& fn)
 {
-    std::latch start_gun(N);
+    Latch start_gun(N);
     std::array<std::thread, N> threads;
     for (auto& [i, t] : enumerate(threads))
         t = std::thread([&, i] {
