@@ -1217,6 +1217,56 @@ template<slab::thread_model Model>
     r.template deallocate_array<16>(next, extent_bytes);
 }
 
+// A free extent that ends where a 64 GiB arena does stays on the lists that automatic decommitting visits.
+[[fm_noinline]] void test_free_extent_ending_at_end_of_arena()
+{
+    constexpr slab::tunables tunables{.bytes_until_superpages = slab::tunables::no_superpages,
+                                      .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<void, tunables>;
+    constexpr u32 bytes = 32 << 20, small_bytes = 1 << 20, bytes_left = 256 << 20;
+    R r;
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    slab::detail::reserve_arena_addr_range(arena);
+    // The arena is smaller on 32-bit and under Valgrind.
+    if ((usize)arena.max_bump_offset * 16 <= bytes_left)
+        return;
+    // The first array starts here. Freeing it reads the pagemap entry before its own.
+    arena.bump_offset = 0u - bytes_left / 16;
+    const usize page = virtual_memory::page_size();
+    const usize pagemap_offset = (usize)arena.bump_offset * 16 / slab::detail::arena::bytes_per_pagemap_entry
+                                 * sizeof(u32);
+    arena.pagemap_memory.commit(pagemap_offset - page, page);
+    char* arrays[bytes_left / bytes - 1];
+    for (char*& p : arrays)
+        p = static_cast<char*>(r.allocate_array<16>(bytes));
+    const u32 last_bytes = (arena.max_bump_offset - arena.bump_offset) * 16;
+    void* const last = r.allocate_array<16>(last_bytes);
+    fm_assert(arena.bump_offset == arena.max_bump_offset);
+    void* small[2];
+    r.deallocate_array<16>(arrays[0], bytes);
+    r.deallocate_array<16>(arrays[2], bytes);
+    small[0] = r.allocate_array<16>(small_bytes);
+    r.deallocate_array<16>(last, last_bytes);
+    r.deallocate_array<16>(arrays[4], bytes);
+    r.deallocate_array<16>(arrays[6], bytes);
+    small[1] = r.allocate_array<16>(small_bytes);
+    char* reused[3];
+    for (u32 i = 0; i < 3; i++)
+    {
+        reused[i] = static_cast<char*>(r.allocate_array<16>(bytes));
+        write_pattern(reused[i] + bytes - 64, 64, i + 1);
+    }
+    for (u32 i = 0; i < 3; i++)
+    {
+        fm_assert(has_pattern(reused[i] + bytes - 64, 64, i + 1));
+        r.deallocate_array<16>(reused[i], bytes);
+    }
+    for (void* p : small)
+        r.deallocate_array<16>(p, small_bytes);
+    for (u32 i = 1; i < 6; i += 2)
+        r.deallocate_array<16>(arrays[i], bytes);
+}
+
 template<slab::thread_model Model>
 [[fm_noinline]] void test_free_extent_ending_at_bump_offset_extended()
 {
@@ -1578,6 +1628,7 @@ void run_slab_allocator_extent_tests()
     test_freed_1_mib_array_extent_reused<multi_threaded>();
     test_net_bytes_freed_counting_bytes_beside_array<single_threaded>();
     test_net_bytes_freed_counting_bytes_beside_array<multi_threaded>();
+    test_free_extent_ending_at_end_of_arena();
     test_free_extent_ending_at_bump_offset_extended<single_threaded>();
     test_free_extent_ending_at_bump_offset_extended<multi_threaded>();
     test_uncoalesced_array_extents_fitting_behind_list_head();

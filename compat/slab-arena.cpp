@@ -1751,7 +1751,8 @@ void reserve_arena_addr_range(arena& a)
         if (is_valgrind() && a.arena_reservation_bytes > usize{256} << 20)
             a.arena_reservation_bytes = usize{256} << 20;
         const usize max_offset = a.arena_reservation_bytes / 16;
-        a.max_bump_offset = max_offset < (u32)-1 ? (u32)max_offset : (u32)-1;
+        // An extent ending at no_free_extent would end the decommit worklist early.
+        a.max_bump_offset = max_offset < no_free_extent ? (u32)max_offset : no_free_extent - 1;
         const usize usable_bytes = (usize)a.max_bump_offset * 16;
         const u64 boundary_offset = a.bytes_until_superpages == no_superpages ? 0 : a.bytes_until_superpages;
         usize bytes_from_base = a.arena_reservation_bytes;
