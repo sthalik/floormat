@@ -1259,10 +1259,9 @@ char* allocate_buffers_from_owned_slabs(pool<thread_model::multi_threaded>& pool
     return p;
 }
 
-void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept
+// The caller holds the pool's lock, and no other thread may use o meanwhile.
+void return_owned_slabs_while_pool_locked(pool<thread_model::multi_threaded>& pool, owned_slab_state& o) noexcept
 {
-    owned_slab_state& o = bin.owned_slabs;
-    lock_pool(pool.s);
     call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
         constexpr u32 N = decltype(num_words)::value;
         auto* const R = ownership_records<N>(pool.s);
@@ -1279,9 +1278,21 @@ void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_
         if (o.current_slab != (u32)-1)
             return_slab(o.current_slab);
     });
+    o.current_slab_record = nullptr;
+    o.current_slab = (u32)-1;
+    o.first_owned_slab = (u32)-1;
+    o.slab_bytes_of_last_deallocation = 0;
+    o.num_kept_empty_slabs = 0;
+}
+
+void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept
+{
+    owned_slab_state& o = bin.owned_slabs;
+    lock_pool(pool.s);
+    return_owned_slabs_while_pool_locked(pool, o);
     pool.s.num_allocated_buffers += o.net_allocated_buffers;
     unlock_pool(pool.s);
-    o = state_without_owned_slabs;
+    o.net_allocated_buffers = 0;
 }
 
 } // namespace
@@ -1457,6 +1468,17 @@ void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, 
             }
         }
     });
+}
+
+void return_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept
+{
+    owned_slab_state& o = bin.owned_slabs;
+    if (o.current_slab != (u32)-1 || o.first_owned_slab != (u32)-1)
+    {
+        lock_pool(pool.s);
+        return_owned_slabs_while_pool_locked(pool, o);
+        unlock_pool(pool.s);
+    }
 }
 
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept

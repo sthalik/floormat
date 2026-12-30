@@ -525,6 +525,8 @@ void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, 
 void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
 // Moves the calling thread's empty slabs to pool, after collecting the buffers other threads freed into them.
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
+// Moves all of the calling thread's slabs to pool, so other threads can give them back once they empty.
+void return_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept;
 
 // Frees the arrays cached by the pool and its small array caches into their slabs.

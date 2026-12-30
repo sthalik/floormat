@@ -2127,6 +2127,9 @@ void release_unused_memory(arena& a)
     reserve_arena_addr_range(a);
     if (a.give_back_empty_slabs)
         a.give_back_empty_slabs(a.resource);
+    // The call above skips pools that other threads have locked.
+    if (ThreadModel == thread_model::multi_threaded && a.give_back_empty_slabs_of_all_pools)
+        a.give_back_empty_slabs_of_all_pools(a.resource, true);
     lock_arena<ThreadModel>(a);
     // decommit_extents_on_free_lists() misses free extents that automatic decommitting has taken off the lists.
     // Those may stay lazily decommitted, keeping their commit charge.

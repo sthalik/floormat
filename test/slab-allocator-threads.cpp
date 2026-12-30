@@ -817,6 +817,29 @@ constexpr u32 has_remote_deallocations_bit = slab::detail::has_remote_deallocati
     fm_assert((r.num_allocated_buffers<64, 8>() == 0));
 }
 
+// A thread calls release_unused_memory(), then waits while another thread empties the slab it allocated from.
+[[fm_noinline]] void test_slab_emptied_after_allocating_thread_released_memory()
+{
+    using R = thread_owned_slab_resource;
+    R r;
+    void* p = nullptr;
+    Latch is_memory_released{1}, is_slab_count_read{1};
+    std::thread t{[&] {
+        p = r.allocate<64, 8>();
+        r.release_unused_memory();
+        is_memory_released.count_down();
+        is_slab_count_read.wait();
+    }};
+    is_memory_released.wait();
+    fm_assert((r.num_allocated_buffers<64, 8>() == 1));
+    r.deallocate<64, 8>(p);
+    r.release_unused_memory();
+    fm_assert((r.num_allocated_buffers<64, 8>() == 0));
+    fm_assert((r.num_committed_slabs<64, 8>() == 0));
+    is_slab_count_read.count_down();
+    t.join();
+}
+
 [[fm_noinline]] void test_owned_slabs_abandoned_at_resource_destruction()
 {
     using R = thread_owned_slab_resource;
@@ -1640,6 +1663,36 @@ double run_full_reservation_reclaiming_slab_of_locked_pool(std::chrono::millisec
                 std::chrono::milliseconds{ms}, cpu_time_units_per_second);
     if (cpu_seconds_in_waiting_call < min_cpu_seconds_in_waiting_call)
         fm_abort("the call waiting for held locks used %.2f ms of CPU time", cpu_seconds_in_waiting_call * 1000);
+}
+
+// Another thread holds a pool's lock when release_unused_memory() is called.
+[[fm_noinline]] void test_release_unused_memory_giving_back_slab_of_locked_pool()
+{
+    using R = thread_owned_slab_resource;
+    R r;
+    r.deallocate<64, 8>(r.allocate<64, 8>());
+    fm_assert((r.num_committed_slabs<64, 8>() == 1));
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.pool_state<64, 8>());
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs_of_all_pools = arena.give_back_empty_slabs_of_all_pools;
+    arena.give_back_empty_slabs_of_all_pools = &count_then_give_back_empty_slabs_of_all_pools;
+    num_calls_waiting_for_held_locks = 0;
+    u8 is_memory_released = 0;
+    Latch is_pool_locked{1};
+    std::thread t{[&] {
+        slab::detail::lock_pool(s);
+        is_pool_locked.count_down();
+        while (!atomic_load(&num_calls_waiting_for_held_locks, memory_order::acquire) &&
+               !atomic_load(&is_memory_released, memory_order::acquire))
+            std::this_thread::yield();
+        slab::detail::unlock_pool(s);
+    }};
+    is_pool_locked.wait();
+    r.release_unused_memory();
+    atomic_store(&is_memory_released, u8{1}, memory_order::release);
+    t.join();
+    arena.give_back_empty_slabs_of_all_pools = original_give_back_empty_slabs_of_all_pools;
+    fm_assert((r.num_committed_slabs<64, 8>() == 0));
 }
 
 void* array_freed_while_arena_locked = nullptr;
@@ -2698,6 +2751,7 @@ void Test::test_slab_allocator_threads()
     test_one_allocating_thread<with_8_kib_slabs(multi_threaded, true), 1, 13>();
     test_owned_slabs_abandoned_at_thread_exit();
     test_slab_emptied_by_remote_deallocations_given_back();
+    test_slab_emptied_after_allocating_thread_released_memory();
     test_owned_slabs_abandoned_at_resource_destruction();
     test_empty_owned_slabs_kept_up_to_limit();
     test_slabs_emptied_in_address_order<16>();
@@ -2757,6 +2811,7 @@ void Test::test_slab_allocator_threads()
     test_committed_slab_count_during_creation();
     test_full_reservation_creating_slabs_in_each_others_pools();
     test_full_reservation_reclaiming_slab_of_locked_pool();
+    test_release_unused_memory_giving_back_slab_of_locked_pool();
     test_full_reservation_taking_extent_freed_while_arena_locked();
     test_decommit_pass_started_by_extents_freed_while_recommitting();
     test_extents_left_on_pending_list();

@@ -1658,7 +1658,13 @@ void memory_resource<Tag, Tunables>::release_unused_memory() noexcept
     if constexpr (has_slabs)
     {
         if constexpr (has_thread_cache)
-            for_each_pool([](pool_type* pool) { free_cached_buffers_of_calling_thread(*pool); });
+            for_each_pool([](pool_type* pool) {
+                if (detail::thread_cache_bin* const bin = find_thread_cache_bin(*pool))
+                {
+                    detail::free_buffers_of_thread_cache_bin(*pool, *bin);
+                    detail::return_owned_slabs_to_pool(*pool, *bin);
+                }
+            });
         detail::release_unused_memory<Tunables.thread_model, Tunables.decommit_policy>(_arena);
     }
 }
