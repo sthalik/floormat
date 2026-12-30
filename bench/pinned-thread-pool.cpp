@@ -75,16 +75,16 @@ u64 to_nanoseconds(steady_clock::duration t)
     return (u64)std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
 }
 
-void set_time_counters(benchmark::State& state, std::vector<u64>& times_ns)
+void set_time_counters(benchmark::State& state, std::vector<u64>& times_ns, const std::string& name_prefix)
 {
     if (times_ns.empty())
         return;
     std::sort(times_ns.begin(), times_ns.end());
     const usize n = times_ns.size();
-    state.counters["min_ns"] = (double)times_ns[0];
-    state.counters["median_ns"] = (double)times_ns[n / 2];
-    state.counters["p99_ns"] = (double)times_ns[(n * 99 + 99) / 100 - 1];
-    state.counters["max_ns"] = (double)times_ns[n - 1];
+    state.counters[name_prefix + "min_ns"] = (double)times_ns[0];
+    state.counters[name_prefix + "median_ns"] = (double)times_ns[n / 2];
+    state.counters[name_prefix + "p99_ns"] = (double)times_ns[(n * 99 + 99) / 100 - 1];
+    state.counters[name_prefix + "max_ns"] = (double)times_ns[n - 1];
 }
 
 } // namespace floormat

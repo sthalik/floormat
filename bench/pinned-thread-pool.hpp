@@ -13,7 +13,7 @@ void burn_cpu_for(std::chrono::nanoseconds duration);
 double to_seconds(std::chrono::steady_clock::duration t);
 u64 to_nanoseconds(std::chrono::steady_clock::duration t);
 // Sorts times_ns.
-void set_time_counters(benchmark::State& state, std::vector<u64>& times_ns);
+void set_time_counters(benchmark::State& state, std::vector<u64>& times_ns, const std::string& name_prefix = "");
 
 // Runs fn(pool). On Windows and Linux, the calling thread runs on the lowest allowed logical processor and
 // worker i on the i-th one after it, and the calling thread may use all of them again afterwards.
