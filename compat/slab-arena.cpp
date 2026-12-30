@@ -2032,14 +2032,17 @@ allocate_from_free_extent:
             // A free extent's header can't be written before its commit,
             // so the bytes before first stay in use until then.
             const bool has_free_front = first - start >= bytes_per_pagemap_entry;
-            if (f.end && !f.state.has_decommitted_pages && f.state.num_decommit_passes_since_freed == 0)
-                subtract_from_net_bytes_freed(a, f.end - (has_free_front ? first : start));
+            // Alignment can put first past f.end, and then the allocation reuses none of f.
+            const usize allocated_start = has_free_front ? first : start;
+            if (allocated_start < f.end && !f.state.has_decommitted_pages &&
+                f.state.num_decommit_passes_since_freed == 0)
+                subtract_from_net_bytes_freed(a, f.end - allocated_start);
             if (has_free_front)
             {
                 write_extent_pagemap_entries(a, start, first, arena::extent_commit_marker);
                 a.num_unlisted_free_extents++;
             }
-            write_extent_pagemap_entries(a, has_free_front ? first : start, end, slab);
+            write_extent_pagemap_entries(a, allocated_start, end, slab);
 #if fm_ASAN
             if (!has_free_front)
                 __asan_poison_memory_region(a.base + start, first - start);

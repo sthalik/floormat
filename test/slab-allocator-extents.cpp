@@ -1217,6 +1217,30 @@ template<slab::thread_model Model>
     r.template deallocate_array<16>(next, extent_bytes);
 }
 
+// An allocation past the arena's last extent, which is free but too small once aligned, reuses none of it.
+template<slab::thread_model Model>
+[[fm_noinline]] void test_net_bytes_freed_after_aligned_array_past_last_extent()
+{
+    using R = slab::memory_resource<void, without_guard_pages(Model)>;
+    constexpr u32 bytes = 40960, page = slab::detail::arena::bytes_per_pagemap_entry;
+    static_assert(bytes > slab::detail::max_array_size_class_bytes);
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    void* const first = r.template allocate_array<16>(bytes);
+    void* const p = r.template allocate_array<16>(bytes + page + 16);
+    r.template deallocate_array<16>(p, bytes + page + 16);
+    void* const q = r.template allocate_array<16>(bytes + 16);
+    fm_assert(q == p);
+    const u64 net_bytes_freed = arena.net_bytes_freed_since_decommitting;
+    const char* const last_extent_end = arena.base + (usize)arena.bump_offset * 16;
+    void* const aligned = r.template allocate_array<8192>(bytes);
+    fm_assert(static_cast<char*>(aligned) > last_extent_end);
+    fm_assert(net_bytes_freed == page && arena.net_bytes_freed_since_decommitting == net_bytes_freed);
+    r.template deallocate_array<8192>(aligned, bytes);
+    r.template deallocate_array<16>(q, bytes + 16);
+    r.template deallocate_array<16>(first, bytes);
+}
+
 // Reusing an extent that a pass decommitted lazily leaves the count of bytes freed since that pass alone.
 template<slab::thread_model Model>
 [[fm_noinline]] void test_net_bytes_freed_after_reusing_lazily_decommitted_extent()
@@ -1655,6 +1679,8 @@ void run_slab_allocator_extent_tests()
     test_freed_1_mib_array_extent_reused<multi_threaded>();
     test_net_bytes_freed_counting_bytes_beside_array<single_threaded>();
     test_net_bytes_freed_counting_bytes_beside_array<multi_threaded>();
+    test_net_bytes_freed_after_aligned_array_past_last_extent<single_threaded>();
+    test_net_bytes_freed_after_aligned_array_past_last_extent<multi_threaded>();
     test_net_bytes_freed_after_reusing_lazily_decommitted_extent<single_threaded>();
     test_net_bytes_freed_after_reusing_lazily_decommitted_extent<multi_threaded>();
     test_free_extent_ending_at_end_of_arena();
