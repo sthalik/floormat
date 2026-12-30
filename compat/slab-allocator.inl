@@ -26,6 +26,23 @@ void unpoison_memory_region(const void* p, usize bytes) noexcept;
 template<thread_model ThreadModel> void push_pool_needing_empty_slab_check(pool_state<ThreadModel>& s) noexcept;
 template<thread_model ThreadModel> void set_needs_empty_slab_check(pool_state<ThreadModel>& s) noexcept;
 
+template<thread_model ThreadModel> constexpr u32 num_allocated_buffers(const pool_state<ThreadModel>& s)
+{
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        return s.num_allocations - s.num_deallocations;
+    else
+        return s.num_allocated_buffers;
+}
+
+// Returns the count that allocations add to and frees subtract from in a pool without slabs.
+template<thread_model ThreadModel> u32& num_allocated_buffers_without_slabs(pool_state<ThreadModel>& s) noexcept
+{
+    if constexpr (ThreadModel == thread_model::single_threaded)
+        return s.num_allocations;
+    else
+        return s.num_allocated_buffers;
+}
+
 // Returns the slab's bit in nonfull_slab_bitmap, given its first_buffer_offset.
 constexpr u32 nonfull_slab_bitmap_index(u32 first_buffer_offset)
 {
@@ -317,8 +334,11 @@ char* allocate_buffer_in_pool_fastpath(pool<thread_model::single_threaded>& pool
     char* const p = take_buffer_from_lowest_nonfull_slab<NumWords>(pool.s, buffer_bytes);
     if (!p) [[unlikely]]
         [[fm_musttail]] return allocate_buffer_in_pool<NumWords>(pool, bytes);
-    unpoison_memory_region(p, bytes);
-    return p;
+    else
+    {
+        unpoison_memory_region(p, bytes);
+        return p;
+    }
 }
 
 // Returns a buffer of the lowest nonfull slab, and caches up to max_buffers_per_refill - 1 more of its buffers.
@@ -720,7 +740,7 @@ inline auto memory_resource<Tag, Tunables>::find_array_size_class_pool(usize byt
     noexcept -> pool_type*
 {
     fm_debug3_assert(bytes <= num_pool_pointer_copies * 16);
-    const usize i = (bytes + 15) / 16;
+    const u32 i = (u32)((bytes + 15) / 16);
     if constexpr (is_multi_threaded)
         return static_cast<pool_type*>(atomic_load(&_array_size_class_pools[i], memory_order::acquire));
     else

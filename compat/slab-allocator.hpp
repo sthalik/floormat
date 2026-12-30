@@ -202,7 +202,7 @@ constexpr inline std::array<u16, max_array_size_class_bytes / 16 + 1> array_size
     std::array<u16, max_array_size_class_bytes / 16 + 1> ret = {};
     for (u32 i = 0; i < ret.size(); i++)
     {
-        const usize index = array_size_class_bytes(i * 16, 16) / 16 - 1;
+        const u32 index = (u32)(array_size_class_bytes(i * 16, 16) / 16 - 1);
         fm_assert(index <= (u16)-1);
         fm_assert(index < max_array_size_class_bytes / 16);
         ret[i] = (u16)index;
@@ -384,14 +384,6 @@ struct pool_state<thread_model::single_threaded>
     void* cached_arrays[num_cacheable_arrays(512)] = {};
 };
 
-template<thread_model ThreadModel> constexpr u32 num_allocated_buffers(const pool_state<ThreadModel>& s)
-{
-    if constexpr (ThreadModel == thread_model::single_threaded)
-        return s.num_allocations - s.num_deallocations;
-    else
-        return s.num_allocated_buffers;
-}
-
 // Returns true when deallocate() has to cache the slab of a buffer outside the cached one.
 constexpr bool is_slab_caching_active(const pool_state<thread_model::single_threaded>& s)
 {
@@ -523,15 +515,6 @@ thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threa
 // Returns a buffer from the calling thread's slabs, after filling up to half of bin, rounded up, from its slab.
 // bin is the thread's empty bin for pool, or null when it has none. No slab is taken only to fill the bin.
 char* refill_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin* bin) noexcept;
-// Returns the count that allocations add to and frees subtract from in a pool without slabs.
-template<thread_model ThreadModel> u32& num_allocated_buffers_without_slabs(pool_state<ThreadModel>& s) noexcept
-{
-    if constexpr (ThreadModel == thread_model::single_threaded)
-        return s.num_allocations;
-    else
-        return s.num_allocated_buffers;
-}
-
 // Puts p in bin, which may be null as above, or frees p when the thread caches no buffers of pool.
 // A full bin first frees its older half, rounded up. Each buffer goes to its slab, whichever thread owns it.
 void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool, void* p,

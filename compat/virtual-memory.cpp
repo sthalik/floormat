@@ -267,7 +267,7 @@ void virtual_memory::decommit_lazily(ArrayView<const page_range> ranges)
         // One process_madvise() call advises less than 2 GiB and returns a short count for longer ranges.
         constexpr usize max_bytes_per_call = usize{1} << 30;
         iovec iov[64];
-        for (usize i = 0; i < ranges.size(); )
+        for (u32 i = 0; i < ranges.size(); )
         {
             u32 num_iovecs = 0;
             usize bytes = 0;
