@@ -110,6 +110,7 @@ void test_shader();
 void test_simd_rtree();
 void test_slab_16_byte_buffer_freed_again_after_cache_flush();
 void test_slab_4096_byte_buffer_freed_again_after_cache_flush();
+void test_slab_64_byte_array_freed_as_128_bytes();
 void test_slab_allocator();
 void test_slab_allocator_threads();
 void test_slab_array_extent_freed_twice_multi_threaded();

@@ -99,6 +99,19 @@ void test_buffer_freed_again_after_cache_flush()
     free_cached_buffers(r);
 }
 
+// Puts a buffer of the 64-byte pool in the bin of the 128-byte pool, and then empties the bin.
+void test_64_byte_array_freed_as_128_bytes()
+{
+    using R = slab::memory_resource<void, without_guard_pages(multi_threaded)>;
+    // Never destroyed, since destroying it would empty the bin too. Static, so LeakSanitizer finds it reachable.
+    static never_destroyed<R> resource;
+    R& r = resource.value;
+    (void)r.allocate_array<16>(128);
+    void* const p = r.allocate_array<16>(64);
+    r.deallocate_array<16>(p, 128);
+    r.release_unused_memory();
+}
+
 // Frees the 32-byte pool's buffer at the arena's start through the 16-byte pool, whose slab 0 was given back.
 void test_buffer_freed_into_given_back_slab()
 {
@@ -178,6 +191,11 @@ void Test::test_slab_16_byte_buffer_freed_again_after_cache_flush()
 void Test::test_slab_4096_byte_buffer_freed_again_after_cache_flush()
 {
     test_buffer_freed_again_after_cache_flush<4096>();
+}
+
+void Test::test_slab_64_byte_array_freed_as_128_bytes()
+{
+    test_64_byte_array_freed_as_128_bytes();
 }
 
 void Test::test_slab_array_extent_freed_twice_single_threaded()

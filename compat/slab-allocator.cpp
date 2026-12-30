@@ -1128,7 +1128,12 @@ void free_first_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& 
                 const u32 k = find_buffer_slab(pool.s, bin.buffers[j]);
                 const u32 owner = atomic_load(&R[k].owner, memory_order::acquire);
                 if ((owner & ~has_remote_deallocations_bit) == id) [[likely]]
+                {
                     set_slab_of_last_deallocation<NumWords>(pool, o, k);
+                    // With a buffer outside slab k, the next iteration would free nothing and the loop never end.
+                    fm_assert((usize)((uptr)bin.buffers[j] - (uptr)o.first_buffer_address_of_last_deallocation) <
+                              o.slab_bytes_of_last_deallocation);
+                }
                 else if (is_slab_owned_by_other_thread(owner, id))
                     j += deallocate_first_buffers_remotely<NumWords>(pool, bin, k, bin.buffers + j, n - j);
                 else
