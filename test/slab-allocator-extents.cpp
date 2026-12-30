@@ -1217,6 +1217,33 @@ template<slab::thread_model Model>
     r.template deallocate_array<16>(next, extent_bytes);
 }
 
+// Reusing an extent that a pass decommitted lazily leaves the count of bytes freed since that pass alone.
+template<slab::thread_model Model>
+[[fm_noinline]] void test_net_bytes_freed_after_reusing_lazily_decommitted_extent()
+{
+    constexpr slab::tunables tunables{.arena_reservation_bytes = 64 << 20,
+                                      .max_array_extent_bytes = 8 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = Model, .buffer_source = slab::buffer_source::slabs,
+                                      .decommit_policy = slab::decommit_policy::freed_byte_threshold,
+                                      .freed_byte_decommit_threshold = 4 << 20,
+                                      .decommit_delay_in_passes = 0,
+                                      .is_free_extent_decommitted_lazily = true};
+    using R = slab::memory_resource<void, tunables>;
+    constexpr u32 decommitted_bytes = 5 << 20, freed_bytes = 3 << 20, reused_bytes = 9 << 19;
+    R r;
+    const slab::detail::arena& arena = r.arena();
+    void* const p = r.template allocate_array<16>(decommitted_bytes);
+    void* const next = r.template allocate_array<16>(freed_bytes);
+    r.template deallocate_array<16>(p, decommitted_bytes);
+    fm_assert(arena.num_automatic_decommit_passes == 1 && arena.num_extents_decommitted == 1);
+    r.template deallocate_array<16>(next, freed_bytes);
+    fm_assert(arena.net_bytes_freed_since_decommitting == freed_bytes);
+    void* const q = r.template allocate_array<16>(reused_bytes);
+    fm_assert(q == p && arena.net_bytes_freed_since_decommitting == freed_bytes);
+    r.template deallocate_array<16>(q, reused_bytes);
+}
+
 // A free extent that ends where a 64 GiB arena does stays on the lists that automatic decommitting visits.
 [[fm_noinline]] void test_free_extent_ending_at_end_of_arena()
 {
@@ -1628,6 +1655,8 @@ void run_slab_allocator_extent_tests()
     test_freed_1_mib_array_extent_reused<multi_threaded>();
     test_net_bytes_freed_counting_bytes_beside_array<single_threaded>();
     test_net_bytes_freed_counting_bytes_beside_array<multi_threaded>();
+    test_net_bytes_freed_after_reusing_lazily_decommitted_extent<single_threaded>();
+    test_net_bytes_freed_after_reusing_lazily_decommitted_extent<multi_threaded>();
     test_free_extent_ending_at_end_of_arena();
     test_free_extent_ending_at_bump_offset_extended<single_threaded>();
     test_free_extent_ending_at_bump_offset_extended<multi_threaded>();

@@ -224,7 +224,7 @@ struct free_extent_state
     u32 has_decommitted_pages : 1 = false;
     // Lazily decommitted pages needn't be committed again. release_unused_memory() decommits them.
     u32 has_lazily_decommitted_pages : 1 = false;
-    // Automatic passes that visited the extent since it was freed, counted up to decommit_delay_in_passes.
+    // Automatic passes that visited the extent since it was freed, at most num_counted_decommit_passes().
     u32 num_decommit_passes_since_freed : std::bit_width(arena::max_decommit_delay_in_passes) = 0;
 };
 static_assert(sizeof(free_extent_state) == sizeof(arena::designated_victim_state));
@@ -498,6 +498,13 @@ bool is_free_extent_decommittable(const arena& a, u32 start, u32 end, free_exten
     return DecommitPolicy != decommit_policy::none && state.num_committed_pagemap_units &&
            (u64)(end - start) * 16 >= a.min_decommitted_extent_bytes &&
            !is_free_extent_kept_committed(a, (usize)end * 16);
+}
+
+// Returns num_decommit_passes_since_freed for an extent that a pass was free to decommit. It is at least 1,
+// because allocate_extent() takes 0 to mean that no pass visited the extent since it was freed.
+u32 num_counted_decommit_passes(const arena& a)
+{
+    return a.decommit_delay_in_passes ? a.decommit_delay_in_passes : 1;
 }
 
 // size is in 16-byte units.
@@ -1524,7 +1531,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
             {
                 const u64 committed_bytes = committed_free_extent_bytes(h.size, h.state);
                 h.state.num_committed_pagemap_units = 0;
-                h.state.num_decommit_passes_since_freed = a.decommit_delay_in_passes;
+                h.state.num_decommit_passes_since_freed = num_counted_decommit_passes(a);
                 h.state.has_lazily_decommitted_pages = false;
                 if (was_on_decommit_worklist)
                     remove_from_decommit_worklist(a, end_offset);
@@ -1594,7 +1601,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
         const usize start = (usize)first * 16, end = start + (usize)h.size * 16;
         free_extent_state state{.has_decommitted_pages = h.state.has_decommitted_pages,
                                 .has_lazily_decommitted_pages = is_lazy};
-        state.num_decommit_passes_since_freed = a.decommit_delay_in_passes;
+        state.num_decommit_passes_since_freed = num_counted_decommit_passes(a);
         relist_free_extent<DecommitPolicy>(a, start, end, arena::extent_decommit_marker, state);
         a.num_extents_being_decommitted_automatically -= !is_forced;
         first = h.next;
