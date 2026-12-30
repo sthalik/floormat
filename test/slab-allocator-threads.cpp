@@ -1167,6 +1167,64 @@ template<u32... Sizes>
     fm_assert(r.num_allocated_buffers() == 0);
 }
 
+u32 num_give_back_calls = 0;
+void (*give_back_empty_slabs_of_all_pools)(void* resource, bool should_wait_for_held_locks) noexcept = nullptr;
+
+void give_back_empty_slabs_once_both_threads_call(void* resource, bool should_wait_for_held_locks) noexcept
+{
+    atomic_fetch_add(&num_give_back_calls, 1u, memory_order::acq_rel);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+    while (atomic_load(&num_give_back_calls, memory_order::acquire) < 2)
+    {
+        fm_assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    give_back_empty_slabs_of_all_pools(resource, should_wait_for_held_locks);
+}
+
+// In a full reservation, two threads each create a slab in the pool whose emptied slabs the other one keeps.
+[[fm_noinline]] void test_full_reservation_creating_slabs_in_each_others_pools()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 4 << 20, .max_first_slab_bytes = 256 << 10,
+                                      .max_array_extent_bytes = 2 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<void, settings>;
+    constexpr u32 array_bytes = 256 << 10;
+    R r;
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    Latch slabs_emptied{2}, reservation_filled{1}, slabs_created{2};
+    auto run = [&]<u32 Size, u32 OtherSize>(std::integer_sequence<u32, Size, OtherSize>) {
+        Array<void*> buffers{NoInit, (1 << 20) / Size};
+        for (void*& p : buffers)
+            p = r.allocate<Size, 16>();
+        for (void* p : buffers)
+            r.deallocate<Size, 16>(p);
+        slabs_emptied.count_down();
+        reservation_filled.wait();
+        void* const p = r.allocate<OtherSize, 16>();
+        slabs_created.arrive_and_wait();
+        r.deallocate<OtherSize, 16>(p);
+    };
+    std::thread threads[]{std::thread{[&] { run(std::integer_sequence<u32, 1024, 2048>{}); }},
+                          std::thread{[&] { run(std::integer_sequence<u32, 2048, 1024>{}); }}};
+    slabs_emptied.wait();
+    void* arrays[settings.arena_reservation_bytes / array_bytes];
+    u32 num_arrays = 0;
+    while ((usize)(arena.max_bump_offset - arena.bump_offset) * 16 >= array_bytes)
+        arrays[num_arrays++] = r.allocate_array<16>(array_bytes);
+    num_give_back_calls = 0;
+    give_back_empty_slabs_of_all_pools = arena.give_back_empty_slabs_of_all_pools;
+    arena.give_back_empty_slabs_of_all_pools = &give_back_empty_slabs_once_both_threads_call;
+    reservation_filled.count_down();
+    for (std::thread& t : threads)
+        t.join();
+    fm_assert(num_give_back_calls >= 2);
+    for (u32 i = 0; i < num_arrays; i++)
+        r.deallocate_array<16>(arrays[i], array_bytes);
+    fm_assert(r.num_allocated_buffers() == 0);
+}
+
 [[fm_noinline]] void test_arrays_freed_by_other_thread_with_thread_owned_slabs()
 {
     using R = thread_owned_slab_resource;
@@ -2697,6 +2755,7 @@ void Test::test_slab_allocator_threads()
     test_unused_new_slab_reclaimed<multi_threaded, false, 16>();
     test_unused_new_slab_reclaimed<multi_threaded, true, 16>();
     test_committed_slab_count_during_creation();
+    test_full_reservation_creating_slabs_in_each_others_pools();
     test_full_reservation_reclaiming_slab_of_locked_pool();
     test_full_reservation_taking_extent_freed_while_arena_locked();
     test_decommit_pass_started_by_extents_freed_while_recommitting();

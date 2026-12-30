@@ -838,13 +838,10 @@ void memory_resource<Tag, Tunables>::give_back_empty_slabs_of_all_pools(void* re
                                                                         bool should_wait_for_held_locks) noexcept
 {
     static_cast<memory_resource*>(resource)->for_each_pool([should_wait_for_held_locks](pool_type* pool) {
-        // The calling thread may be refilling its bin of a pool that is creating a slab, so that bin stays.
+        // While a thread creates a slab to refill its bin of a pool, it caches no buffer and owns no slab of it.
         // Freeing into thread-owned slabs takes pool locks itself, so it runs before this pool's lock is taken.
         if constexpr (has_thread_cache)
-        {
-            if (!atomic_load(&pool->s.is_slab_creation_in_progress, memory_order::relaxed))
-                free_cached_buffers_of_calling_thread(*pool);
-        }
+            free_cached_buffers_of_calling_thread(*pool);
         if (should_wait_for_held_locks)
             detail::lock_pool(pool->s);
         if (should_wait_for_held_locks || detail::try_lock_pool(pool->s))
