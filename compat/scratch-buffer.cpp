@@ -8,34 +8,26 @@
 
 namespace floormat::detail::ScratchBuffer {
 
+namespace {
+
 class Pool final
 {
     Buffer* _first = nullptr;
-    usize _size = 0;
     Spinlock _lock;
 
 public:
-    usize size() const noexcept;
     Buffer* pop() noexcept;
     void push(Buffer* buffer) noexcept;
 };
 
-constinit static Pool g_pool;
-
-usize Pool::size() const noexcept
-{
-    return _size;
-}
+constinit Pool g_pool;
 
 Buffer* Pool::pop() noexcept
 {
     Locker<Spinlock> _{_lock};
     Buffer* const buffer = _first;
     if (buffer)
-    {
         _first = buffer->next;
-        _size--;
-    }
     return buffer;
 }
 
@@ -44,8 +36,9 @@ void Pool::push(Buffer* buffer) noexcept
     Locker<Spinlock> _{_lock};
     buffer->next = _first;
     _first = buffer;
-    _size++;
 }
+
+} // namespace
 
 void Buffer::allocate_memory(usize bytes)
 {
