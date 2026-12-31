@@ -395,6 +395,8 @@ jobs:
     container: debian:testing
     env:
       DEBIAN_FRONTEND: noninteractive
+      # Debian testing also has GCC 17 snapshots, which crash on [[assume]]: https://gcc.gnu.org/PR128227
+      GCC_VERSION: 16
 
     steps:
     # Without git, actions/checkout downloads through the REST API, which can't fetch submodules.
@@ -409,11 +411,9 @@ jobs:
       run: |
         dpkg --add-architecture s390x
         apt-get -q=2 update
-        v=$(apt-cache search --names-only '^g\+\+-[0-9]+-s390x-linux-gnu$' | sed -E 's/^g\+\+-([0-9]+).*/\1/' | sort -n | tail -1)
-        echo "GCC_VERSION=$v" >> "$GITHUB_ENV"
-        apt-get -q -y install g++-$v-s390x-linux-gnu qemu-user gdb-multiarch cmake ninja-build pkgconf
+        apt-get -q -y install g++-$GCC_VERSION-s390x-linux-gnu qemu-user gdb-multiarch cmake ninja-build pkgconf
         apt-get -q -y install libsdl2-dev:s390x libgl-dev:s390x libglx-dev:s390x libc6-dbg:s390x
-        s390x-linux-gnu-g++-$v -march=z15 -mzvector -dM -E -x c++ /dev/null | grep -E '__VEC__|__ARCH__' || true
+        s390x-linux-gnu-g++-$GCC_VERSION -march=z15 -mzvector -dM -E -x c++ /dev/null | grep -E '__VEC__|__ARCH__' || true
 
     # The runner's userconfig would build Debug with ASan and UBSan.
     # In a container job, ${{github.workspace}} is the host's path; $GITHUB_WORKSPACE is the container's.
