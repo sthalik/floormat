@@ -26,12 +26,6 @@ constexpr void visit_tuple(F&& fun, Tuple&& tuple)
     std::apply([&](auto&&... elements) { (fun(elements), ...); }, tuple);
 }
 
-template<typename F, typename Tuple>
-constexpr bool find_in_tuple(F&& fun, Tuple&& tuple)
-{
-    return std::apply([&](auto&&... elements) { return (fun(elements) || ...); }, tuple);
-}
-
 struct inspect_intent_t   {};
 struct serialize_intent_t {};
 struct report_intent_t    {};

@@ -106,11 +106,6 @@ constexpr bool test_visitor()
         visit_tuple([&] { ret++; }, std::tuple<>{});
         fm_assert(ret == 0);
     }
-    {
-        constexpr auto tuple = std::make_tuple((char)1, (short)2, (long)3);
-        static_assert(find_in_tuple([](auto x) { return x == 3; }, tuple));
-        static_assert(!find_in_tuple([](auto x) { return x == 5; }, tuple));
-    }
 
     return true;
 }
