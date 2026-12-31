@@ -405,6 +405,8 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     // Index of the pool's bin in every thread's thread_cache::bins. A pool created after this one's destruction
     // may reuse it.
     u32 thread_cache_key = (u32)-1;
+    // Slabs created so far, reused indexes included, modulo 2^32. Written only with the pool locked.
+    u32 num_slab_creations = 0;
     void* ownership_records = nullptr;
     // The live pool with the next higher thread_cache_key. Read and written only under thread_cache_lock.
     pool_state* next_pool_by_thread_cache_key = nullptr;
@@ -416,6 +418,8 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     // after releasing the lock.
     u8 needs_decommit_check = 0;
     u32 next_pool_needing_empty_slab_check = (u32)-1;
+    // Times a thread took a slab from the pool, modulo 2^32. Written only with the pool locked.
+    u32 num_slab_adoptions = 0;
     // Read and written only under thread_cache_lock.
     thread_cache_bin* first_thread_cache_bin = nullptr;
 
@@ -480,6 +484,13 @@ struct owned_slab_state
     u32 net_allocated_buffers;
     // Slabs on the list that the thread's own frees emptied, at most pool_constants::max_kept_empty_owned_slabs.
     u32 num_kept_empty_slabs;
+    u32 num_listed_slabs;
+    // Slabs that became the current one since the list last went to the pool.
+    u32 num_slabs_chosen_since_last_return;
+    // pool_state::num_slab_creations and num_slab_adoptions when the list last went to the pool or was found
+    // empty. Once they differ, other threads have needed slabs.
+    u32 num_slab_creations_at_last_return;
+    u32 num_slab_adoptions_at_last_return;
 };
 
 // One thread's free buffers of one pool, which that thread alone allocates and frees.

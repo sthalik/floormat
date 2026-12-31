@@ -840,6 +840,66 @@ constexpr u32 has_remote_deallocations_bit = slab::detail::has_remote_deallocati
     t.join();
 }
 
+// One thread allocates and the others only free, keeping a few buffers of each batch.
+template<u32 NumDeallocatingThreads>
+[[fm_noinline]] void test_slabs_of_deallocating_threads_reused_by_allocating_thread()
+{
+    using R = thread_owned_slab_resource;
+    constexpr auto P = R::pool_constants<1024, 16>;
+    constexpr u32 num_rounds = 400, batch = 509, kept_interval = 251;
+    constexpr u32 num_kept_per_round = (batch + kept_interval - 1) / kept_interval;
+    R r;
+    std::array<void*, batch> buffers;
+    Array<void*> kept{NoInit, num_rounds * num_kept_per_round};
+    u32 num_kept = 0;
+    // The threads run one after another. The allocating thread is the first in each round.
+    volatile u32 turn = 0;
+    const auto wait_for_turn = [&](u32 t) {
+        for (u32 x; (x = atomic_load(&turn, memory_order::acquire)) != t; )
+            atomic_wait(&turn, x, memory_order::acquire);
+    };
+    const auto end_turn = [&](u32 t) {
+        atomic_store(&turn, t + 1, memory_order::release);
+        atomic_notify_all(&turn);
+    };
+    constexpr u32 num_turns_per_round = NumDeallocatingThreads + 1;
+    std::array<std::thread, NumDeallocatingThreads> threads;
+    for (u32 n = 0; n < NumDeallocatingThreads; n++)
+        threads[n] = std::thread{[&, n] {
+            for (u32 round = 0; round < num_rounds; round++)
+            {
+                const u32 t = round * num_turns_per_round + n + 1;
+                wait_for_turn(t);
+                for (u32 i = n; i < batch; i += NumDeallocatingThreads)
+                    if (i % kept_interval)
+                        r.deallocate<1024, 16>(buffers[i]);
+                    else
+                        kept[num_kept++] = buffers[i];
+                end_turn(t);
+            }
+        }};
+    for (u32 round = 0; round < num_rounds; round++)
+    {
+        const u32 t = round * num_turns_per_round;
+        wait_for_turn(t);
+        for (void*& p : buffers)
+            p = r.allocate<1024, 16>();
+        end_turn(t);
+    }
+    wait_for_turn(num_rounds * num_turns_per_round);
+    fm_assert(num_kept == kept.size());
+    // Twice the slabs that the kept buffers and one batch fill, and 8 more.
+    const u32 max_slabs = 2 * (num_kept + batch) / P.num_buffers_per_slab + 8;
+    const u32 num_slabs = r.num_committed_slabs<1024, 16>();
+    if (num_slabs > max_slabs)
+        fm_abort("%u buffers hold %u slabs, more than %u", num_kept, num_slabs, max_slabs);
+    for (std::thread& t : threads)
+        t.join();
+    for (void* p : kept)
+        r.deallocate<1024, 16>(p);
+    fm_assert((r.num_allocated_buffers<1024, 16>() == 0));
+}
+
 // A long-lived thread and the calling one use many resources, each destroyed before the next is created.
 [[fm_noinline]] void test_thread_cache_bins_deleted_at_resource_destruction()
 {
@@ -1076,6 +1136,7 @@ u32 check_owned_slabs_of_calling_thread(const R& r)
         num_empty += count_free_buffers(k) == (k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab);
         num_owned++;
     }
+    fm_assert(num_owned == o.num_listed_slabs);
     fm_assert(num_empty == o.num_kept_empty_slabs && num_empty <= P.max_kept_empty_owned_slabs);
     fm_assert((o.current_slab == no_slab) == !o.current_slab_record);
     if (o.current_slab != no_slab)
@@ -2842,6 +2903,8 @@ void Test::test_slab_allocator_threads()
     test_owned_slabs_abandoned_at_thread_exit();
     test_slab_emptied_by_remote_deallocations_given_back();
     test_slab_emptied_after_allocating_thread_released_memory();
+    test_slabs_of_deallocating_threads_reused_by_allocating_thread<1>();
+    test_slabs_of_deallocating_threads_reused_by_allocating_thread<2>();
     test_thread_cache_bins_deleted_at_resource_destruction();
     test_bin_created_while_exiting_thread_waits_for_pool();
     test_owned_slabs_abandoned_at_resource_destruction();

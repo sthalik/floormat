@@ -82,6 +82,8 @@ constexpr owned_slab_state state_without_owned_slabs = {
     .first_owned_slab = (u32)-1, .record_of_last_deallocation = nullptr,
     .first_buffer_address_of_last_deallocation = nullptr, .slab_of_last_deallocation = 0,
     .slab_bytes_of_last_deallocation = 0, .net_allocated_buffers = 0, .num_kept_empty_slabs = 0,
+    .num_listed_slabs = 0, .num_slabs_chosen_since_last_return = 0, .num_slab_creations_at_last_return = 0,
+    .num_slab_adoptions_at_last_return = 0,
 };
 
 template<u32 NumWords>
@@ -380,6 +382,7 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
                          memory_order::relaxed);
         }
         ownership_records<NumWords>(s)[k].first_buffer_offset = first;
+        atomic_store(&s.num_slab_creations, s.num_slab_creations + 1, memory_order::relaxed);
     }
     else if (all_slab_indexes_in_use)
         s.num_slabs_created = k + 1;
@@ -609,6 +612,7 @@ u32 adopt_lowest_nonfull_slab(const pool_constants& P, pool_state<thread_model::
     copy_free_buffers(r.free_bitmap, f);
     mark_all_buffers_allocated(f, k ? P.num_buffers_per_slab : P.num_buffers_in_first_slab);
     atomic_store(&r.owner, slab_owner_id, memory_order::relaxed);
+    atomic_store(&s.num_slab_adoptions, s.num_slab_adoptions + 1, memory_order::relaxed);
     collect_remote_deallocations<NumWords>(r.remote_deallocations, r.free_bitmap);
     return k;
 }
@@ -621,6 +625,7 @@ void add_to_owned_slab_list(slab_ownership_record<NumWords>* R, owned_slab_state
     if (o.first_owned_slab != (u32)-1)
         R[o.first_owned_slab].prev_owned_slab = slab;
     o.first_owned_slab = slab;
+    o.num_listed_slabs++;
 }
 
 template<u32 NumWords>
@@ -633,6 +638,7 @@ void remove_from_owned_slab_list(slab_ownership_record<NumWords>* R, owned_slab_
         o.first_owned_slab = next;
     if (next != (u32)-1)
         R[next].prev_owned_slab = prev;
+    o.num_listed_slabs--;
 }
 
 // Gives up the calling thread's ownership of r's slab when it has no free buffer after collecting remote
@@ -1214,8 +1220,11 @@ void choose_current_slab(pool<thread_model::multi_threaded>& pool, owned_slab_st
     {
         lock_pool(s);
         k = adopt_lowest_nonfull_slab<NumWords>(pool.P, s, slab_owner_id);
+        o.num_slab_creations_at_last_return = s.num_slab_creations;
+        o.num_slab_adoptions_at_last_return = s.num_slab_adoptions;
         unlock_pool(s);
     }
+    o.num_slabs_chosen_since_last_return++;
     o.current_slab = k;
     o.current_slab_record = &R[k];
     o.first_buffer_address_of_current_slab = s.arena_base + (usize)R[k].first_buffer_offset * 16;
@@ -1275,30 +1284,67 @@ char* allocate_buffers_from_owned_slabs(pool<thread_model::multi_threaded>& pool
     return p;
 }
 
+// Gives slab, which a thread owns, to the pool. The caller holds the pool's lock.
+template<u32 NumWords>
+void return_owned_slab_while_pool_locked(pool<thread_model::multi_threaded>& pool, u32 slab)
+{
+    atomic_exchange(&ownership_records<NumWords>(pool.s)[slab].owner, owned_by_pool, memory_order::acq_rel);
+    return_slab_while_pool_locked<NumWords>(pool.P, pool.s, slab);
+}
+
+// Gives every slab on o's list to the pool. The caller holds the pool's lock, and no other thread may use o
+// meanwhile.
+template<u32 NumWords>
+void return_listed_slabs_while_pool_locked(pool<thread_model::multi_threaded>& pool, owned_slab_state& o)
+{
+    for (u32 k = o.first_owned_slab; k != (u32)-1; )
+    {
+        const u32 next = ownership_records<NumWords>(pool.s)[k].next_owned_slab;
+        return_owned_slab_while_pool_locked<NumWords>(pool, k);
+        k = next;
+    }
+    o.first_owned_slab = (u32)-1;
+    o.slab_bytes_of_last_deallocation = 0;
+    o.num_kept_empty_slabs = 0;
+    o.num_listed_slabs = 0;
+    o.num_slabs_chosen_since_last_return = 0;
+}
+
+// Returns true when other threads need the slabs on o's list. If a thread that mostly frees returned its slabs
+// only after the pool ran out, the pool would gain a slab each time.
+bool needs_listed_slab_return(const pool_state<thread_model::multi_threaded>& s, const owned_slab_state& o)
+{
+    constexpr u32 max_excess_slabs = 4;
+    return atomic_load(&s.num_slab_creations, memory_order::relaxed) != o.num_slab_creations_at_last_return ||
+           o.num_listed_slabs > o.num_slabs_chosen_since_last_return + max_excess_slabs &&
+           atomic_load(&s.num_slab_adoptions, memory_order::relaxed) != o.num_slab_adoptions_at_last_return;
+}
+
+// Gives the calling thread's slabs except its current one to the pool, where other threads can allocate from them.
+template<u32 NumWords>
+[[fm_noinline]] void return_listed_slabs_to_pool(pool<thread_model::multi_threaded>& pool, owned_slab_state& o)
+{
+    o.num_slab_creations_at_last_return = atomic_load(&pool.s.num_slab_creations, memory_order::relaxed);
+    o.num_slab_adoptions_at_last_return = atomic_load(&pool.s.num_slab_adoptions, memory_order::relaxed);
+    if (o.first_owned_slab != (u32)-1)
+    {
+        lock_pool(pool.s);
+        return_listed_slabs_while_pool_locked<NumWords>(pool, o);
+        unlock_pool(pool.s);
+    }
+}
+
 // The caller holds the pool's lock, and no other thread may use o meanwhile.
 void return_owned_slabs_while_pool_locked(pool<thread_model::multi_threaded>& pool, owned_slab_state& o) noexcept
 {
     call_with_num_bitmap_words(pool.P.num_bitmap_words_per_slab, [&](auto num_words) {
         constexpr u32 N = decltype(num_words)::value;
-        auto* const R = ownership_records<N>(pool.s);
-        auto return_slab = [&](u32 k) {
-            atomic_exchange(&R[k].owner, owned_by_pool, memory_order::acq_rel);
-            return_slab_while_pool_locked<N>(pool.P, pool.s, k);
-        };
-        for (u32 k = o.first_owned_slab; k != (u32)-1; )
-        {
-            const u32 next = R[k].next_owned_slab;
-            return_slab(k);
-            k = next;
-        }
+        return_listed_slabs_while_pool_locked<N>(pool, o);
         if (o.current_slab != (u32)-1)
-            return_slab(o.current_slab);
+            return_owned_slab_while_pool_locked<N>(pool, o.current_slab);
     });
     o.current_slab_record = nullptr;
     o.current_slab = (u32)-1;
-    o.first_owned_slab = (u32)-1;
-    o.slab_bytes_of_last_deallocation = 0;
-    o.num_kept_empty_slabs = 0;
 }
 
 void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept
@@ -1337,6 +1383,10 @@ thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threa
         bin->cache = &cache;
         bin->capacity = thread_cache_bin_capacity(pool.P.buffer_bytes);
         bin->owned_slabs = state_without_owned_slabs;
+        bin->owned_slabs.num_slab_creations_at_last_return =
+            atomic_load(&s.num_slab_creations, memory_order::relaxed);
+        bin->owned_slabs.num_slab_adoptions_at_last_return =
+            atomic_load(&s.num_slab_adoptions, memory_order::relaxed);
 
         thread_cache_bin** larger_bins = nullptr;
         u32 num_bins = key + 1;
@@ -1464,6 +1514,8 @@ void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool,
             poison_memory_region(p, pool.P.buffer_bytes);
             bin->buffers[bin->num_buffers++] = p;
         }
+        if (bin && needs_listed_slab_return(pool.s, bin->owned_slabs)) [[unlikely]]
+            return_listed_slabs_to_pool<N>(pool, bin->owned_slabs);
     });
 }
 
