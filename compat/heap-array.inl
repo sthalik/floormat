@@ -54,6 +54,30 @@ template<typename T>
 }
 
 template<typename T>
+[[fm_always_inline]] constexpr auto HeapArray<T>::begin() noexcept -> element_type*
+{
+    return _pointer;
+}
+
+template<typename T>
+[[fm_always_inline]] constexpr auto HeapArray<T>::begin() const noexcept -> const element_type*
+{
+    return _pointer;
+}
+
+template<typename T>
+[[fm_always_inline]] constexpr auto HeapArray<T>::end() noexcept -> element_type*
+{
+    return _pointer + size();
+}
+
+template<typename T>
+[[fm_always_inline]] constexpr auto HeapArray<T>::end() const noexcept -> const element_type*
+{
+    return _pointer + size();
+}
+
+template<typename T>
 [[fm_always_inline]] constexpr auto HeapArray<T>::operator[](usize i) noexcept -> element_type&
 {
     fm_debug3_assert(i < size());

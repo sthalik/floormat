@@ -28,6 +28,8 @@ static_assert(std::is_same_v<decltype(std::declval<const HeapArray<u32[4]>&>().g
 static_assert(std::is_same_v<HeapArray<u16[3][5]>::element_type, u16[5]>);
 static_assert(std::is_convertible_v<HeapArray<u32[]>&, ArrayView<const u32>>);
 static_assert(!std::is_convertible_v<const HeapArray<u32[]>&, ArrayView<u32>>);
+static_assert(std::is_same_v<decltype(std::declval<const HeapArray<u32[]>&>().begin()), const u32*>);
+static_assert(std::is_same_v<decltype(std::declval<const HeapArray<u32[4]>&>().end()), const u32*>);
 
 static_assert([] {
     HeapArray<u32[3]> a{ValueInit};
@@ -83,6 +85,29 @@ void test_array_view()
 
     const ArrayView<const u32> empty_view = HeapArray<u32[]>{};
     fm_assert(!empty_view.data() && empty_view.isEmpty());
+}
+
+void test_begin_end()
+{
+    HeapArray<u32[]> a{ValueInit, 3};
+    u32 next_value = 41;
+    for (u32& x : a)
+        x = next_value++;
+    fm_assert(next_value == 44 && a[0] == 41 && a[1] == 42 && a[2] == 43);
+
+    HeapArray<u32[4]> b{ValueInit};
+    b[0] = 47;
+    b[3] = 53;
+    u32 sum = 0, count = 0;
+    for (const auto& const_b = b; const u32& x : const_b)
+    {
+        sum += x;
+        count++;
+    }
+    fm_assert(sum == 100 && count == 4);
+
+    const HeapArray<u32[]> empty;
+    fm_assert(!empty.begin() && empty.begin() == empty.end());
 }
 
 void test_construction()
@@ -147,6 +172,7 @@ void test_heap_array()
     test_unsized();
     test_sized();
     test_array_view();
+    test_begin_end();
     test_construction();
     test_move();
     test_release_reset();

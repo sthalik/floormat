@@ -51,6 +51,10 @@ public:
     constexpr element_type* get() noexcept;
     constexpr const element_type* get() const noexcept;
     constexpr usize size() const noexcept;
+    constexpr element_type* begin() noexcept;
+    constexpr const element_type* begin() const noexcept;
+    constexpr element_type* end() noexcept;
+    constexpr const element_type* end() const noexcept;
     constexpr element_type& operator[](usize i) noexcept;
     constexpr const element_type& operator[](usize i) const noexcept;
     constexpr operator ArrayView<element_type>() noexcept;
