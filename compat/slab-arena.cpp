@@ -1310,11 +1310,6 @@ bool decommit_free_extent_pages(arena& a, usize begin, usize end, bool is_lazy, 
             batch.add(a.memory, base_offset + begin, end_below_superpages - begin);
         else
             a.memory.decommit(base_offset + begin, end_below_superpages - begin);
-        // MADV_NOHUGEPAGE needs Linux 2.6.38.
-#if defined __linux__ && defined MADV_NOHUGEPAGE
-        if (virtual_memory::is_mapping_replaced_by_decommit())
-            (void)madvise(a.base + begin, end_below_superpages - begin, MADV_NOHUGEPAGE);
-#endif
     }
     // Under Linux THP, decommitting part of a 2 MiB page would split it.
     if (end > end_below_superpages)

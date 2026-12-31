@@ -34,8 +34,6 @@ public:
     // Decommits each range like decommit_lazily(offset, bytes), in one system call where the system allows.
     void decommit_lazily(ArrayView<const page_range> ranges);
     static bool is_lazy_decommit_supported();
-    // The new mapping has none of the old one's madvise() advice.
-    static bool is_mapping_replaced_by_decommit();
 
     char* data() const;
     usize size() const;

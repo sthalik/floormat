@@ -17,7 +17,6 @@
 #include <sys/mman.h>
 #ifdef __linux__
 #include <cstdio>
-#include <fcntl.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/utsname.h>
@@ -58,23 +57,6 @@ usize round_up(usize bytes, usize page)
 }
 
 #ifdef __linux__
-bool is_overcommit_never()
-{
-    static const bool ret = [] {
-        const int fd = open("/proc/sys/vm/overcommit_memory", O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
-            return false;
-        else
-        {
-            char mode = 0;
-            const bool is_never = read(fd, &mode, 1) == 1 && mode == '2';
-            close(fd);
-            return is_never;
-        }
-    }();
-    return ret;
-}
-
 // MADV_FREE needs Linux 4.5. Under TSan, guard pages need MAP_FIXED_NOREPLACE, from 4.17.
 constexpr unsigned min_linux_version[] = {4, fm_TSAN ? 17u : 5u};
 
@@ -220,15 +202,9 @@ void virtual_memory::decommit(usize offset, usize bytes)
     if (!VirtualFree(_data + offset, bytes, MEM_DECOMMIT))
         abort_with_os_error("decommit", bytes);
 #elifdef __linux__
-    // Only a new mapping returns the commit charge that overcommit mode 2 takes. It splits the mapping,
-    // and vm.max_map_count limits the number of mappings.
-    if (is_overcommit_never())
-    {
-        constexpr int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED;
-        if (mmap(_data + offset, bytes, PROT_NONE, flags, -1, 0) == MAP_FAILED)
-            abort_with_os_error("decommit", bytes);
-    }
-    else if (madvise(_data + offset, bytes, MADV_DONTNEED) != 0)
+    // Overcommit mode 2 keeps the pages' commit charge. A new mapping would return it but split the old one,
+    // and mprotect() and mmap() fail at vm.max_map_count mappings.
+    if (madvise(_data + offset, bytes, MADV_DONTNEED) != 0)
         abort_with_os_error("decommit", bytes);
 #else
     // Outside Linux, MADV_DONTNEED needn't discard the pages.
@@ -301,27 +277,13 @@ void virtual_memory::decommit_lazily(ArrayView<const page_range> ranges)
 
 bool virtual_memory::is_lazy_decommit_supported()
 {
-#ifdef _WIN32
+#if defined _WIN32 || defined __linux__
     return true;
-#elifdef __linux__
-    // MADV_FREE keeps the commit charge that overcommit mode 2 takes.
-    return !is_overcommit_never();
 #elifdef __FreeBSD__
     // MADV_FREE keeps the mapping, which holds its swap reservation.
     return !is_swap_reservation_enforced();
 #else
     return false;
-#endif
-}
-
-bool virtual_memory::is_mapping_replaced_by_decommit()
-{
-#ifdef _WIN32
-    return false;
-#elifdef __linux__
-    return is_overcommit_never();
-#else
-    return true;
 #endif
 }
 

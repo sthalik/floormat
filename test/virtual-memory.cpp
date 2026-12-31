@@ -57,29 +57,6 @@ bool is_within_one_mapping(const void* p, usize bytes)
     fm_assert(is_first_mapped);
     return last < end;
 }
-
-bool is_commit_charged(const void* p)
-{
-    const auto address = (unsigned long)p;
-    std::FILE* const f = std::fopen("/proc/self/smaps", "r");
-    fm_assert(f);
-    char line[4096];
-    unsigned long start = 0, end = 0;
-    bool is_in_mapping = false, is_flags_line_read = false, is_charged = false;
-    while (!is_flags_line_read && std::fgets(line, sizeof line, f))
-    {
-        if (std::sscanf(line, "%lx-%lx", &start, &end) == 2)
-            is_in_mapping = start <= address && address < end;
-        else if (is_in_mapping && std::strncmp(line, "VmFlags:", 8) == 0)
-        {
-            is_charged = std::strstr(line, " ac") != nullptr;
-            is_flags_line_read = true;
-        }
-    }
-    std::fclose(f);
-    fm_assert(is_flags_line_read);
-    return is_charged;
-}
 #endif
 
 void test_decommit()
@@ -102,10 +79,7 @@ void test_decommit()
     fm_assert(is_resident(p) && !is_resident(p + page) && !is_resident(p + 2*page) && is_resident(p + 3*page));
 #endif
 #ifdef __linux__
-    if (virtual_memory::is_mapping_replaced_by_decommit())
-        fm_assert(is_commit_charged(p) && !is_commit_charged(p + page));
-    else
-        fm_assert(is_within_one_mapping(p, 4*page));
+    fm_assert(is_within_one_mapping(p, 4*page));
 #endif
     m.commit(page, 2*page);
     for (usize i = page; i < 3*page; i++)
@@ -154,9 +128,6 @@ void test_decommit_lazily()
 #if defined __linux__ && __SIZEOF_POINTER__ == 8
 void test_decommit_lazily_over_2_gib()
 {
-    // Without lazy decommit, 4 GiB may exceed the system's commit limit.
-    if (!virtual_memory::is_lazy_decommit_supported())
-        return;
     const auto page = virtual_memory::page_size();
     constexpr usize gib = usize{1} << 30;
     auto m = virtual_memory{};
