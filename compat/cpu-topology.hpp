@@ -33,10 +33,11 @@ thread_pool_cpus pick_thread_pool_cpus(ArrayView<const cpu_core> cores, ArrayVie
 // only the calling thread's processor group counts.
 thread_pool_cpus query_thread_pool_cpus() noexcept;
 
-// Returns the logical processors below 64 the process may run on. Where the OS doesn't say, returns the
-// first std::thread::hardware_concurrency() ones.
+// Returns the logical processors below 64 that the process, or on Linux the calling thread, may run on.
+// Where the OS doesn't say, returns the first std::thread::hardware_concurrency() ones.
 u64 process_affinity_mask() noexcept;
 // Returns false when the OS rejects logical_cpu_mask, and on every OS but Windows and Linux.
+// On Windows, a later change of the process's affinity mask replaces the thread's mask.
 bool set_current_thread_affinity(u64 logical_cpu_mask) noexcept;
 
 // Returns the mask of the logical processors below 64 that a Linux cpulist such as "0-3,8-11" names, or 0

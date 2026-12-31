@@ -266,6 +266,7 @@ thread_pool_cpus pick_thread_pool_cpus(ArrayView<const cpu_core> cores, ArrayVie
     return result;
 }
 
+// TODO: MT-ECS should read the affinity mask every frame, and make a new ThreadPool and Executor when it changes.
 thread_pool_cpus query_thread_pool_cpus() noexcept
 {
     const u64 affinity_mask = process_affinity_mask();
