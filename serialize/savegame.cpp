@@ -11,7 +11,7 @@
 #include "compat/crc64.hpp"
 #include "compat/stl/algorithm/sort.hpp"
 #include "compat/path.hpp"
-#include "compat/scratch-buffer.inl"
+#include "compat/scratch-buffer.h"
 #include "compat/nanosecond.inl"
 
 #include "src/ground-atlas.hpp"

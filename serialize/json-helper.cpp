@@ -3,7 +3,7 @@
 #include "compat/atomic.hpp"
 #include "compat/exception.hpp"
 #include "compat/path.hpp"
-#include "compat/scratch-buffer.inl"
+#include "compat/scratch-buffer.h"
 #include "compat/strerror.hpp"
 #include "compat/thread-id.hpp"
 #include "loader/loader.hpp"

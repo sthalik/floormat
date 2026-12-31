@@ -1,5 +1,5 @@
 #pragma once
-#include "scratch-buffer.hpp"
+#include "scratch-buffer.h"
 
 namespace floormat {
 

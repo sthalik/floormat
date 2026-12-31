@@ -3,7 +3,7 @@
 #include "search-pred.hpp"
 #include "compat/defs.hpp"
 #include "compat/safe-ptr.hpp"
-#include "compat/scratch-buffer.hpp"
+#include "compat/scratch-buffer.h"
 #include <cr/ArrayView.h>
 #include <cr/Optional.h>
 #include <mg/Range.h>

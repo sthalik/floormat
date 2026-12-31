@@ -2,7 +2,7 @@
 #include "compat/assert.hpp"
 #include "compat/format.inl"
 #include "compat/path.hpp"
-#include "compat/scratch-buffer.inl"
+#include "compat/scratch-buffer.h"
 #include <cerrno>
 #include <cstdlib>
 #include <ctime>

@@ -5,7 +5,6 @@
 #include <cr/Optional.h>
 #include <cr/String.h>
 #ifdef _WIN32
-#include "compat/scratch-buffer.inl"
 #include "compat/utf16.hpp"
 #include <direct.h>
 #else

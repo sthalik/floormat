@@ -5,7 +5,7 @@
 #include "compat/exception.hpp"
 #include "compat/strerror.hpp"
 #include "compat/path.hpp"
-#include "compat/scratch-buffer.inl"
+#include "compat/scratch-buffer.h"
 #include <cerrno>
 #include <cstring>
 #include <cr/ScopeGuard.h>

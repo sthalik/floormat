@@ -1,4 +1,4 @@
-#include "scratch-buffer.hpp"
+#include "scratch-buffer.inl"
 #include "assert.hpp"
 #include "spinlock.hpp"
 #include <new>
@@ -94,3 +94,10 @@ void Buffer::return_to_pool() noexcept
 }
 
 } // namespace floormat::detail::ScratchBuffer
+
+namespace floormat {
+
+template class ScratchBuffer<char>;
+template class ScratchBuffer<wchar_t>;
+
+} // namespace floormat

@@ -90,7 +90,7 @@
 #include <cr/ScopeGuard.h>
 #include <cr/String.h>
 #include <cr/StringIterable.h>
-#include "scratch-buffer.inl"
+#include "scratch-buffer.hpp"
 #include "stl/algorithm/reverse.hpp"
 #include "stl/algorithm/sort.hpp"
 

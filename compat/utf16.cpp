@@ -1,7 +1,8 @@
 #ifdef _WIN32
 #include "utf16.hpp"
-#include "scratch-buffer.inl"
 #include <cwchar>
+#include <cr/ArrayView.h>
+#include <cr/StringView.h>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
