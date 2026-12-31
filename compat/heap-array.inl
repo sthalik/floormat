@@ -104,6 +104,14 @@ template<typename T>
 }
 
 template<typename T>
+template<typename U>
+requires std::is_same_v<U, const void>
+[[fm_always_inline]] constexpr HeapArray<T>::operator ArrayView<U>() const noexcept
+{
+    return {_pointer, size()};
+}
+
+template<typename T>
 constexpr auto HeapArray<T>::release() noexcept -> element_type*
 {
     element_type* pointer = _pointer;

@@ -59,6 +59,7 @@ public:
     constexpr const element_type& operator[](usize i) const noexcept;
     constexpr operator ArrayView<element_type>() noexcept;
     constexpr operator ArrayView<const element_type>() const noexcept;
+    template<typename U> requires std::is_same_v<U, const void> constexpr operator ArrayView<U>() const noexcept;
 
     [[nodiscard]] constexpr element_type* release() noexcept;
     constexpr void reset(element_type* pointer) noexcept requires detail::heap_array::is_bounded_array<T>;

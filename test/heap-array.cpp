@@ -28,6 +28,8 @@ static_assert(std::is_same_v<decltype(std::declval<const HeapArray<u32[4]>&>().g
 static_assert(std::is_same_v<HeapArray<u16[3][5]>::element_type, u16[5]>);
 static_assert(std::is_convertible_v<HeapArray<u32[]>&, ArrayView<const u32>>);
 static_assert(!std::is_convertible_v<const HeapArray<u32[]>&, ArrayView<u32>>);
+static_assert(std::is_convertible_v<const HeapArray<u32[4]>&, ArrayView<const void>>);
+static_assert(!std::is_convertible_v<HeapArray<u32[]>&, ArrayView<void>>);
 static_assert(std::is_same_v<decltype(std::declval<const HeapArray<u32[]>&>().begin()), const u32*>);
 static_assert(std::is_same_v<decltype(std::declval<const HeapArray<u32[4]>&>().end()), const u32*>);
 
@@ -85,6 +87,11 @@ void test_array_view()
 
     const ArrayView<const u32> empty_view = HeapArray<u32[]>{};
     fm_assert(!empty_view.data() && empty_view.isEmpty());
+
+    const ArrayView<const void> void_view = a, const_void_view{const_a}, sized_void_view = b;
+    fm_assert(void_view.data() == a.get() && void_view.size() == 3 * sizeof(u32));
+    fm_assert(const_void_view.data() == a.get() && const_void_view.size() == 3 * sizeof(u32));
+    fm_assert(sized_void_view.data() == b.get() && sized_void_view.size() == 4 * sizeof(u32));
 }
 
 void test_begin_end()
