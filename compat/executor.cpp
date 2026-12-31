@@ -4,8 +4,11 @@
 #include "atomic.hpp"
 #include "chase-lev-deque.inl"
 #include "event-count.hpp"
+#include "nanosecond.inl"
 #include "thread-id.hpp"
 #include "thread-pool.hpp"
+#include "timer.hpp"
+#include "stl/thread.hpp"
 #include <cr/GrowableArray.h>
 #include <cr/Pointer.h>
 
@@ -33,6 +36,7 @@ struct Executor::state final
     ChaseLevBufferPool deque_buffers;
     Array<Pointer<ExecutorThread>> threads; // by worker index
     Array<task> range_tasks;                // one per range of parallel_for()
+    Ns idle_spin_duration;
     EventCount idle_threads;
     alignas(64) volatile u32 num_unfinished_tasks = 0;
 };
@@ -249,13 +253,26 @@ void ExecutorThread::run_tasks() noexcept
                 return true;
         return false;
     };
+    auto try_find_task_while_spinning = [&s, &has_task_in_deque] {
+        const Time spin_start = Time::now();
+        while (Time::now() - spin_start < s.idle_spin_duration
+               && atomic_load(&s.num_unfinished_tasks, memory_order::relaxed) != 0)
+        {
+            cpu_relax();
+            if (has_task_in_deque())
+                return true;
+            // Frees the CPU for a thread that has work, when there are more threads than CPUs.
+            std::this_thread::yield();
+        }
+        return false;
+    };
 
     for (;;)
         if (task* t = take_or_steal_task())
             do
                 t = run_task(*t);
             while (t);
-        else
+        else if (s.idle_spin_duration == Ns{} || !try_find_task_while_spinning())
         {
             u32 key = s.idle_threads.prepare_wait();
             // Acquire makes the tasks' writes visible to the caller of parallel_for().
@@ -271,7 +288,8 @@ void ExecutorThread::run_tasks() noexcept
         }
 }
 
-Executor::Executor(ThreadPool& pool) noexcept: _state{new state{pool, {}, {}, {}, {}}}
+Executor::Executor(ThreadPool& pool, u32 idle_spin_usec) noexcept:
+    _state{new state{pool, {}, {}, {}, idle_spin_usec * Microsecond, {}}}
 {
     auto& s = *_state;
     const u32 num_threads = pool.num_threads();

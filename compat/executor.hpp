@@ -71,8 +71,9 @@ class Executor final
                            void* body) noexcept;
 
 public:
-    // The pool must outlive the executor.
-    explicit Executor(ThreadPool& pool) noexcept;
+    // The pool must outlive the executor. An idle thread spins for idle_spin_usec before it sleeps, because a
+    // sleeping CPU may take over 50 us to wake up. Zero means it sleeps at once.
+    explicit Executor(ThreadPool& pool, u32 idle_spin_usec = 1000) noexcept;
     ~Executor() noexcept;
     fm_DISABLE_MOVE_COPY(Executor);
 

@@ -442,13 +442,13 @@ struct random_graph final
     }
 };
 
-void test_executor_with_pool(thread_pool_options options, u32 num_graphs)
+void test_executor_with_pool(thread_pool_options options, u32 idle_spin_usec, u32 num_graphs)
 {
     const u32 num_threads = options.num_threads;
     const u32 num_running_threads = options.is_caller_running_jobs ? num_threads : num_threads - 1;
     run_with_progress_deadline("executor", [&](volatile u32& progress) {
         ThreadPool pool{move(options)};
-        Executor executor{pool}, second_executor{pool};
+        Executor executor{pool, idle_spin_usec}, second_executor{pool, idle_spin_usec};
         test_ranges(executor, num_threads);
         atomic_fetch_add(&progress, 1u, memory_order::relaxed);
         for (u32 i = 0; i < 200; ++i)
@@ -492,9 +492,12 @@ void test_executor_with_pool(thread_pool_options options, u32 num_graphs)
 
 void Test::test_executor()
 {
-    for (u32 num_threads : { 1u, 2u, 4u, 8u })
-        test_executor_with_pool({.num_threads = num_threads}, 4000);
-    test_executor_with_pool({.num_threads = 4, .is_caller_running_jobs = false}, 4000);
+    for (u32 idle_spin_usec : { 0u, 20u, 1000u })
+    {
+        for (u32 num_threads : { 1u, 2u, 4u, 8u })
+            test_executor_with_pool({.num_threads = num_threads}, idle_spin_usec, 4000);
+        test_executor_with_pool({.num_threads = 4, .is_caller_running_jobs = false}, idle_spin_usec, 4000);
+    }
 }
 
 } // namespace floormat
