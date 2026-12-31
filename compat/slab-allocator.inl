@@ -1079,7 +1079,7 @@ inline detail::thread_cache_bin*
 memory_resource<Tag, Tunables>::find_thread_cache_bin(pool_type& pool) noexcept
 {
     const detail::thread_cache& cache = detail::current_thread_cache;
-    const u32 key = atomic_load(&pool.s.thread_cache_key, memory_order::relaxed);
+    const u32 key = pool.s.thread_cache_key;
     detail::thread_cache_bin* bin = nullptr;
     if (key < cache.num_bins) [[likely]]
         bin = cache.bins[key];

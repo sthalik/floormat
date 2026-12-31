@@ -391,6 +391,7 @@ constexpr bool is_slab_caching_active(const pool_state<thread_model::single_thre
            s.num_deallocations % num_deallocations_between_caching_retries == 0;
 }
 
+struct thread_cache;
 struct thread_cache_bin;
 
 template<>
@@ -401,10 +402,12 @@ struct alignas(hardware_destructive_interference_size) pool_state<thread_model::
     detail::arena* arena = nullptr;
     u32 num_slabs_created = 0;
     u32 pool_pointer_index = 0;
-    // Index of the pool's bin in every thread's thread_cache::bins, or (u32)-1 before a thread first caches its
-    // buffers. Never reused by another pool.
+    // Index of the pool's bin in every thread's thread_cache::bins. A pool created after this one's destruction
+    // may reuse it.
     u32 thread_cache_key = (u32)-1;
     void* ownership_records = nullptr;
+    // The live pool with the next higher thread_cache_key. Read and written only under thread_cache_lock.
+    pool_state* next_pool_by_thread_cache_key = nullptr;
 
     alignas(hardware_destructive_interference_size) u32 is_locked = 0;
     // Read and written only with the pool locked.
@@ -482,26 +485,27 @@ struct owned_slab_state
 // One thread's free buffers of one pool, which that thread alone allocates and frees.
 struct thread_cache_bin
 {
-    // Null once the pool's destruction took back the buffers. Written only under thread_cache_lock.
     detail::pool<thread_model::multi_threaded>* pool = nullptr;
+    thread_cache* cache = nullptr;
     u32 num_buffers = 0;
     u32 capacity = 0;
     thread_cache_bin* prev_of_pool = nullptr;
     thread_cache_bin* next_of_pool = nullptr;
-    thread_cache_bin* next_of_thread = nullptr;
+    // Set under thread_cache_lock once the exiting thread frees the bin, which only that thread then unlinks.
+    bool is_thread_exiting = false;
     void* buffers[max_thread_cache_buffers];
     owned_slab_state owned_slabs;
 };
 
 struct thread_cache
 {
-    // Indexed by pool_state::thread_cache_key. Bins of destroyed pools stay until the thread exits.
+    // Indexed by pool_state::thread_cache_key. Written only under thread_cache_lock, because destroying a pool
+    // clears its entry in every thread's array.
     thread_cache_bin** bins = nullptr;
     u32 num_bins = 0;
     // The thread's value in the owner words of its slabs, never given to another thread, or 0 before its first bin
     // for a pool with thread-owned slabs.
     u32 slab_owner_id = 0;
-    thread_cache_bin* first_bin = nullptr;
     // True once thread exit freed the thread's cached buffers. Destructors of thread_local objects that run later
     // allocate and free without the cache.
     bool is_shutting_down = false;
@@ -521,8 +525,8 @@ void push_to_thread_cache_bin_slowpath(pool<thread_model::multi_threaded>& pool,
                                        thread_cache_bin* bin) noexcept;
 // Frees the buffers in bin, the calling thread's bin for pool, into their slabs.
 void free_buffers_of_thread_cache_bin(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
-// Frees the buffers in every thread's bin for pool. No thread may allocate from pool meanwhile.
-void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
+// Deletes every thread's bin for pool after freeing its buffers. Other threads may only exit meanwhile.
+void delete_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept;
 // Moves the calling thread's empty slabs to pool, after collecting the buffers other threads freed into them.
 void return_empty_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
 // Moves all of the calling thread's slabs to pool, so other threads can give them back once they empty.

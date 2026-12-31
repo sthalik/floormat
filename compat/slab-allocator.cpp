@@ -1,4 +1,5 @@
 #include "slab-allocator.inl"
+#include "event-count.hpp"
 #include "start-lifetime-as.hpp"
 #include "thread-id.hpp"
 #include "virtual-memory.hpp"
@@ -16,13 +17,28 @@ constexpr u32 page_bytes = pool_constants::page_bytes;
 constinit u32 num_pool_per_type_indexes = 0;
 constinit Spinlock pool_per_type_index_lock;
 
-// Guards thread_cache_bin::pool, the bin lists of pools, num_thread_cache_keys and next_slab_owner_id.
+// Guards the list of pools by key, the bin lists of pools, thread_cache::bins and next_slab_owner_id.
+// A thread that holds it must not lock a pool, because a pool's lock is taken first.
 constinit Spinlock thread_cache_lock;
-constinit u32 num_thread_cache_keys = 0;
+constinit pool_state<thread_model::multi_threaded>* first_pool_by_thread_cache_key = nullptr;
 constinit u32 next_slab_owner_id = owned_by_pool + 1;
+constinit EventCount bin_unlinked_by_exiting_thread;
 
 // Gives the slabs of bin, which is pool's, to the pool. No other thread may use bin meanwhile.
 void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_bin& bin) noexcept;
+
+// Removes bin from its pool's list and its thread's array. The caller holds thread_cache_lock.
+void unlink_thread_cache_bin(thread_cache_bin& bin)
+{
+    pool_state<thread_model::multi_threaded>& s = bin.pool->s;
+    if (bin.prev_of_pool)
+        bin.prev_of_pool->next_of_pool = bin.next_of_pool;
+    else
+        s.first_thread_cache_bin = bin.next_of_pool;
+    if (bin.next_of_pool)
+        bin.next_of_pool->prev_of_pool = bin.prev_of_pool;
+    bin.cache->bins[s.thread_cache_key] = nullptr;
+}
 
 // Frees the calling thread's cached buffers and its bins when the thread exits.
 struct thread_cache_cleanup
@@ -33,25 +49,25 @@ struct thread_cache_cleanup
 thread_cache_cleanup::~thread_cache_cleanup() noexcept
 {
     thread_cache& cache = current_thread_cache;
-    thread_cache_lock.lock();
-    for (thread_cache_bin* bin = cache.first_bin; bin; )
+    for (u32 i = 0; i < cache.num_bins; i++)
     {
-        if (auto* const pool = bin->pool)
+        thread_cache_lock.lock();
+        thread_cache_bin* const bin = cache.bins[i];
+        if (bin)
+            bin->is_thread_exiting = true;
+        thread_cache_lock.unlock();
+        if (bin)
         {
-            free_buffers_of_thread_cache_bin(*pool, *bin);
-            abandon_owned_slabs(*pool, *bin);
-            if (bin->prev_of_pool)
-                bin->prev_of_pool->next_of_pool = bin->next_of_pool;
-            else
-                pool->s.first_thread_cache_bin = bin->next_of_pool;
-            if (bin->next_of_pool)
-                bin->next_of_pool->prev_of_pool = bin->prev_of_pool;
+            // The pool outlives this, because its destruction waits until bin is unlinked.
+            free_buffers_of_thread_cache_bin(*bin->pool, *bin);
+            abandon_owned_slabs(*bin->pool, *bin);
+            thread_cache_lock.lock();
+            unlink_thread_cache_bin(*bin);
+            thread_cache_lock.unlock();
+            bin_unlinked_by_exiting_thread.notify_all();
+            delete bin;
         }
-        thread_cache_bin* const next = bin->next_of_thread;
-        delete bin;
-        bin = next;
     }
-    thread_cache_lock.unlock();
     delete[] cache.bins;
     cache = {};
     cache.is_shutting_down = true;
@@ -1291,8 +1307,9 @@ void abandon_owned_slabs(pool<thread_model::multi_threaded>& pool, thread_cache_
     lock_pool(pool.s);
     return_owned_slabs_while_pool_locked(pool, o);
     pool.s.num_allocated_buffers += o.net_allocated_buffers;
+    // Unless the pool stays locked here, num_allocated_buffers_with_thread_owned_slabs() may count them twice.
+    atomic_store(&o.net_allocated_buffers, 0u, memory_order::relaxed);
     unlock_pool(pool.s);
-    o.net_allocated_buffers = 0;
 }
 
 } // namespace
@@ -1303,70 +1320,81 @@ thread_cache_bin* find_or_create_thread_cache_bin(pool<thread_model::multi_threa
 {
     thread_cache& cache = current_thread_cache;
     pool_state<thread_model::multi_threaded>& s = pool.s;
-    u32 key = atomic_load(&s.thread_cache_key, memory_order::relaxed);
+    const u32 key = s.thread_cache_key;
+    fm_debug3_assert(key != (u32)-1);
     if (key < cache.num_bins && cache.bins[key])
         return cache.bins[key];
     else if (cache.is_shutting_down)
         return nullptr;
     else
     {
-        if (!cache.first_bin)
+        if (!cache.bins)
             [[maybe_unused]] static thread_local thread_cache_cleanup cleanup;
-        thread_cache_lock.lock();
-        key = s.thread_cache_key;
-        if (key == (u32)-1)
+        auto* const bin = new (std::nothrow) thread_cache_bin{};
+        if (!bin)
+            fm_abort("can't allocate thread cache bin");
+        bin->pool = &pool;
+        bin->cache = &cache;
+        bin->capacity = thread_cache_bin_capacity(pool.P.buffer_bytes);
+        bin->owned_slabs = state_without_owned_slabs;
+
+        thread_cache_bin** larger_bins = nullptr;
+        u32 num_bins = key + 1;
+        if (key >= cache.num_bins)
         {
-            fm_assert(num_thread_cache_keys < (u32)-1);
-            key = num_thread_cache_keys++;
-            atomic_store(&s.thread_cache_key, key, memory_order::relaxed);
+            if (num_bins < cache.num_bins * 2)
+                num_bins = cache.num_bins * 2;
+            if (num_bins < 16)
+                num_bins = 16;
+            larger_bins = new (std::nothrow) thread_cache_bin*[num_bins]{};
+            if (!larger_bins)
+                fm_abort("can't allocate %u thread cache bins", num_bins);
         }
+
+        thread_cache_bin** replaced_bins = nullptr;
+        thread_cache_lock.lock();
         if (!cache.slab_owner_id)
         {
             fm_assert(next_slab_owner_id < has_remote_deallocations_bit);
             cache.slab_owner_id = next_slab_owner_id++;
         }
-        thread_cache_lock.unlock();
-
-        if (key >= cache.num_bins)
+        if (larger_bins)
         {
-            u32 num_bins = key + 1;
-            if (num_bins < cache.num_bins * 2)
-                num_bins = cache.num_bins * 2;
-            if (num_bins < 16)
-                num_bins = 16;
-            auto** const bins = new (std::nothrow) thread_cache_bin*[num_bins]{};
-            if (!bins)
-                fm_abort("can't allocate %u thread cache bins", num_bins);
             for (u32 i = 0; i < cache.num_bins; i++)
-                bins[i] = cache.bins[i];
-            delete[] cache.bins;
-            cache.bins = bins;
+                larger_bins[i] = cache.bins[i];
+            replaced_bins = cache.bins;
+            cache.bins = larger_bins;
             cache.num_bins = num_bins;
         }
-
-        auto* const bin = new (std::nothrow) thread_cache_bin{};
-        if (!bin)
-            fm_abort("can't allocate thread cache bin");
-        bin->capacity = thread_cache_bin_capacity(pool.P.buffer_bytes);
-        bin->owned_slabs = state_without_owned_slabs;
-        bin->next_of_thread = cache.first_bin;
-        cache.first_bin = bin;
-        thread_cache_lock.lock();
-        bin->pool = &pool;
         bin->next_of_pool = s.first_thread_cache_bin;
         if (s.first_thread_cache_bin)
             s.first_thread_cache_bin->prev_of_pool = bin;
         s.first_thread_cache_bin = bin;
-        thread_cache_lock.unlock();
         cache.bins[key] = bin;
+        thread_cache_lock.unlock();
+        delete[] replaced_bins;
         return bin;
     }
 }
 
-void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept
+void delete_thread_cache_bins(pool<thread_model::multi_threaded>& pool) noexcept
 {
+    thread_cache_bin* unlinked_bins = nullptr;
     thread_cache_lock.lock();
-    for (thread_cache_bin* bin = pool.s.first_thread_cache_bin; bin; bin = bin->next_of_pool)
+    for (thread_cache_bin* bin = pool.s.first_thread_cache_bin; bin; )
+    {
+        thread_cache_bin* const next = bin->next_of_pool;
+        if (!bin->is_thread_exiting)
+        {
+            unlink_thread_cache_bin(*bin);
+            bin->next_of_pool = unlinked_bins;
+            unlinked_bins = bin;
+        }
+        bin = next;
+    }
+    thread_cache_lock.unlock();
+
+    while (thread_cache_bin* const bin = unlinked_bins)
     {
         abandon_owned_slabs(pool, *bin);
         // bin may be another thread's, so its buffers are freed as by a thread without a bin.
@@ -1375,12 +1403,22 @@ void free_buffers_of_thread_cache_bins(pool<thread_model::multi_threaded>& pool)
                 deallocate_buffer_with_thread_owned_slabs<decltype(num_words)::value>(pool, nullptr,
                                                                                       bin->buffers[i]);
         });
-        bin->num_buffers = 0;
-        bin->pool = nullptr;
-        bin->prev_of_pool = nullptr;
+        unlinked_bins = bin->next_of_pool;
+        delete bin;
     }
-    pool.s.first_thread_cache_bin = nullptr;
-    thread_cache_lock.unlock();
+
+    // The bins left belong to exiting threads, which use the pool until they unlink them.
+    for (bool has_bins = true; has_bins; )
+    {
+        const u32 key = bin_unlinked_by_exiting_thread.prepare_wait();
+        thread_cache_lock.lock();
+        has_bins = pool.s.first_thread_cache_bin != nullptr;
+        thread_cache_lock.unlock();
+        if (has_bins)
+            bin_unlinked_by_exiting_thread.commit_wait(key);
+        else
+            bin_unlinked_by_exiting_thread.cancel_wait();
+    }
 }
 
 [[fm_noinline]]
@@ -1483,14 +1521,13 @@ void return_owned_slabs_to_pool(pool<thread_model::multi_threaded>& pool, thread
 
 u32 num_allocated_buffers_with_thread_owned_slabs(pool<thread_model::multi_threaded>& pool) noexcept
 {
-    u32 ret = 0;
+    lock_pool(pool.s);
+    u32 ret = pool.s.num_allocated_buffers;
     thread_cache_lock.lock();
     for (const thread_cache_bin* bin = pool.s.first_thread_cache_bin; bin; bin = bin->next_of_pool)
         ret += atomic_load(&bin->owned_slabs.net_allocated_buffers, memory_order::relaxed);
-    lock_pool(pool.s);
-    ret += pool.s.num_allocated_buffers;
-    unlock_pool(pool.s);
     thread_cache_lock.unlock();
+    unlock_pool(pool.s);
     return ret;
 }
 
@@ -1802,6 +1839,35 @@ void give_back_empty_slabs(const pool_constants& P, pool_state<ThreadModel>& s)
 template<thread_model ThreadModel>
 pool<ThreadModel>::pool(const pool_constants& P) noexcept: P{P} {}
 
+namespace {
+
+// Gives s the lowest key that no live pool has. Called before other threads can find the pool, so that each one
+// sees the key's entry in its thread_cache::bins as the key's last pool cleared it.
+void assign_thread_cache_key(pool_state<thread_model::multi_threaded>& s)
+{
+    thread_cache_lock.lock();
+    u32 key = 0;
+    pool_state<thread_model::multi_threaded>** link = &first_pool_by_thread_cache_key;
+    for (; *link && (*link)->thread_cache_key == key; key++)
+        link = &(*link)->next_pool_by_thread_cache_key;
+    s.thread_cache_key = key;
+    s.next_pool_by_thread_cache_key = *link;
+    *link = &s;
+    thread_cache_lock.unlock();
+}
+
+void release_thread_cache_key(pool_state<thread_model::multi_threaded>& s)
+{
+    thread_cache_lock.lock();
+    pool_state<thread_model::multi_threaded>** link = &first_pool_by_thread_cache_key;
+    while (*link != &s)
+        link = &(*link)->next_pool_by_thread_cache_key;
+    *link = s.next_pool_by_thread_cache_key;
+    thread_cache_lock.unlock();
+}
+
+} // namespace
+
 template<thread_model ThreadModel>
 pool<ThreadModel>* create_pool(const pool_constants& P, arena* arena)
 {
@@ -1839,7 +1905,10 @@ pool<ThreadModel>* create_pool(const pool_constants& P, arena* arena)
         s.committed_slab_bitmap_pages[0] = 1;
         s.free_bitmaps = base + P.free_bitmap_offset;
         if constexpr (ThreadModel == thread_model::multi_threaded)
+        {
             s.ownership_records = base + P.ownership_record_offset;
+            assign_thread_cache_key(s);
+        }
         s.header_memory = move(header_memory);
         return pool;
     }
@@ -1851,8 +1920,11 @@ void destroy_pool(pool<ThreadModel>* pool) noexcept
     pool_state<ThreadModel>& s = pool->s;
     if constexpr (ThreadModel == thread_model::multi_threaded)
     {
-        if (s.arena && atomic_load(&s.thread_cache_key, memory_order::relaxed) != (u32)-1)
-            free_buffers_of_thread_cache_bins(*pool);
+        if (s.arena)
+        {
+            delete_thread_cache_bins(*pool);
+            release_thread_cache_key(s);
+        }
         fm_assert(atomic_load(&s.num_allocated_buffers, memory_order::relaxed) == 0);
     }
     else

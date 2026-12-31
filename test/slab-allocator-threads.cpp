@@ -495,7 +495,7 @@ template<slab::tunables Tunables>
         r->template deallocate<64, 8>(r->template allocate<64, 8>());
         is_buffer_cached.count_down();
         is_resource_destroyed.wait();
-        // The destroyed resource's bin stays until thread exit, beside the new resource's bin.
+        // r2's pool may get the destroyed pool's key.
         R r2;
         r2.template deallocate<64, 8>(r2.template allocate<64, 8>());
     }};
@@ -838,6 +838,96 @@ constexpr u32 has_remote_deallocations_bit = slab::detail::has_remote_deallocati
     fm_assert((r.num_committed_slabs<64, 8>() == 0));
     is_slab_count_read.count_down();
     t.join();
+}
+
+// A long-lived thread and the calling one use many resources, each destroyed before the next is created.
+[[fm_noinline]] void test_thread_cache_bins_deleted_at_resource_destruction()
+{
+    using R = thread_owned_slab_resource;
+    constexpr u32 num_resources = 300;
+    auto count_bins = [] {
+        const auto& cache = slab::detail::current_thread_cache;
+        u32 ret = 0;
+        for (u32 i = 0; i < cache.num_bins; i++)
+            ret += cache.bins[i] != nullptr;
+        return ret;
+    };
+    auto use_two_pools = [](R& r) {
+        r.deallocate<64, 8>(r.allocate<64, 8>());
+        r.deallocate<1024, 16>(r.allocate<1024, 16>());
+    };
+    R* r = nullptr;
+    volatile u32 turn = 0;
+    const u32 num_bins_before = count_bins();
+    u32 num_bins_of_thread = (u32)-1, bin_array_size_of_thread = (u32)-1;
+    std::thread t{[&] {
+        for (u32 i = 0; i < num_resources; i++)
+        {
+            atomic_wait(&turn, 2 * i, memory_order::acquire);
+            use_two_pools(*r);
+            atomic_store(&turn, 2 * i + 2, memory_order::release);
+            atomic_notify_one(&turn);
+        }
+        atomic_wait(&turn, 2 * num_resources, memory_order::acquire);
+        num_bins_of_thread = count_bins();
+        bin_array_size_of_thread = slab::detail::current_thread_cache.num_bins;
+    }};
+    for (u32 i = 0; i < num_resources; i++)
+    {
+        r = new R;
+        use_two_pools(*r);
+        atomic_store(&turn, 2 * i + 1, memory_order::release);
+        atomic_notify_one(&turn);
+        atomic_wait(&turn, 2 * i + 1, memory_order::acquire);
+        delete r;
+    }
+    atomic_store(&turn, 2 * num_resources + 1, memory_order::release);
+    atomic_notify_one(&turn);
+    t.join();
+    fm_assert(count_bins() == num_bins_before);
+    fm_assert(num_bins_of_thread == 0);
+    // Without key reuse, the array needs an entry for each pool ever created.
+    fm_assert(bin_array_size_of_thread < num_resources);
+}
+
+// A thread exits while another one holds the lock of a pool whose buffers it cached.
+[[fm_noinline]] void test_bin_created_while_exiting_thread_waits_for_pool()
+{
+    using R = thread_owned_slab_resource;
+    using std::chrono::steady_clock;
+    R r;
+    Latch is_buffer_cached{1}, is_pool_locked{1}, is_thread_exiting{1};
+    volatile u32 is_bin_created = 0;
+    void* const p = r.allocate<64, 8>();
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(*r.pool_state<64, 8>());
+    std::thread exiting_thread{[&] {
+        r.deallocate<64, 8>(r.allocate<64, 8>());
+        is_buffer_cached.count_down();
+        is_pool_locked.wait();
+    }};
+    // Started first, because Windows starts no thread while another one runs its thread_local destructors.
+    std::thread creating_thread{[&] {
+        is_thread_exiting.wait();
+        R r2;
+        r2.deallocate<64, 8>(r2.allocate<64, 8>());
+        atomic_store(&is_bin_created, 1u, memory_order::release);
+    }};
+    is_buffer_cached.wait();
+    slab::detail::lock_pool(s);
+    is_pool_locked.count_down();
+    // Long enough for the thread to exit up to where it waits for the pool.
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    is_thread_exiting.count_down();
+    const auto deadline = steady_clock::now() + std::chrono::seconds{10};
+    while (!atomic_load(&is_bin_created, memory_order::acquire) && steady_clock::now() < deadline)
+        std::this_thread::yield();
+    const bool is_bin_created_while_pool_locked = atomic_load(&is_bin_created, memory_order::acquire);
+    slab::detail::unlock_pool(s);
+    creating_thread.join();
+    exiting_thread.join();
+    fm_assert(is_bin_created_while_pool_locked);
+    r.deallocate<64, 8>(p);
+    fm_assert((r.num_allocated_buffers<64, 8>() == 0));
 }
 
 [[fm_noinline]] void test_owned_slabs_abandoned_at_resource_destruction()
@@ -2752,6 +2842,8 @@ void Test::test_slab_allocator_threads()
     test_owned_slabs_abandoned_at_thread_exit();
     test_slab_emptied_by_remote_deallocations_given_back();
     test_slab_emptied_after_allocating_thread_released_memory();
+    test_thread_cache_bins_deleted_at_resource_destruction();
+    test_bin_created_while_exiting_thread_waits_for_pool();
     test_owned_slabs_abandoned_at_resource_destruction();
     test_empty_owned_slabs_kept_up_to_limit();
     test_slabs_emptied_in_address_order<16>();
