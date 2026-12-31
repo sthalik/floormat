@@ -17,16 +17,9 @@ loader_::~loader_() noexcept = default;
 
 StringView loader_::strip_prefix(StringView name)
 {
-    if (name.hasPrefix(ANIM_PATH))
-        return name.exceptPrefix(ANIM_PATH.size());
-    if (name.hasPrefix(SCENERY_PATH))
-        return name.exceptPrefix(SCENERY_PATH.size());
-    if (name.hasPrefix(VOBJ_PATH))
-        return name.exceptPrefix(VOBJ_PATH.size());
-    if (name.hasPrefix(GROUND_TILESET_PATH))
-        return name.exceptPrefix(GROUND_TILESET_PATH.size());
-    if (name.hasPrefix(WALL_TILESET_PATH))
-        return name.exceptPrefix(WALL_TILESET_PATH.size());
+    for (auto prefix : { ANIM_PATH, SCENERY_PATH, VOBJ_PATH, GROUND_TILESET_PATH, WALL_TILESET_PATH })
+        if (name.hasPrefix(prefix))
+            return name.exceptPrefix(prefix.size());
     if (name == INVALID)
         return name;
     Fatal{} << "loader_::strip_prefix: filename" << quoted(name) << "doesn't have a recognized directory prefix";
