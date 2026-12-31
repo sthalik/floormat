@@ -18,14 +18,6 @@ template<typename T> using decay_tuple = decay_tuple_<T>::type;
 
 namespace floormat::entities {
 
-// GCC 16.2 with -flto ICEs on a structured binding pack in a function it generates code for.
-// TODO: use a pack once floormat requires GCC 17. https://gcc.gnu.org/bugzilla/show_bug.cgi?id=123970
-template<typename F, typename Tuple>
-constexpr void visit_tuple(F&& fun, Tuple&& tuple)
-{
-    std::apply([&](auto&&... elements) { (fun(elements), ...); }, tuple);
-}
-
 struct inspect_intent_t   {};
 struct serialize_intent_t {};
 struct report_intent_t    {};

@@ -93,23 +93,6 @@ constexpr bool test_accessors()
     return true;
 }
 
-constexpr bool test_visitor()
-{
-    {
-        auto tuple = std::make_tuple((unsigned char)1, (unsigned short)2, (int)3, (long)4);
-        long ret = 0;
-        visit_tuple([&](auto x) { ret += (long)x; }, tuple);
-        fm_assert(ret == 1 + 2 + 3 + 4);
-    }
-    {
-        int ret = 0;
-        visit_tuple([&] { ret++; }, std::tuple<>{});
-        fm_assert(ret == 0);
-    }
-
-    return true;
-}
-
 void test_fun2() {
     using entity = Entity<TestAccessors>;
     static constexpr auto read_fn = [](const TestAccessors& x) constexpr { return x.bar(); };
@@ -405,7 +388,6 @@ void test_unsigned_range_overflow()
 void Test::test_entity()
 {
     static_assert(test_accessors());
-    static_assert(test_visitor());
     test_null_writer();
     static_assert(test_names());
     static_assert(test_member_pointer_kinds());

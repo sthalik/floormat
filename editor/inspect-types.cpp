@@ -272,19 +272,21 @@ template<typename T, typename Intent>
 bool inspect_type(T& x, Intent)
 {
     usize width = 0;
-    visit_tuple([&](const auto& field) {
+    template for (const auto& field : entity_metadata<T, Intent>::accessors)
+    {
         const auto& name = field.name;
         auto width_ = (usize)ImGui::CalcTextSize(name.cbegin(), name.cend()).x;
         width = std::max(width, width_);
-    }, entity_metadata<T, Intent>::accessors);
+    }
 
     bool ret = false;
-    visit_tuple([&](const auto& field) {
+    template for (const auto& field : entity_metadata<T, Intent>::accessors)
+    {
         using type = std::decay_t<decltype(field)>::FieldType;
         using enum_type = enum_values<type, T>;
         const auto& list = enum_type::get(x);
         ret |= inspect_field<type>(&x, field.erased(), list, width);
-    }, entity_metadata<T, Intent>::accessors);
+    }
     return ret;
 }
 

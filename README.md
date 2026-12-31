@@ -6,7 +6,7 @@ Game project in early development.
 
 ## Build
 
-Should build cleanly on Clang 21+, GCC 16+ and clang-cl 21+.
+Should build cleanly on Clang 23+, GCC 16+ and clang-cl 23+.
 
 ### Debian/Ubuntu dependencies
 `xorg-dev` `libsdl2-dev` `build-essential` `ninja-build` `cmake-curses-gui`
