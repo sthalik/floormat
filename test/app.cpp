@@ -63,6 +63,7 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_zip),
     FM_TEST(test_tie),
     FM_TEST(test_sequence_traits),
+    FM_TEST(test_variant),
     FM_TEST(test_checked_cast),
     FM_TEST(test_saturate_cast),
     FM_TEST(test_heap_array),

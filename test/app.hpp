@@ -134,6 +134,7 @@ void test_spritebatch();
 void test_sprites();
 void test_sweep_aabb();
 void test_util();
+void test_variant();
 void test_virtual_memory();
 void test_vqsort();
 void test_texcoords();
