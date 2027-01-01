@@ -120,7 +120,8 @@ void app::on_mouse_up_down(const mouse_button_event& event, bool is_down, const 
 {
     const auto p = Vector2i(event.position);
 
-    if (!(p >= Vector2i{} && p < M->window_size()))
+    // A release outside the window still has to end the drag.
+    if (is_down && ((p < Vector2i{}).any() || (p >= M->window_size()).any()))
         return;
 
     do

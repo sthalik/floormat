@@ -122,6 +122,7 @@ constexpr test_entry test_list[] = {
 
     FM_TEST(test_bitmask),
     FM_TEST(test_json),
+    FM_TEST(test_soft_assert),
     FM_TEST(test_lisp_reader),
     FM_TEST(test_lisp_heap_tree),
     FM_TEST(test_lisp_writer),
