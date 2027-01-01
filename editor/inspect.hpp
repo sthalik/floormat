@@ -19,12 +19,13 @@ private:
     T value;
 };
 
-enum class field_repr : unsigned char { input, slider, drag, cbx, };
+enum class field_repr : unsigned char { input, slider, drag, cbx, input_with_slider, };
 
 template<typename T> using field_repr_input = field_repr_<T, field_repr, field_repr::input>;
 template<typename T> using field_repr_slider = field_repr_<T, field_repr, field_repr::slider>;
 template<typename T> using field_repr_drag = field_repr_<T, field_repr, field_repr::drag>;
 template<typename T> using field_repr_cbx = field_repr_<T, field_repr, field_repr::cbx>;
+template<typename T> using field_repr_input_with_slider = field_repr_<T, field_repr, field_repr::input_with_slider>;
 
 bool inspect_object_subtype(object& x);
 

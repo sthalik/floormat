@@ -10,7 +10,7 @@ namespace {
 
 constexpr auto door_text = R"(; the closing door
 (:object-name "door" :anim-name "close" :pixel-size (3809 507) :scale (:width 86)
- :nframes 2 :fps 24 :action-frame 16 :action-frame-2 3
+ :nframes 2 :fps 24 :action-frame 16 :action-frame-2 3 :ambient 0.23 :light-coefficient 17.5
  :groups ((:name "n" :ground (951 556) :offset (0 -32 0) :depth-offset (-64 0)
            :frames ((:ground (23 145) :size (86 150))
                     (:ground (-1 2) :offset (86 0) :size (1 2))))
@@ -28,6 +28,8 @@ void check_door(const anim_def& def)
     fm_assert(def.fps == 24);
     fm_assert(def.action_frame == 16);
     fm_assert(def.action_frame2 == 3);
+    fm_assert(def.ambient == 0.23f);
+    fm_assert(def.light_coefficient == 17.5f);
     fm_assert(def.groups.size() == 2);
 
     const auto& n = def.groups[0];
@@ -87,6 +89,28 @@ void test_scale()
                         StringView{definition_error<anim_def>(text_with_scale(scale))});
 }
 
+String text_with_light(StringView light)
+{
+    return ""_s.join({"(:object-name \"x\" :groups ((:name \"n\")) :scale (:factor 1) "_s, light, ")"_s});
+}
+
+void test_light()
+{
+    const auto read_light = [](StringView light) {
+        return lisp_helper::from_lisp<anim_def>(lisp_file{"light"_s, text_with_light(light)});
+    };
+    const auto defaults = read_light(""_s), max = read_light(":ambient 1 :light-coefficient 1000"_s);
+    fm_assert(defaults.ambient == 0 && defaults.light_coefficient == 1);
+    fm_assert(max.ambient == 1 && max.light_coefficient == 1000);
+
+    for (auto light : {":ambient -0.25"_s, ":ambient 1.25"_s})
+        fm_assert_equal("file:1:1: expected :ambient from 0 to 1"_s,
+                        StringView{definition_error<anim_def>(text_with_light(light))});
+    for (auto light : {":light-coefficient -0.25"_s, ":light-coefficient 1000.25"_s})
+        fm_assert_equal("file:1:1: expected :light-coefficient from 0 to 1000"_s,
+                        StringView{definition_error<anim_def>(text_with_light(light))});
+}
+
 void test_errors()
 {
     constexpr struct { StringView text, error; } cases[] = {
@@ -122,6 +146,7 @@ void test_anim_def()
 {
     test_round_trip();
     test_scale();
+    test_light();
     test_errors();
 }
 

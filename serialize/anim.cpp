@@ -74,12 +74,18 @@ template<maybe_const<anim_def> T, typename F> static void visit_fields(T& x, F& 
     f.optional_field("fps"_s, x.fps);
     f.optional_field("action-frame"_s, x.action_frame);
     f.optional_field("action-frame-2"_s, x.action_frame2);
+    f.optional_field("ambient"_s, x.ambient);
+    f.optional_field("light-coefficient"_s, x.light_coefficient, 1);
     f.required_field("groups"_s, x.groups);
 }
 
 void read_value(const lisp_file& file, const lisp::item& x, anim_def& value) noexcept(false)
 {
     read_value<anim_def>(file, x, value);
+    if (!(value.ambient >= 0 && value.ambient <= max_ambient))
+        file.error_at(x, "expected :ambient from 0 to {}", max_ambient);
+    if (!(value.light_coefficient >= 0 && value.light_coefficient <= max_light_coefficient))
+        file.error_at(x, "expected :light-coefficient from 0 to {}", max_light_coefficient);
 }
 
 void write_value(lisp::writer& writer, const anim_def& value) noexcept(false) { write_value<anim_def>(writer, value); }

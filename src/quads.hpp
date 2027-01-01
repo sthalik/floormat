@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <mg/Half.h>
 #include <mg/Vector3.h>
 
 namespace floormat { struct point; }
@@ -12,6 +13,7 @@ struct vertex {
     u32 depth;
     // World units from position.xy to the point whose lightmap texel lights this vertex.
     Vector2s lightmap_sample_offset;
+    Half ambient{}, light_coefficient{u16{0x3c00}}; // 0 and 1
 };
 
 // World units from a wall or scenery face's foot, outward, to the point where the face samples the lightmap.
@@ -47,5 +49,6 @@ depths depth_quad(point L, point R, i32 depth_offset);
 vertexes make_vertexes(const quad& q, const texcoords& tc, const depths& d, Vector3 center = {});
 vertexes make_vertexes(const quad& q, const texcoords& tc, u32 depth, Vector3 center = {});
 void set_lightmap_sample_point(vertexes& v, Vector2 point);
+void set_ambient_and_light_coefficient(vertexes& v, float ambient, float light_coefficient);
 
 } // namespace floormat::Quads

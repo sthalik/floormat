@@ -12,6 +12,8 @@ uniform sampler2D lightmap_sampler;
 
 in vec3 frag_texcoords;
 in vec2 frag_light_coord;
+flat in float frag_ambient;
+flat in float frag_light_coefficient;
 out vec4 color;
 //layout (depth_greater) out float gl_FragDepth;
 
@@ -22,7 +24,10 @@ void main() {
     if (art_exponent != 1.0)
         art.rgb = pow(art.rgb, vec3(art_exponent));
     if (enable_lightmap)
-        art.rgb *= pow(texture(lightmap_sampler, frag_light_coord).rgb, vec3(light_exponent));
+    {
+        vec3 light = frag_ambient + frag_light_coefficient * texture(lightmap_sampler, frag_light_coord).rgb;
+        art.rgb *= pow(light, vec3(light_exponent));
+    }
     color = art * tint;
     //if (color.a == 0)
     //    discard;

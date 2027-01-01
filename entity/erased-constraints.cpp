@@ -141,7 +141,7 @@ template pair2<Vector4> range::convert() const;
 
 bool operator==(const range& a, const range& b)
 {
-    if (a.type != b.type)
+    if (a.type != b.type || a.is_slider_logarithmic != b.is_slider_logarithmic)
         return false;
 
     constexpr float eps = 1e-6f;

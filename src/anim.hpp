@@ -52,6 +52,8 @@ struct anim_scale final
     Vector2 scale_to_(Vector2ui image_size) const;
 };
 
+constexpr inline float max_ambient = 1, max_light_coefficient = 1000;
+
 struct anim_def final
 {
     String object_name{}, anim_name{};
@@ -59,6 +61,9 @@ struct anim_def final
     Vector2ui pixel_size{};
     anim_scale scale = anim_scale::ratio{1};
     u32 nframes = 0, fps = 0, action_frame = 0, action_frame2 = 0;
+    /// The light on the sprite is ambient + object::light_coefficient * the lamps' light.
+    /// This light_coefficient is for objects whose proto has none.
+    float ambient = 0, light_coefficient = 1;
 };
 
 } // namespace floormat

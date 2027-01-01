@@ -565,7 +565,9 @@ void SpriteBatch::draw(tile_shader& shader, bool do_sort)
     {
         mesh = GL::Mesh{GL::MeshPrimitive::Triangles};
         mesh.addVertexBuffer(slot.vertex_buffer_handle, 0, tile_shader::Position{}, tile_shader::TextureCoordinates{}, tile_shader::Depth{},
-                             tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short});
+                             tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short},
+                             tile_shader::Ambient{tile_shader::Ambient::DataType::Half},
+                             tile_shader::LightCoefficient{tile_shader::LightCoefficient::DataType::Half});
         mesh.setIndexBuffer(slot.index_buffer_handle, 0, Quads::index_gl_type);
     }
     mesh.setCount((Int)(Quads::indexes_per_quad * size));
@@ -609,7 +611,9 @@ void SpriteBatch::emit_quick(tile_shader& shader, const anim_atlas& atlas, rotat
     {
         mesh = GL::Mesh{GL::MeshPrimitive::Triangles};
         mesh.addVertexBuffer(quick._vertex_buffer, 0, tile_shader::Position{}, tile_shader::TextureCoordinates{}, tile_shader::Depth{},
-                             tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short});
+                             tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short},
+                             tile_shader::Ambient{tile_shader::Ambient::DataType::Half},
+                             tile_shader::LightCoefficient{tile_shader::LightCoefficient::DataType::Half});
         mesh.setIndexBuffer(quick._index_buffer, 0, Quads::index_gl_type);
         mesh.setCount((Int)Quads::indexes_per_quad);
         fm_debug3_assert(mesh.isIndexed());

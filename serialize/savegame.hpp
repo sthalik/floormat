@@ -20,7 +20,8 @@ namespace floormat::Serialize {
 // 32: add world frame number and game time
 // 33: move anim and scenery atlases under art/
 // 34: store chunk z as unsigned points above chunk_z_min, move z_offset from hole to object
-inline constexpr u16 proto_version = 34;
+// 35: add object::light_coefficient
+inline constexpr u16 proto_version = 35;
 inline constexpr u16 proto_version_min = 20;
 
 } // namespace floormat::Serialize

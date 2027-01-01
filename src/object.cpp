@@ -40,6 +40,7 @@ object::object(object_id id, class chunk& c, const object_proto& proto, object_t
     offset{proto.offset}, bbox_offset{clamp_bbox_offset(proto.bbox_offset)},
     bbox_size{proto.bbox_size}, frame{proto.frame},
     delta{proto.delta}, r{proto.r}, pass{proto.pass},
+    light_coefficient{proto.light_coefficient ? *proto.light_coefficient : proto.atlas->info().light_coefficient},
     _type{type}, _scenery_type{scenery_type}, z_offset{proto.z_offset}
 {
     fm_assert(id);
@@ -48,6 +49,7 @@ object::object(object_id id, class chunk& c, const object_proto& proto, object_t
     fm_soft_assert(frame < atlas->info().nframes);
     fm_assert(offset >= -half_tile<Vector2b> && offset < half_tile<Vector2b>);
     fm_assert(z_offset < tile_size_z);
+    fm_assert(light_coefficient >= 0 && light_coefficient <= max_light_coefficient);
 }
 
 object::~object() noexcept
@@ -297,6 +299,7 @@ object::operator object_proto() const
     ret.type = type();
     ret.r = r;
     ret.pass = pass;
+    ret.light_coefficient = light_coefficient;
     return ret;
 }
 
@@ -330,6 +333,17 @@ void object::set_bbox(Vector2b offset_, Vector2b bb_offset_, Vector2ub bb_size_,
         c->mark_walls_modified();
     if (!dyn && !is_virtual())
         c->mark_scenery_modified();
+}
+
+void object::set_light_coefficient(float value)
+{
+    fm_assert(value >= 0 && value <= max_light_coefficient);
+    if (value != light_coefficient)
+    {
+        non_const(light_coefficient) = value;
+        if (!is_dynamic())
+            c->mark_scenery_modified();
+    }
 }
 
 const class chunk& object::chunk() const { return *c; }

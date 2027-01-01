@@ -273,6 +273,18 @@ struct visitor_ : visitor_base<IsNewest>
                 obj.frame = 0;
         visit(obj.r, f);
         visit(obj.pass, f);
+        if (self.PROTO >= 35) [[likely]]
+        {
+            if constexpr(IsWriter)
+                visit(obj.light_coefficient, f);
+            else
+            {
+                float light_coefficient;
+                visit(light_coefficient, f);
+                fm_soft_assert(light_coefficient >= 0 && light_coefficient <= max_light_coefficient);
+                obj.light_coefficient = light_coefficient;
+            }
+        }
     }
 
     enum : u8 {

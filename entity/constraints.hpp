@@ -49,6 +49,7 @@ template<typename T> struct range
 {
     T min = detail::limit_traits<T>::min();
     T max = detail::limit_traits<T>::max();
+    bool is_slider_logarithmic = false;
 
     constexpr operator erased_constraints::range() const noexcept;
     constexpr operator Pair<T, T>() const noexcept;
@@ -116,7 +117,11 @@ constexpr erased_constraints::range erased_range_from_range(T min, T max)
 
 template<typename T>
 constexpr range<T>::operator erased_constraints::range() const noexcept
-{ return erased_range_from_range(min, max); }
+{
+    auto ret = erased_range_from_range(min, max);
+    ret.is_slider_logarithmic = is_slider_logarithmic;
+    return ret;
+}
 
 template<typename T> constexpr range<T>::operator Pair<T, T>() const noexcept { return { min, max }; }
 

@@ -135,6 +135,17 @@ struct entity_accessors<object, inspect_intent_t> {
     }
 };
 
+consteval auto light_coefficient_accessor()
+{
+    return std::tuple{
+        Entity<object>::type<float, field_repr_input_with_slider<float>>::field{"light-coefficient"_s,
+            &object::light_coefficient,
+            &object::set_light_coefficient,
+            constantly(constraints::range<float>{.min = 0, .max = max_light_coefficient, .is_slider_logarithmic = true}),
+        },
+    };
+}
+
 template<> struct entity_accessors<generic_scenery, inspect_intent_t>
 {
     static consteval auto accessors()
@@ -153,7 +164,7 @@ template<> struct entity_accessors<generic_scenery, inspect_intent_t>
                 constantly(st::enabled),
             },
         };
-        return std::tuple_cat(tuple0, tuple);
+        return std::tuple_cat(tuple0, light_coefficient_accessor(), tuple);
     }
 };
 
@@ -180,7 +191,7 @@ template<> struct entity_accessors<door_scenery, inspect_intent_t>
                 constantly(st::enabled),
             },
         };
-        return std::tuple_cat(tuple0, tuple);
+        return std::tuple_cat(tuple0, light_coefficient_accessor(), tuple);
     }
 };
 
@@ -285,7 +296,8 @@ bool inspect_type(T& x, Intent)
         using type = std::decay_t<decltype(field)>::FieldType;
         using enum_type = enum_values<type, T>;
         const auto& list = enum_type::get(x);
-        ret |= inspect_field<type>(&x, field.erased(), list, width);
+        using repr_type = std::decay_t<decltype(field)>::ReprType;
+        ret |= inspect_field<repr_type>(&x, field.erased(), list, width);
     }
     return ret;
 }
@@ -315,7 +327,7 @@ struct entity_accessors<critter, inspect_intent_t> {
                 [](const critter& x) { return x.playable; },
                 [](critter& x, bool value) { x.playable = value; } },
         };
-        return std::tuple_cat(t0, t1, prev);
+        return std::tuple_cat(t0, t1, prev, light_coefficient_accessor());
     }
 };
 

@@ -19,6 +19,8 @@ struct tile_shader final : private GL::AbstractShaderProgram
     using TextureCoordinates   = GL::Attribute<1, Vector3>;
     using LightmapSampleOffset = GL::Attribute<2, Vector2>;
     using Depth                = GL::Attribute<3, UnsignedInt>;
+    using Ambient              = GL::Attribute<4, Float>;
+    using LightCoefficient     = GL::Attribute<5, Float>;
 
     explicit tile_shader(texture_unit_cache& tuc);
     ~tile_shader() override;
@@ -98,6 +100,8 @@ private:
         "texcoords"_s,
         "lightmap_sample_offset"_s,
         "depth"_s,
+        "ambient"_s,
+        "light_coefficient"_s,
     };
 
     texture_unit_cache& tuc; // NOLINT(*-avoid-const-or-ref-data-members)

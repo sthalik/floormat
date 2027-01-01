@@ -8,7 +8,7 @@
 
 namespace floormat::Quads {
 
-static_assert(sizeof(vertex) == 32);
+static_assert(sizeof(vertex) == 36);
 
 static_assert(sizeof(index_type) <= 4); // GL index types are <= 32-bit
 
@@ -115,6 +115,16 @@ void set_lightmap_sample_point(vertexes& v, Vector2 point)
 {
     for (auto& x : v)
         x.lightmap_sample_offset = Vector2s(Math::round(point - x.position.xy()));
+}
+
+void set_ambient_and_light_coefficient(vertexes& v, float ambient, float light_coefficient)
+{
+    const auto ambientʹ = Half{ambient}, light_coefficientʹ = Half{light_coefficient};
+    for (auto& x : v)
+    {
+        x.ambient = ambientʹ;
+        x.light_coefficient = light_coefficientʹ;
+    }
 }
 
 } // namespace floormat::Quads

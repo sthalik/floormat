@@ -2,18 +2,25 @@
 #include "src/point.inl"
 #include "src/depth.hpp"
 #include "src/world.hpp"
+#include "src/anim.hpp"
+#include "src/anim-atlas.hpp"
 #include "src/chunk.hpp"
+#include "src/critter.hpp"
 #include "src/hole.hpp"
 #include "src/light.hpp"
 #include "src/quads.hpp"
 #include "src/quads-gl.hpp"
 #include "src/tile-image.hpp"
+#include "src/scenery.hpp"
 #include "src/scenery-proto.hpp"
+#include "src/spritebatch.hpp"
 #include "shaders/shader.hpp"
 #include "shaders/lightmap.hpp"
 #include "shaders/texture-unit-cache.hpp"
 #include "loader/loader.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/non-const.hpp"
+#include "compat/variant.hpp"
 #include <cr/ArrayViewStl.h>
 #include <cr/Pair.h>
 #include <cr/StridedArrayView.h>
@@ -354,7 +361,9 @@ GL::Mesh make_chunk_floor(Vector2i win, Vector2i camera)
     GL::Mesh mesh{GL::MeshPrimitive::Triangles};
     mesh.addVertexBuffer(GL::Buffer{ground}, 0, tile_shader::Position{}, tile_shader::TextureCoordinates{},
                          tile_shader::Depth{},
-                         tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short})
+                         tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short},
+                         tile_shader::Ambient{tile_shader::Ambient::DataType::Half},
+                         tile_shader::LightCoefficient{tile_shader::LightCoefficient::DataType::Half})
         .setIndexBuffer(GL::Buffer{Quads::quad_indexes(0)}, 0, Quads::index_gl_type)
         .setCount((i32)Quads::indexes_per_quad);
     return mesh;
@@ -533,6 +542,56 @@ void test_gamma()
     }
 }
 
+void test_ambient_and_light_coefficient()
+{
+    constexpr auto ch = chunk_coords_{0, 0, 0};
+    constexpr auto scenery_tile = Vector2i{7, 8}, critter_tile = Vector2i{8, 6};
+    lit_scene s;
+    s.draw_lightmap(light_falloff::constant);
+    s.S.set_gamma(1.8f);
+
+    // The placeholder sprite is solid magenta.
+    constexpr auto art = Color4ub{255, 0, 255, 255};
+    const auto static_atlas = loader.make_placeholder_anim_atlas("ambient-test-static", {});
+    const auto animated_atlas = loader.make_placeholder_anim_atlas("ambient-test-animated", {.fps = 24});
+    non_const(static_atlas->info()).light_coefficient = 4;
+
+    auto w = world();
+    scenery_proto sp;
+    sp.atlas = static_atlas;
+    sp.pass = pass_mode::pass;
+    sp.subtype = generic_scenery_proto{};
+    const auto scenery = w.make_scenery(w.make_id(), {ch, {scenery_tile.x(), scenery_tile.y()}}, move(sp));
+    critter_proto cp;
+    cp.atlas = animated_atlas;
+    cp.pass = pass_mode::pass;
+    cp.light_coefficient = .375f;
+    const auto C = w.make_object<critter>(w.make_id(), {ch, {critter_tile.x(), critter_tile.y()}}, move(cp));
+    fm_assert(!scenery->is_dynamic() && C->is_dynamic());
+    fm_assert_equal(4.f, scenery->light_coefficient);
+    fm_assert_equal(.375f, C->light_coefficient);
+
+    for (float ambient : { 0.f, .2f })
+    {
+        for (const auto& atlas : { static_atlas, animated_atlas })
+            non_const(atlas->info()).ambient = ambient;
+        w[ch].mark_scenery_modified();
+        for (float light_coefficient : { 4.f, 0.f, .25f, 1.f, max_light_coefficient })
+        {
+            scenery->set_light_coefficient(light_coefficient);
+            C->set_light_coefficient(light_coefficient);
+            SpriteBatch sb;
+            w[ch].ensure_scenery_mesh(sb, false);
+            s.framebuffer.clearColor(0, Color4{0, 1, 0, 1});
+            sb.draw(s.S);
+            const auto light = Vector3{ambient} + s.linear_lamp_color() * light_coefficient;
+            const auto expected = encoded_art(art, light, 1.8f);
+            for (auto tile : { scenery_tile, critter_tile })
+                assert_colors_close(expected, s.pixel_at(Vector2(tile) * TILE_SIZE2), 2);
+        }
+    }
+}
+
 void test_tuc_eviction()
 {
     texture_unit_cache tuc;
@@ -569,6 +628,7 @@ void test_shader()
     // With its margins, this window's lightmap would be wider than GL::Texture2D::maxSize().
     test_lightmap_window_sized_doorway({GL::Texture2D::maxSize().x(), 768});
     test_gamma();
+    test_ambient_and_light_coefficient();
 }
 
 } // namespace floormat::Test
