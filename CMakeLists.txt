@@ -44,7 +44,7 @@ set(CMAKE_POLICY_DEFAULT_CMP0218 OLD)
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-    message(FATAL_ERROR "cl.exe lacks C++26 features floormat uses, such as placeholder variables. Use clang-cl.")
+    message(AUTHOR_WARNING "cl.exe lacks C++26 features floormat uses, such as placeholder variables. Use clang-cl.")
 endif()
 set(CMAKE_CXX_STANDARD 26)
 if(MSVC)
