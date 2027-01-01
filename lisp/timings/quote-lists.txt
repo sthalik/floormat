@@ -1,0 +1,13 @@
+clang, 100 rules: .: 210944 steps
+gcc, 100 rules: .: 3047424 steps
+msvc, 100 rules: .: 212992 steps
+gcc, rules in one text: 1063 compiles, 1065 doesn't
+msvc, rules in one text: 496 compiles, 500 doesn't
+clang, rules in one text: 478 compiles, 481 doesn't
+clang 23.1.8, peak memory, before and after 'x became the list (quote x):
+before-quote-lists, 1 rules: mem=39620 Kb
+before-quote-lists, 100 rules: mem=55012 Kb
+before-quote-lists, 450 rules: mem=114856 Kb
+next, 1 rules: mem=40536 Kb
+next, 100 rules: mem=71668 Kb
+next, 450 rules: mem=187760 Kb

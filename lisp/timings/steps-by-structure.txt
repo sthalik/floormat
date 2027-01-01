@@ -1,0 +1,73 @@
+clang	empty text	0	3319	0	0	0	0	0
+clang	short rule	100	119270	4899	4	10	0	0
+clang	short rule	300	357921	14699	4	10	0	0
+clang	strings	300	363377	28199	4	8	0	2
+clang	gossip, no inner lists	300	545470	27599	1	18	0	0
+clang	gossip rule	100	224636	10399	7	18	0	0
+clang	gossip, indented, comment	300	727375	48299	7	18	0	0
+clang	gossip rule	300	673626	31199	7	18	0	0
+clang	10 lists deep	300	830899	31499	13	19	0	0
+clang	gossip, 2 own names	100	281810	10599	7	18	0	0
+clang	gossip, no inner lists	100	181925	9199	1	18	0	0
+clang	gossip, indented, comment	100	242866	16099	7	18	0	0
+clang	gossip, 2 own names	300	970145	31799	7	18	0	0
+clang	numbers	300	1032530	30299	7	17	6	0
+clang	short rule	10	11964	489	4	10	0	0
+clang	strings	100	121031	9399	4	8	0	2
+clang	gossip rule	10	22440	1039	7	18	0	0
+clang	gossip, 2 own names	10	23732	1059	7	18	0	0
+clang	gossip, no inner lists	10	18192	919	1	18	0	0
+clang	gossip, indented, comment	10	24295	1609	7	18	0	0
+clang	column names	300	983654	46799	7	28	0	0
+clang	numbers	100	344148	10099	7	17	6	0
+clang	column names	100	328454	15599	7	28	0	0
+clang	10 lists deep	100	276692	10499	13	19	0	0
+clang	12 conditions	100	534521	19999	15	42	0	0
+clang	12 conditions	10	53375	1999	15	42	0	0
+clang	column names	10	32863	1559	7	28	0	0
+clang	strings	10	12135	939	4	8	0	2
+clang	numbers	10	34475	1009	7	17	6	0
+clang	10 lists deep	10	27709	1049	13	19	0	0
+clang	12 conditions	300	1601396	59999	15	42	0	0
+gcc	short rule	10	155777	489	4	10	0	0
+gcc	empty text	0	11875	0	0	0	0	0
+gcc	strings	100	1845574	9399	4	8	0	2
+gcc	short rule	100	1556873	4899	4	10	0	0
+gcc	gossip rule	100	3132890	10399	7	18	0	0
+gcc	gossip, no inner lists	100	2739132	9199	1	18	0	0
+gcc	gossip, indented, comment	100	3406020	16099	7	18	0	0
+gcc	10 lists deep	100	3562997	10499	13	19	0	0
+gcc	numbers	100	4202727	10099	7	17	6	0
+gcc	gossip, 2 own names	100	4621954	10599	7	18	0	0
+gcc	column names	100	4744693	15599	7	28	0	0
+gcc	gossip rule	10	312700	1039	7	18	0	0
+gcc	gossip, 2 own names	10	342974	1059	7	18	0	0
+gcc	gossip, no inner lists	10	273457	919	1	18	0	0
+gcc	gossip, indented, comment	10	340101	1609	7	18	0	0
+gcc	12 conditions	100	7313353	19999	15	42	0	0
+gcc	12 conditions	10	732103	1999	15	42	0	0
+gcc	column names	10	475107	1559	7	28	0	0
+gcc	numbers	10	421145	1009	7	17	6	0
+gcc	strings	10	184968	939	4	8	0	2
+gcc	10 lists deep	10	357011	1049	13	19	0	0
+msvc	short rule	10	11094	489	4	10	0	0
+msvc	empty text	0	2300	0	0	0	0	0
+msvc	short rule	100	110469	4899	4	10	0	0
+msvc	gossip rule	10	21427	1039	7	18	0	0
+msvc	gossip, 2 own names	10	23165	1059	7	18	0	0
+msvc	gossip, no inner lists	100	174994	9199	1	18	0	0
+msvc	strings	100	122801	9399	4	8	0	2
+msvc	gossip rule	100	214359	10399	7	18	0	0
+msvc	gossip, no inner lists	10	17517	919	1	18	0	0
+msvc	gossip, 2 own names	100	304256	10599	7	18	0	0
+msvc	10 lists deep	100	259398	10499	13	19	0	0
+msvc	numbers	100	303269	10099	7	17	6	0
+msvc	gossip, indented, comment	100	236057	16099	7	18	0	0
+msvc	gossip, indented, comment	10	23599	1609	7	18	0	0
+msvc	12 conditions	10	50792	1999	15	42	0	0
+msvc	column names	10	31588	1559	7	28	0	0
+msvc	numbers	10	30338	1009	7	17	6	0
+msvc	column names	100	315256	15599	7	28	0	0
+msvc	10 lists deep	10	26022	1049	13	19	0	0
+msvc	strings	10	12319	939	4	8	0	2
+msvc	12 conditions	100	507279	19999	15	42	0	0

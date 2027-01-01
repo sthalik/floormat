@@ -1,0 +1,15 @@
+exit 0
+1 rules, same, NO_TYPE: 103252 KB, 0.20 s
+1 rules, same, HAS_TYPE: 103640 KB, 0.22 s
+100 rules, same, NO_TYPE: 115568 KB, 0.47 s
+100 rules, same, HAS_TYPE: 136144 KB, 0.96 s
+300 rules, same, NO_TYPE: 143940 KB, 0.98 s
+300 rules, same, HAS_TYPE: 199760 KB, 2.50 s
+1 rules, own-names, NO_TYPE: 103024 KB, 0.21 s
+1 rules, own-names, HAS_TYPE: 103520 KB, 0.22 s
+100 rules, own-names, NO_TYPE: 116516 KB, 0.57 s
+100 rules, own-names, HAS_TYPE: 138296 KB, 1.16 s
+300 rules, own-names, NO_TYPE: 147200 KB, 1.57 s
+300 rules, own-names, HAS_TYPE: 205956 KB, 3.34 s
+
+[exited with code 0]

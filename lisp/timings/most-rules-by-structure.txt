@@ -1,0 +1,30 @@
+clang	gossip rule	464	472	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	short rule	880	896	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	strings	864	880	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	12 conditions	196	200	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	gossip, indented, comment	432	440	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	column names	316	320	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	numbers	304	308	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	10 lists deep	376	380	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	gossip, 2 own names	328	332	: constexpr variable 'tree' must be initialized by a constant expression 
+clang	gossip, no inner lists	576	584	: constexpr variable 'tree' must be initialized by a constant expression 
+gcc	gossip, 2 own names	496	504	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	10 lists deep	928	944	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	gossip, indented, comment	976	992	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	12 conditions	456	464	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	numbers	784	800	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	strings	1792	1824	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	gossip, no inner lists	1216	1232	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	column names	704	712	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	short rule	2144	2176	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+gcc	gossip rule	1056	1072	: 'constexpr' evaluation operation count exceeds limit of 33554432 (use '-fconstexpr-ops-l
+msvc	12 conditions	204	208	 C2131: expression did not evaluate to a constant 
+msvc	10 lists deep	400	408	 C2131: expression did not evaluate to a constant 
+msvc	gossip, 2 own names	296	300	 C2131: expression did not evaluate to a constant 
+msvc	short rule	944	960	 C2131: expression did not evaluate to a constant 
+msvc	gossip rule	488	496	 C2131: expression did not evaluate to a constant 
+msvc	numbers	344	348	 C2131: expression did not evaluate to a constant 
+msvc	column names	332	336	 C2131: expression did not evaluate to a constant 
+msvc	gossip, indented, comment	440	448	 C2131: expression did not evaluate to a constant 
+msvc	strings	848	864	 C2131: expression did not evaluate to a constant 
+msvc	gossip, no inner lists	592	600	 C2131: expression did not evaluate to a constant
