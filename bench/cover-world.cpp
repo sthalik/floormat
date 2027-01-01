@@ -9,6 +9,7 @@
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/variant.hpp"
 
 namespace floormat {
 

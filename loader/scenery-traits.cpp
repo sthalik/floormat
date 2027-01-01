@@ -10,6 +10,7 @@
 #include "serialize/scenery.hpp"
 #include "serialize/json-wrapper.hpp"
 #include "compat/slab-allocator.inl"
+#include "compat/variant.hpp"
 #include <cr/Optional.h>
 
 namespace floormat::detail::loader {

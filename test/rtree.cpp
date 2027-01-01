@@ -18,6 +18,7 @@
 #include "compat/borrowed-ptr.hpp"
 #include "compat/function-view.hpp"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 #include "random/random.hpp"
 #include <bit>
 #include <type_traits>

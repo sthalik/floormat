@@ -2,6 +2,7 @@
 #include "compat/assert.hpp"
 #include "compat/function-view.hpp"
 #include "compat/pairwise.hpp"
+#include "compat/variant.hpp"
 #include "loader/loader.hpp"
 #include "loader/wall-cell.hpp"
 #include "loader/scenery-cell.hpp"

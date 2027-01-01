@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "compat/borrowed-ptr.inl"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 #include "src/world.hpp"
 #include "src/anim-atlas.hpp"
 #include "src/scenery.hpp"
@@ -101,7 +102,7 @@ void test_activate_through_base_ref()
 {
     auto w = world();
     auto door_proto = scenery_proto(loader.scenery("door1"));
-    const auto* door_subtype = swl::get_if<door_scenery_proto>(&door_proto.subtype);
+    const auto* door_subtype = door_proto.subtype.get_if<door_scenery_proto>();
     fm_assert(door_subtype && door_subtype->interactive);
     const auto doorʹ = w.make_scenery(w.make_id(), {ch, {4, 4}}, scenery_proto(door_proto));
     const auto door2ʹ = w.make_scenery(w.make_id(), {ch, {8, 4}}, scenery_proto(door_proto));
@@ -133,7 +134,7 @@ void test_activate_through_base_ref()
     fm_assert(num_updates > 1 && door.frame == (frame0 == 0 ? last_frame : 0));
 
     auto table = scenery_proto(loader.scenery("table1"));
-    auto* table_subtype = swl::get_if<generic_scenery_proto>(&table.subtype);
+    auto* table_subtype = table.subtype.get_if<generic_scenery_proto>();
     fm_assert(table_subtype && !table_subtype->interactive);
     const auto genericʹ = w.make_scenery(w.make_id(), {ch, {2, 8}}, scenery_proto(table));
     table_subtype->interactive = true;
@@ -275,7 +276,7 @@ void test_scenery_proto_through_base_ref()
 {
     auto w = world();
     auto table = scenery_proto(loader.scenery("table1"));
-    auto* table_subtype = swl::get_if<generic_scenery_proto>(&table.subtype);
+    auto* table_subtype = table.subtype.get_if<generic_scenery_proto>();
     fm_assert(table_subtype);
     table_subtype->interactive = true;
     const auto genericʹ = w.make_scenery(w.make_id(), {ch, {2, 2}}, scenery_proto(table));
@@ -285,8 +286,8 @@ void test_scenery_proto_through_base_ref()
 
     const auto& generic = static_cast<const generic_scenery&>(*genericʹ);
     const auto generic_proto = scenery_proto(generic), door_proto = scenery_proto(door);
-    const auto* generic_subtype = swl::get_if<generic_scenery_proto>(&generic_proto.subtype);
-    const auto* door_subtype = swl::get_if<door_scenery_proto>(&door_proto.subtype);
+    const auto* generic_subtype = generic_proto.subtype.get_if<generic_scenery_proto>();
+    const auto* door_subtype = door_proto.subtype.get_if<door_scenery_proto>();
     fm_assert(generic_subtype && generic_subtype->interactive);
     fm_assert(door_subtype && door_subtype->active && door_subtype->interactive);
 

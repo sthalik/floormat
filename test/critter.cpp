@@ -20,6 +20,7 @@
 #include "compat/function-view.hpp"
 #include "compat/constantly.hpp"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 #include <cr/GrowableArray.h>
 #include <cstdio>
 

@@ -14,6 +14,7 @@
 #include "compat/borrowed-ptr.hpp"
 #include "compat/floor-divmod.hpp"
 #include "compat/function-view.hpp"
+#include "compat/variant.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
 #include <benchmark/benchmark.h>

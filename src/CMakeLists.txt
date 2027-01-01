@@ -1,8 +1,6 @@
 add_library(floormat-common INTERFACE)
-target_link_libraries(floormat-common INTERFACE swl-variant fmt::fmt)
+target_link_libraries(floormat-common INTERFACE fmt::fmt)
 target_include_directories(floormat-common SYSTEM INTERFACE ../external/gtl/include)
-get_target_property(variant-includes swl-variant INTERFACE_INCLUDE_DIRECTORIES)
-target_include_directories(floormat-common SYSTEM INTERFACE ${variant-includes})
 # -fprofile-use matches per function, so a use build that drops the driver has no entry for it.
 # On floormat-common because it changes the layout of fm_settings.
 if(FLOORMAT_NO_PGO_DRIVER)

@@ -16,7 +16,9 @@
 #include "compat/strerror.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/nanosecond.hpp"
+#include "compat/variant.hpp"
 #include <concepts>
+#include <utility>
 #include <vector>
 
 
@@ -198,12 +200,12 @@ bool read_object_flags(binary_reader<T>& s, U& e)
          fm_throw("invalid object type '{}'", (int)e.type);
     if constexpr(tag == object_type::scenery)
     {
-        if (auto* val = swl::get_if<generic_scenery_proto>(&e.subtype))
+        if (auto* val = get_if<generic_scenery_proto>(&e.subtype))
         {
             val->active      = !!(flags & 1 << 2);
             val->interactive = !!(flags & 1 << 4);
         }
-        else if (auto* val = swl::get_if<door_scenery_proto>(&e.subtype))
+        else if (auto* val = get_if<door_scenery_proto>(&e.subtype))
         {
             val->active      = !!(flags & 1 << 2);
             val->closing     = !!(flags & 1 << 3);
@@ -527,7 +529,7 @@ void reader_state::read_chunks(reader_t& s)
                         s >> sc.offset[1];
                     }
                     read_bbox(s, sc);
-                    if (const auto* val = swl::get_if<generic_scenery_proto>(&sc.subtype))
+                    if (const auto* val = sc.subtype.get_if<generic_scenery_proto>())
                     {
                         if (val->active)
                         {
@@ -536,7 +538,7 @@ void reader_state::read_chunks(reader_t& s)
                             sc.delta = delta_ns(u32(delta_) * 65536u);
                         }
                     }
-                    else if (const auto* val = swl::get_if<door_scenery_proto>(&sc.subtype))
+                    else if (const auto* val = sc.subtype.get_if<door_scenery_proto>())
                     {
                         if (val->active)
                         {
@@ -647,7 +649,7 @@ void reader_state::read_old_scenery(reader_t& s, chunk_coords_ ch, usize i)
             sc.bbox_offset[1] << s;
         }
 
-        if (auto* val = swl::get_if<generic_scenery_proto>(&sc.subtype))
+        if (auto* val = sc.subtype.get_if<generic_scenery_proto>())
         {
             if (val->active)
             {
@@ -665,7 +667,7 @@ void reader_state::read_old_scenery(reader_t& s, chunk_coords_ ch, usize i)
                 }
             }
         }
-        else if (auto* val = swl::get_if<door_scenery_proto>(&sc.subtype))
+        else if (auto* val = sc.subtype.get_if<door_scenery_proto>())
         {
             if (val->active)
             {

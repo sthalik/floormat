@@ -15,6 +15,7 @@
 #include "compat/count-if.hpp"
 #include "compat/enumerate.hpp"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 #include "serialize/binary-serializer.hpp"
 #include <cr/GrowableArray.h>
 #include <cr/StringView.h>
@@ -175,12 +176,12 @@ void writer::write_scenery(Array<char>& out, const scenery& sc)
 
     u8 bits = 0;
     bool active = false;
-    if (const auto* g = swl::get_if<generic_scenery_proto>(&p.subtype))
+    if (const auto* g = p.subtype.get_if<generic_scenery_proto>())
     {
         active = g->active;
         bits = u8(g->active << 2 | g->interactive << 4);
     }
-    else if (const auto* d = swl::get_if<door_scenery_proto>(&p.subtype))
+    else if (const auto* d = p.subtype.get_if<door_scenery_proto>())
     {
         active = d->active;
         bits = u8(d->active << 2 | d->closing << 3 | d->interactive << 4);

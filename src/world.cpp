@@ -14,6 +14,7 @@
 #include "compat/debug.hpp"
 #include "compat/exception.hpp"
 #include "compat/overloaded.hpp"
+#include "compat/variant.inl"
 #include <mg/Functions.h>
 #include <array>
 
@@ -545,8 +546,8 @@ bptr<scenery> world::make_scenery(object_id id, global_coords pos, scenery_proto
 {
     using type = bptr<scenery>;
 
-    return swl::visit(overloaded {
-        [&](swl::monostate) -> type {
+    return visit(overloaded {
+        [&](monostate) -> type {
             throw_on_empty_scenery_proto(id, pos, proto.offset);
         },
         [&](generic_scenery_proto&& p) -> type {

@@ -20,6 +20,7 @@
 #include "compat/exception.inl"
 #include "compat/nanosecond.inl"
 #include "compat/path.hpp"
+#include "compat/variant.hpp"
 #include "compat/zip.hpp"
 #include "serialize/binary-serializer.hpp"
 #include "src/point.inl"
@@ -922,7 +923,7 @@ old_world make_old_world()
         table.offset = {-9, 4};
         table.bbox_offset = {3, -7};
         table.bbox_size = {46, 22};
-        auto* sub = swl::get_if<generic_scenery_proto>(&table.subtype);
+        auto* sub = table.subtype.get_if<generic_scenery_proto>();
         fm_assert(sub);
         sub->interactive = true;
         w.make_scenery(w.make_id(), {ch, {11, 3}}, move(table));

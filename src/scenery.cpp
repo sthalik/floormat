@@ -6,6 +6,7 @@
 #include "compat/assert.hpp"
 #include "compat/borrowed-ptr.inl"
 #include "compat/nanosecond.hpp"
+#include "compat/variant.hpp"
 #include <mg/Functions.h>
 
 namespace floormat {

@@ -20,6 +20,7 @@
 #include "compat/cmp.hpp"
 #include "compat/debug.hpp"
 #include "compat/path.hpp"
+#include "compat/variant.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>

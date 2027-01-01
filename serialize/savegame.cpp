@@ -13,6 +13,7 @@
 #include "compat/path.hpp"
 #include "compat/scratch-buffer.h"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 
 #include "src/ground-atlas.hpp"
 #include "src/wall-atlas.hpp"

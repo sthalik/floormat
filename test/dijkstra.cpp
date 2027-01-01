@@ -14,6 +14,7 @@
 #include "src/sweep-aabb.hpp"
 #include "src/raycast-line.hpp"
 #include "compat/function-view.hpp"
+#include "compat/variant.hpp"
 #include "src/grid-pass.hpp"
 #include "src/grid-registry.hpp"
 #include "src/hole.hpp"

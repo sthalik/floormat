@@ -6,7 +6,7 @@
 #include "compat/overloaded.hpp"
 #include "compat/exception.hpp"
 #include "compat/assert.hpp"
-#include "compat/swl-variant.hpp"
+#include "compat/variant.inl"
 #include "src/anim-atlas.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
@@ -107,8 +107,8 @@ void adl_serializer<scenery_proto>::to_json(floormat::nlohmann_json& j, const sc
         j["rotation"] = f.r;
     if (f.pass != default_scenery.pass)
         j["pass-mode"] = f.pass;
-    swl::visit(overloaded {
-        [](swl::monostate) { fm_soft_assert(false); },
+    visit(overloaded {
+        [](monostate) { fm_soft_assert(false); },
         [&](const generic_scenery_proto& x) {
           if (x.active != default_generic_scenery.active)
               j["active"] = x.active;

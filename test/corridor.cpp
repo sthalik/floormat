@@ -4,6 +4,7 @@
 #include "compat/debug.hpp"
 #include "compat/function-view.hpp"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
 #include "src/world.hpp"

@@ -18,6 +18,7 @@
 #include "src/scenery.hpp"
 #include "src/anim-atlas.hpp"
 #include "compat/nanosecond.inl"
+#include "compat/variant.hpp"
 #include "src/world.hpp"
 #include "src/critter.hpp"
 #include "src/hole.hpp"

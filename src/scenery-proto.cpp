@@ -1,5 +1,6 @@
 #include "scenery-proto.hpp"
 #include "compat/overloaded.hpp"
+#include "compat/variant.inl"
 
 namespace floormat {
 
@@ -26,8 +27,8 @@ scenery_proto::scenery_proto(scenery_proto&&) noexcept = default;
 
 enum scenery_type scenery_proto::scenery_type() const
 {
-    return swl::visit(overloaded {
-        [](swl::monostate) { return scenery_type::none; },
+    return visit(overloaded {
+        [](monostate) { return scenery_type::none; },
         []<typename T>(const T&) { return T::scenery_type(); },
         }, subtype
     );
@@ -42,19 +43,7 @@ bool scenery_proto::operator==(const object_proto& e0) const
         return false;
 
     const auto& sc = static_cast<const scenery_proto&>(e0);
-
-    if (subtype.index() != sc.subtype.index())
-        return false;
-
-    return swl::visit(
-        [](const auto& a, const auto& b) -> bool {
-            if constexpr(std::is_same_v<std::decay_t<decltype(a)>, std::decay_t<decltype(b)>>)
-                return a == b;
-            else
-                fm_assert(false);
-        },
-        subtype, sc.subtype
-    );
+    return subtype == sc.subtype;
 }
 
 } // namespace floormat

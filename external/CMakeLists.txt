@@ -427,8 +427,6 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES)
     set(fm-quiet-message 0)
 endif()
 
-add_subdirectory(swl-variant)
-
 if(FLOORMAT_SUBMODULE-DEPENDENCIES AND FLOORMAT_SUBMODULE-HWY)
     # No f16: x86 has HWY_HAVE_FLOAT16 only on AVX3_SPR, which is disabled, so those entry points abort.
     set(floormat-hwy-sorts u16 i16 u32 i32 u64 i64 f32 f64 128 kv64 kv128)

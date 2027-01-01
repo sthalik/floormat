@@ -9,6 +9,7 @@
 #include "compat/saturate-cast.hpp"
 #include "compat/valgrind.hpp"
 #include "compat/stl/algorithm/sort.hpp"
+#include "compat/variant.hpp"
 #include "src/grid-pass.hpp"
 #include "src/grid-cover.hpp"
 #include "src/grid-object.hpp"

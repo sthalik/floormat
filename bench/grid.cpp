@@ -20,6 +20,7 @@
 #include "compat/borrowed-ptr.hpp"
 #include "compat/function-view.hpp"
 #include "compat/nanosecond.hpp"
+#include "compat/variant.hpp"
 #include <bit>
 #include <cr/Optional.h>
 #include <mg/Functions.h>

@@ -9,6 +9,7 @@
 #include "compat/function-view.hpp"
 #include "compat/nanosecond.inl"
 #include "compat/pairwise.hpp"
+#include "compat/variant.hpp"
 #include "compat/zip.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"

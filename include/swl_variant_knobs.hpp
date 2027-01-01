@@ -1,3 +1,0 @@
-#pragma once
-#define SWL_VARIANT_NO_CONSTEXPR_EMPLACE
-#define SWL_VARIANT_NO_STD_HASH

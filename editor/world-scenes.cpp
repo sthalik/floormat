@@ -7,6 +7,7 @@
 #include "src/ground-atlas.hpp"
 #include "src/tile-image.hpp"
 #include "compat/borrowed-ptr.hpp"
+#include "compat/variant.hpp"
 #include "floormat/main.hpp"
 #include "loader/loader.hpp"
 #include "loader/scenery-cell.hpp"
