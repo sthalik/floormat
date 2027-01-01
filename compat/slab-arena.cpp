@@ -422,8 +422,8 @@ void write_extent_pagemap_entries(arena& a, usize start, usize end, u32 slab)
     if (start % bytes_per_pagemap_entry)
     {
         const u32 u = (u32)(start / bytes_per_pagemap_entry);
-        const u32 entry = load_pagemap_entry(a, u);
-        store_pagemap_entry(a, u, (entry & ~extent_start_mask) | (u32)(start % bytes_per_pagemap_entry / 16));
+        store_pagemap_entry(a, u, (load_pagemap_entry(a, u) & ~extent_start_mask) |
+                                  (u32)(start % bytes_per_pagemap_entry / 16));
     }
 }
 
