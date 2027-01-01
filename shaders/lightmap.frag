@@ -67,15 +67,18 @@ void main() {
 
         color1 = vec4(light_color.rgb * light_color.a * A * mask, 1.0);
     }
-    else // box blur modes: 3 is horizontal, 4 vertical
+    else // blur modes: 3 is horizontal, 4 vertical
     {
+        // Three 3-texel box blurs in a row have these weights.
+        const float weights[4] = float[](7.0/27.0, 6.0/27.0, 3.0/27.0, 1.0/27.0);
         ivec2 pos = ivec2(gl_FragCoord.xy);
         ivec2 last = textureSize(sampler0, 0) - 1;
         ivec2 dir = mode == 3u ? ivec2(1, 0) : ivec2(0, 1);
-        vec3 sum = texelFetch(sampler0, clamp(pos - dir, ivec2(0), last), 0).rgb
-                 + texelFetch(sampler0, pos, 0).rgb
-                 + texelFetch(sampler0, clamp(pos + dir, ivec2(0), last), 0).rgb;
-        color0 = vec4(sum / 3.0, 1.0);
+        vec3 sum = weights[0] * texelFetch(sampler0, pos, 0).rgb;
+        for (int i = 1; i < 4; i++)
+            sum += weights[i] * (texelFetch(sampler0, max(pos - i * dir, ivec2(0)), 0).rgb
+                               + texelFetch(sampler0, min(pos + i * dir, last), 0).rgb);
+        color0 = vec4(sum, 1.0);
         color1 = color0;
     }
 }

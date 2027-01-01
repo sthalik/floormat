@@ -102,10 +102,10 @@ private:
 
     enum ShaderMode : u32
     {
-        DrawShadowsMode         = 0,
-        BlendLightmapMode       = 2,
-        BoxBlurHorizontalMode   = 3,
-        BoxBlurVerticalMode     = 4,
+        DrawShadowsMode     = 0,
+        BlendLightmapMode   = 2,
+        BlurHorizontalMode  = 3,
+        BlurVerticalMode    = 4,
     };
 
     static Framebuffer make_framebuffer(Vector2i size, GL::SamplerWrapping wrapping, GL::SamplerFilter accum_filter);

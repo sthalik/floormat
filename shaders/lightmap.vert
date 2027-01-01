@@ -145,7 +145,7 @@ void main() {
             v_offset_from_light = a_segment.xy * range;
             gl_Position = vec4((world_to_clip * vec3(light_center + v_offset_from_light, 1)).xy, 0, 1);
         }
-        else // box blur modes
+        else // blur modes
             gl_Position = vec4(a_segment.xy, 0, 1);
     }
 }

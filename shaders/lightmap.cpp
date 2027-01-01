@@ -334,9 +334,6 @@ void lightmap_shader::bind(Framebuffer& target, const Matrix3& target_world_to_c
 
 void lightmap_shader::blur_accum_texture()
 {
-    // Three iterations of a 3-texel box approximate a Gaussian blur with σ = √2 texels.
-    constexpr auto num_box_blur_iterations = 3u;
-
     auto& target = *render_target;
     if (!target.horizontally_blurred_accum.id())
     {
@@ -358,18 +355,15 @@ void lightmap_shader::blur_accum_texture()
     const auto accum_unit = tuc.bind(target.accum),
                horizontally_blurred_accum_unit = tuc.bind(target.horizontally_blurred_accum);
 
-    for (auto i = 0u; i < num_box_blur_iterations; i++)
-    {
-        target.horizontal_blur_fb.bind();
-        setUniform(ModeUniform, BoxBlurHorizontalMode);
-        setUniform(SamplerUniform, accum_unit);
-        AbstractShaderProgram::draw(light_mesh);
+    target.horizontal_blur_fb.bind();
+    setUniform(ModeUniform, BlurHorizontalMode);
+    setUniform(SamplerUniform, accum_unit);
+    AbstractShaderProgram::draw(light_mesh);
 
-        target.accum_fb.bind();
-        setUniform(ModeUniform, BoxBlurVerticalMode);
-        setUniform(SamplerUniform, horizontally_blurred_accum_unit);
-        AbstractShaderProgram::draw(light_mesh);
-    }
+    target.accum_fb.bind();
+    setUniform(ModeUniform, BlurVerticalMode);
+    setUniform(SamplerUniform, horizontally_blurred_accum_unit);
+    AbstractShaderProgram::draw(light_mesh);
 }
 
 void lightmap_shader::finish()
