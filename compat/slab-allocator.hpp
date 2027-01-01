@@ -106,6 +106,7 @@ constexpr pool_constants::pool_constants(usize size, usize alignment, const tuna
     };
     auto round_up = [](u64 x, u64 multiple) { return (x + multiple - 1) / multiple * multiple; };
     fm_assert((alignment & (alignment - 1)) == 0 && alignment <= 8192);
+    fm_assert(size <= max_pool_buffer_bytes(tunables));
     const u64 align = alignment < 16 ? 16 : alignment;
     const u64 bytes = round_up(size ? size : 1, align);
     fm_assert(bytes <= max_pool_buffer_bytes(tunables));

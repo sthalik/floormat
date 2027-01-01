@@ -386,6 +386,8 @@ void create_slab(const pool_constants& P, pool_state<ThreadModel>& s)
     }
     else if (all_slab_indexes_in_use)
         s.num_slabs_created = k + 1;
+    if constexpr (!is_multi_threaded)
+        fm_debug3_assert(!s.free_bitmap_of_lowest_nonfull_slab);
     add_to_nonfull_slab_bitmap(P, s, k, nonfull_slab_bitmap_index(first));
     if (!all_slab_indexes_in_use)
         s.num_given_back_slabs--;
