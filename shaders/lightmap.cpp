@@ -270,8 +270,6 @@ void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
         ._pad0 = {},
     };
 
-    block_uniform_buf.setSubData(0, {&block, 1});
-
     auto& target = *render_target;
     const auto size = target.fb.viewport().size();
     const auto fragcoord_at = [&](Vector2 corner) {
@@ -284,7 +282,10 @@ void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
     const auto scissor_box = Math::intersect(
         Range2Di{Vector2i{Math::floor(lo)}, Vector2i{Math::ceil(hi)}}.padded(Vector2i{1}),
         Range2Di{{}, size});
+    if (scissor_box.size().isZero())
+        return;
     GL::Renderer::setScissor(scissor_box);
+    block_uniform_buf.setSubData(0, {&block, 1});
 
     // --- Pass 1: accumulate shadow mask to attachment 0 ---
     target.fb.bind();
