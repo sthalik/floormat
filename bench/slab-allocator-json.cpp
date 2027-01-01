@@ -80,35 +80,6 @@ Array<char> read_file(StringView path)
     return std::move(*data);
 }
 
-void append_json_files(json_documents& docs, StringView dir)
-{
-    const auto names = Path::list(dir, Path::ListFlag::SkipDotAndDotDot | Path::ListFlag::SortAscending);
-    fm_assert(names);
-    for (const String& name : *names)
-    {
-        const String path = Path::join(dir, name);
-        if (Path::isDirectory(path))
-            append_json_files(docs, path);
-        else if (name.hasSuffix(".json"_s))
-            arrayAppend(docs.texts, docs.add_file(read_file(path)));
-    }
-}
-
-json_documents read_floormat_json_files()
-{
-    json_documents docs;
-    if (Path::exists("art/scenery/scenery.json"_s))
-        for (StringView dir : {"art/anim"_s, "art/ground"_s, "art/scenery"_s, "art/vobj"_s, "art/walls"_s})
-            append_json_files(docs, dir);
-    return docs;
-}
-
-const json_documents& floormat_json_files()
-{
-    static const json_documents docs = read_floormat_json_files();
-    return docs;
-}
-
 json_documents make_generated_document()
 {
     std::mt19937_64 rng{0x9e3779b97f4a7c15};
@@ -198,7 +169,7 @@ void Json_Parse(benchmark::State& state)
 {
     const json_documents& docs = Texts();
     if (docs.texts.isEmpty())
-        state.SkipWithError("JSON files not installed");
+        state.SkipWithError("no JSON files in FLOORMAT_JSON_BENCH_DIR");
     else
     {
         for (auto _ : state)
@@ -216,7 +187,7 @@ void Json_Dump(benchmark::State& state)
 {
     const json_documents& docs = Texts();
     if (docs.texts.isEmpty())
-        state.SkipWithError("JSON files not installed");
+        state.SkipWithError("no JSON files in FLOORMAT_JSON_BENCH_DIR");
     else
     {
         const std::vector<Json> values = parse_all<Json>(docs);
@@ -235,7 +206,7 @@ void Json_Copy(benchmark::State& state)
 {
     const json_documents& docs = Texts();
     if (docs.texts.isEmpty())
-        state.SkipWithError("JSON files not installed");
+        state.SkipWithError("no JSON files in FLOORMAT_JSON_BENCH_DIR");
     else
     {
         const std::vector<Json> values = parse_all<Json>(docs);
@@ -260,15 +231,12 @@ void register_json_cases(const std::string& suffix)
 template<typename Json>
 void register_json_cases_on_each_document_set(const std::string& suffix)
 {
-    register_json_cases<Json, &floormat_json_files>("floormat_files/" + suffix);
     register_json_cases<Json, &generated_document>("generated/" + suffix);
     if (external_document_dir())
         register_json_cases<Json, &external_documents>("external/" + suffix);
 }
 
 [[maybe_unused]] const int registered = [] {
-    register_json_cases<std_json, &floormat_json_files>("floormat_files/std_allocator");
-    register_json_cases<slab_json, &floormat_json_files>("floormat_files/single_threaded");
     register_json_cases<std_json, &generated_document>("generated/std_allocator");
     register_json_cases<slab_json, &generated_document>("generated/single_threaded");
     if (external_document_dir())

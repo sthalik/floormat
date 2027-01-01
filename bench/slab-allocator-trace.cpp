@@ -708,7 +708,7 @@ Array<String> definition_paths_in(StringView dir)
     return paths;
 }
 
-auto make_json_atlas_defs_workload()
+auto make_atlas_defs_workload()
 {
     Array<String> anim_paths = definition_paths_in(loader.ANIM_PATH);
     for (String& path : definition_paths_in(loader.SCENERY_PATH))
@@ -727,9 +727,9 @@ auto make_json_atlas_defs_workload()
             auto def = wall_atlas_def::deserialize(path);
             benchmark::DoNotOptimize(&def);
         }
-        auto ground = ground_cell::load_atlases_from_json();
-        auto walls = wall_cell::load_atlases_from_json();
-        auto sceneries = scenery_cell::load_atlases_from_json();
+        auto ground = ground_cell::load_atlas_list();
+        auto walls = wall_cell::load_atlas_list();
+        auto sceneries = scenery_cell::load_atlas_list();
         benchmark::DoNotOptimize(&ground);
         benchmark::DoNotOptimize(&walls);
         benchmark::DoNotOptimize(&sceneries);
@@ -794,13 +794,7 @@ void register_record_case(const char* workload, MakeWorkload make_workload)
         return make_world_save_workload(filename, filename);
     });
     register_record_case("world_create_generated", [](const String&) { return make_world_create_workload(); });
-    if constexpr (decltype(json_memory_resource)::tunables.buffer_source == slab::buffer_source::slabs)
-        benchmark::RegisterBenchmark("Slab_RecordTrace/json_atlas_defs", [](benchmark::State& state) {
-            state.SkipWithError("needs a build that defines fm_ALLOC_TRACE_SHIM=1, since the shim doesn't see "
-                                "the slab buffers that nlohmann_json gets from json_memory_resource");
-        })->Iterations(1);
-    else
-        register_record_case("json_atlas_defs", [](const String&) { return make_json_atlas_defs_workload(); });
+    register_record_case("atlas_defs", [](const String&) { return make_atlas_defs_workload(); });
 #endif
     using enum slab::thread_model;
     // Static, since the registered cases keep views of these names.

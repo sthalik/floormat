@@ -1,7 +1,6 @@
 #include "loader/loader.hpp"
 #include "loader/ground-cell.hpp"
 #include "loader/wall-cell.hpp"
-#include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
 #include <cr/ArrayView.h>
 #include <cr/StringIterable.h>

@@ -15,7 +15,7 @@ struct ground_cell
     Vector2ub size;
     pass_mode pass = pass_mode::pass;
 
-    static Array<ground_cell> load_atlases_from_json();
+    static Array<ground_cell> load_atlas_list();
 };
 
 } // namespace floormat

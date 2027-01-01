@@ -4,12 +4,10 @@
 #include "loader.hpp"
 #include "anim-cell.hpp"
 #include "compat/assert.hpp"
+#include "compat/exception.hpp"
 #include "src/tile-defs.hpp"
 #include "src/anim-atlas.hpp"
-#include "serialize/anim.hpp"
-#include "serialize/scenery.hpp"
-#include "serialize/json-wrapper.hpp"
-#include "compat/slab-allocator.inl"
+#include "src/anim.hpp"
 #include "compat/variant.hpp"
 #include <cr/Optional.h>
 
@@ -25,7 +23,7 @@ String& scenery_traits::name_of(Cell& x) { return x.name; }
 void scenery_traits::atlas_list(Storage& s)
 {
     fm_debug_assert(s.name_map.empty());
-    s.cell_array = scenery_cell::load_atlases_from_json();
+    s.cell_array = scenery_cell::load_atlas_list();
     s.name_map[::floormat::loader.INVALID] = -1uz;
 }
 
@@ -36,13 +34,23 @@ auto scenery_traits::make_invalid_atlas(Storage& s) -> Cell
     proto.atlas = ::floormat::loader.invalid_anim_atlas().atlas;
     proto.bbox_size = Vector2ub{tile_size_xy/2};
     proto.subtype = generic_scenery_proto{false, true};
-    return { .name = ::floormat::loader.INVALID, .proto = proto, };
+    return { .name = ::floormat::loader.INVALID, .atlas_name = {}, .proto_without_atlas = {}, .proto = proto, };
 }
 
 auto scenery_traits::make_atlas(StringView, const Cell& c) -> Optional<scenery_proto>
 {
-    scenery_proto p = c.data->j;
-    fm_debug_assert(p.atlas);
+    scenery_proto p = c.proto_without_atlas;
+    p.atlas = ::floormat::loader.anim_atlas(c.atlas_name, loader_::SCENERY_PATH);
+    if (p.r == rotation_COUNT)
+        p.r = p.atlas->first_rotation();
+    if (p.scenery_type() == scenery_type::door)
+    {
+        const auto& info = p.atlas->info();
+        fm_soft_assert(info.fps > 0 && info.nframes > 0);
+        const auto& frames = p.atlas->group(p.r).frames;
+        fm_soft_assert(!frames.isEmpty());
+        p.frame = u16(frames.size()-1);
+    }
     return p;
 }
 

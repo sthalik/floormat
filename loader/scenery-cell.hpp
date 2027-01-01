@@ -1,22 +1,18 @@
 #pragma once
-#include "compat/safe-ptr.hpp"
 #include "src/scenery-proto.hpp"
 #include <cr/String.h>
 #include <cr/Optional.h>
 
 namespace floormat {
 
-struct json_wrapper;
-struct scenery_proto;
-
 struct scenery_cell final
 {
-    String name;
-    safe_ptr<json_wrapper> data{make_json_wrapper()};
+    String name, atlas_name;
+    // r is rotation_COUNT for the atlas's first rotation, which is known only once the atlas is loaded.
+    scenery_proto proto_without_atlas;
     Optional<scenery_proto> proto;
 
-    static Array<scenery_cell> load_atlases_from_json();
-    [[nodiscard]] static json_wrapper* make_json_wrapper();
+    static Array<scenery_cell> load_atlas_list();
 };
 
 } // namespace floormat

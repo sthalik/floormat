@@ -2,6 +2,9 @@
 #include "definition-error.hpp"
 #include "src/wall-atlas.hpp"
 #include "serialize/wall-atlas.hpp"
+#include "loader/loader.hpp"
+#include "loader/wall-cell.hpp"
+#include "compat/borrowed-ptr.hpp"
 #include "compat/path.hpp"
 #include <cr/String.h>
 
@@ -75,6 +78,12 @@ void test_from_rotation()
     return atlas;
 }
 
+void test_serialize_atlas(const wall_atlas& atlas)
+{
+    atlas.serialize(temp_filename);
+    fm_assert_equal(atlas.name(), wall_atlas_def::deserialize(temp_filename).header.name);
+}
+
 void test_expected_size()
 {
     fm_assert_equal(Vector2ui{64, 192}, wall_atlas::expected_size(42, Group_::wall));
@@ -124,6 +133,8 @@ void floormat::Test::test_wall_atlas()
     test_errors();
     test_read_groups();
     test_from_rotation();
+    test_serialize_atlas(*loader.invalid_wall_atlas().atlas);
+    test_serialize_atlas(*loader.wall_atlas("empty"_s));
 
     auto a = read_and_check(path);
     a.serialize(temp_filename);

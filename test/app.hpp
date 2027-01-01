@@ -76,8 +76,6 @@ void test_hole();
 void test_inplace_array();
 void test_inplace_function();
 void test_json();
-void test_json2();
-void test_json3();
 void test_latch();
 void test_lisp_heap_tree();
 void test_lisp_keyword_with_underscore();

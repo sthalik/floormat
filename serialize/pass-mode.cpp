@@ -1,9 +1,6 @@
 #include "pass-mode.hpp"
-#include "corrade-string.hpp"
 #include "lisp-helper.hpp"
 #include "compat/exception.hpp"
-#include "compat/slab-allocator.inl"
-#include <nlohmann/json.hpp>
 #include <cr/Optional.h>
 #include <cr/String.h>
 
@@ -54,20 +51,3 @@ void write_value(lisp::writer& writer, pass_mode value) noexcept(false)
 }
 
 } // namespace floormat
-
-namespace nlohmann {
-
-using namespace floormat;
-
-void adl_serializer<pass_mode>::to_json(floormat::nlohmann_json& j, pass_mode val) { j = pass_mode_to_name(val); }
-
-void adl_serializer<pass_mode>::from_json(const floormat::nlohmann_json& j, pass_mode& val)
-{
-    StringView value = j;
-    if (auto mode = pass_mode_from_name(value))
-        val = *mode;
-    else
-        fm_throw("invalid pass mode '{}'", value);
-}
-
-} // namespace nlohmann
