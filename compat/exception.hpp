@@ -16,9 +16,10 @@ template<typename... Ts>
 
 } // namespace floormat::detail
 
+// `!` on a comparison of Magnum vectors negates each component, so cast it to bool first.
 #define fm_soft_assert(...)                                                         \
     do {                                                                            \
-        if (!(__VA_ARGS__)) /*NOLINT(*-simplify-boolean-expr)*/                     \
+        if (!static_cast<bool>(__VA_ARGS__)) /*NOLINT(*-simplify-boolean-expr)*/    \
         {                                                                           \
             if consteval                                                            \
             {                                                                       \
