@@ -667,8 +667,10 @@ constexpr u32 memory_resource<Tag, Tunables>::size_class_index(usize size, usize
 {
     fm_assert((alignment & (alignment - 1)) == 0 && alignment <= max_alignment);
     const usize align = alignment < 16 ? 16 : alignment;
-    const usize bytes = ((size ? size : 1) + align - 1) / align * align;
-    if (bytes > detail::max_pool_buffer_bytes(Tunables))
+    constexpr usize max_bytes = detail::max_pool_buffer_bytes(Tunables);
+    // Rounding up a size near the largest usize would overflow.
+    const usize bytes = size > max_bytes ? size : ((size ? size : 1) + align - 1) / align * align;
+    if (bytes > max_bytes)
         return (u32)-1;
     else
     {
