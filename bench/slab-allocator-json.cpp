@@ -3,7 +3,6 @@
 #include "compat/never-destroyed.hpp"
 #include "compat/assert.hpp"
 #include "compat/path.hpp"
-#include "serialize/json-fwd.hpp"
 #include <cstdlib>
 #include <map>
 #include <random>
@@ -21,6 +20,21 @@
 namespace floormat {
 
 namespace {
+
+struct json_tag;
+
+constinit slab::memory_resource<json_tag> json_memory_resource;
+
+} // namespace
+
+template<>
+constexpr inline slab::memory_resource<json_tag>* slab::global_resource<slab::memory_resource<json_tag>> =
+    &json_memory_resource;
+
+namespace {
+
+template<typename T>
+using json_allocator = slab::std_allocator<T, slab::memory_resource<json_tag>>;
 
 constexpr slab::tunables json_tunables_with_superpages_from_arena_base = {
     .bytes_until_superpages = 0, .buffer_source = slab::buffer_source::slabs};
@@ -45,7 +59,10 @@ struct slab_json_types
                                       nlohmann::adl_serializer, binary>;
 };
 
-using slab_json = nlohmann_json;
+using slab_json = nlohmann::basic_json<std::map, std::vector,
+                                       std::basic_string<char, std::char_traits<char>, json_allocator<char>>,
+                                       bool, std::int64_t, std::uint64_t, double, json_allocator,
+                                       nlohmann::adl_serializer, std::vector<u8, json_allocator<u8>>>;
 using slab_json_with_superpages_from_arena_base = slab_json_types<json_tunables_with_superpages_from_arena_base>::json;
 using slab_json_without_superpages = slab_json_types<json_tunables_without_superpages>::json;
 using slab_json_without_pool_per_type = slab_json_types<json_tunables_without_pool_per_type>::json;

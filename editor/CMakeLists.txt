@@ -7,7 +7,7 @@ if(NOT MSVC)
 endif()
 
 add_library(${self}_o OBJECT "${sources}")
-target_link_libraries(${self}_o PUBLIC MagnumIntegration::ImGui nlohmann_json::nlohmann_json floormat-common)
+target_link_libraries(${self}_o PUBLIC MagnumIntegration::ImGui floormat-common)
 
 add_library(${self}-fonts-res OBJECT "${floormat_editor_fonts_src}")
 target_link_libraries(${self}-fonts-res PUBLIC Corrade::Utility Magnum)
