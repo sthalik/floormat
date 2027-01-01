@@ -6,11 +6,9 @@
 #include "compat/assert.hpp"
 #include <iterator>
 #include <list>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
-#include <nlohmann/json.hpp>
 
 namespace floormat::slab_test {
 
@@ -21,11 +19,7 @@ using enum slab::thread_model;
 constexpr slab::tunables tunables = without_guard_pages(single_threaded);
 
 constinit never_destroyed<slab::memory_resource<void, tunables>> container_resource;
-constinit never_destroyed<slab::memory_resource<void, slab::tunables{.buffer_source = slab::buffer_source::slabs}>>
-    json_resource;
 template<typename U> constinit never_destroyed<slab::memory_resource<void, tunables>> resource_of_type;
-constinit never_destroyed<slab::memory_resource<void, with_pool_per_type(single_threaded)>>
-    json_with_pool_per_type_resource;
 
 struct resource_per_type
 {
@@ -33,19 +27,7 @@ struct resource_per_type
 };
 
 template<typename T> using container_allocator = slab::global_std_allocator<T, &container_resource.value>;
-template<typename T> using json_allocator = slab::global_std_allocator<T, &json_resource.value>;
 template<typename T> using per_type_allocator = slab::global_std_allocator<T, resource_per_type{}>;
-template<typename T>
-using json_with_pool_per_type_allocator = slab::global_std_allocator<T, &json_with_pool_per_type_resource.value>;
-
-using std_json = nlohmann::json;
-using slab_json = nlohmann::basic_json<std::map, std::vector,
-                                       std::basic_string<char, std::char_traits<char>, json_allocator<char>>,
-                                       bool, std::int64_t, std::uint64_t, double, json_allocator,
-                                       nlohmann::adl_serializer, std::vector<u8, json_allocator<u8>>>;
-using slab_json_with_pool_per_type =
-    nlohmann::basic_json<std::map, std::vector, std::string, bool, std_json::number_integer_t,
-                         std_json::number_unsigned_t, std_json::number_float_t, json_with_pool_per_type_allocator>;
 
 struct destructor_counter
 {
@@ -132,34 +114,6 @@ void test_rebound_types_sharing_resource()
     destroy_and_recreate(container_resource);
 }
 
-void test_basic_json_on_global_resource()
-{
-    constexpr const char* text = R"({"array":[1,2.5,{"key":"value"}],"name":"longer than a small string buffer"})";
-    using object_t = slab_json::object_t;
-    using array_t = slab_json::array_t;
-    using string_t = slab_json::string_t;
-    const auto& r = json_resource.value;
-    {
-        const slab_json parsed = slab_json::parse(text);
-        slab_json copy = parsed;
-        copy["count"] = 3;
-        fm_assert(parsed.dump() == text);
-        fm_assert(copy.dump() ==
-                  R"({"array":[1,2.5,{"key":"value"}],"count":3,"name":"longer than a small string buffer"})");
-        for (const slab_json* j : {&parsed, (const slab_json*)&copy})
-        {
-            const object_t& object = j->get_ref<const object_t&>();
-            const array_t& array = j->at("array").get_ref<const array_t&>();
-            const string_t& name = j->at("name").get_ref<const string_t&>();
-            fm_assert(is_in_arena(r, &object) && is_in_arena(r, &*object.begin()));
-            fm_assert(is_in_arena(r, &array) && is_in_arena(r, array.data()));
-            fm_assert(is_in_arena(r, &name) && is_in_arena(r, name.data()));
-        }
-        fm_assert(&parsed.get_ref<const object_t&>() != &copy.get_ref<const object_t&>());
-    }
-    destroy_and_recreate(json_resource);
-}
-
 void test_resource_per_type_through_rebind()
 {
     using u64_allocator = per_type_allocator<u64>;
@@ -185,27 +139,6 @@ void test_resource_per_type_through_rebind()
     destroy_and_recreate(resource_of_type<u32>);
 }
 
-void test_basic_json_with_pool_per_type()
-{
-    constexpr const char* text = R"({"a":[1,"x",{"b":"y"}],"c":"z"})";
-    using object_t = slab_json_with_pool_per_type::object_t;
-    using array_t = slab_json_with_pool_per_type::array_t;
-    using string_t = slab_json_with_pool_per_type::string_t;
-    auto& r = json_with_pool_per_type_resource.value;
-    {
-        const slab_json_with_pool_per_type parsed = slab_json_with_pool_per_type::parse(text);
-        fm_assert(num_allocated_objects<object_t>(r) == 2 && num_allocated_objects<array_t>(r) == 1);
-        fm_assert(num_allocated_objects<string_t>(r) == 3);
-        const slab_json_with_pool_per_type copy = parsed;
-        fm_assert(num_allocated_objects<object_t>(r) == 4 && num_allocated_objects<array_t>(r) == 2);
-        fm_assert(num_allocated_objects<string_t>(r) == 6);
-        fm_assert(parsed.dump() == text && copy.dump() == text);
-    }
-    fm_assert(num_allocated_objects<object_t>(r) == 0 && num_allocated_objects<array_t>(r) == 0);
-    fm_assert(num_allocated_objects<string_t>(r) == 0);
-    destroy_and_recreate(json_with_pool_per_type_resource);
-}
-
 } // namespace
 
 void test_slab_global_std_allocator()
@@ -213,9 +146,7 @@ void test_slab_global_std_allocator()
     test_never_destroyed();
     test_default_constructed_containers();
     test_rebound_types_sharing_resource();
-    test_basic_json_on_global_resource();
     test_resource_per_type_through_rebind();
-    test_basic_json_with_pool_per_type();
 }
 
 } // namespace floormat::slab_test

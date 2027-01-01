@@ -38,7 +38,7 @@ ground_atlas::ground_atlas(ground_def info, const ImageView2D& image) :
         const u32 gy = (u32)(i / _def.size.x());
         const u32 td_x = gx * tile_px.x();
         const u32 td_y = gy * tile_px.y();
-        // Y-flip: Magnum bottom-up, JSON top-down. See loader/anim-traits.cpp.
+        // Y-flip: Magnum bottom-up, .sexp top-down. See loader/anim-traits.cpp.
         const u32 mem_y_start = img_size.y() - td_y - tile_px.y();
         PixelStorage sub_storage = image.storage();
         sub_storage.setRowLength((Int)img_size.x())

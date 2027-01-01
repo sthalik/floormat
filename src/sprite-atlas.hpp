@@ -59,7 +59,7 @@ public:
     std::array<Vector3, 4> texcoords_for(sprite s, bool mirror) const;
 
     // UVs of a rectangle inside the sprite. `sub_offset` and `sub_size` are in the source frame's
-    // top-down coordinates, as JSON frame offsets are. The whole frame is `{0,0}, {width, height}`.
+    // top-down coordinates, as .sexp frame offsets are. The whole frame is `{0,0}, {width, height}`.
     std::array<Vector3, 4> texcoords_for(sprite s,
                                          Vector2ui sub_offset,
                                          Vector2ui sub_size,

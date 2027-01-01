@@ -10,9 +10,6 @@
 [submodule "corrade"]
 	path = external/corrade
 	url = https://github.com/mosra/corrade
-[submodule "json"]
-	path = external/json
-	url = https://github.com/nlohmann/json.git
 [submodule "imgui"]
 	path = external/imgui
 	url = https://github.com/ocornut/imgui.git

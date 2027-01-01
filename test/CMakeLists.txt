@@ -8,7 +8,6 @@ target_sources(${self}_o PRIVATE "../main/clickable.cpp" "../bench/alloc-trace-r
 target_link_libraries(${self}_o PUBLIC
     ${floormat_headless-library}
     Magnum::GL Magnum::Trade
-    nlohmann_json::nlohmann_json
     floormat-common
     floormat-hwy
     Threads::Threads

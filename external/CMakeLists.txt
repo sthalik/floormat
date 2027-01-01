@@ -69,23 +69,14 @@ else()
 endif()
 
 if(FLOORMAT_SUBMODULE-DEPENDENCIES)
-    add_definitions(
-        -DJSON_HAS_THREE_WAY_COMPARISON=1
-    )
     sets(STRING
          SDL_ASSERTIONS                         release
          SDL_INSTALL_CMAKEDIR                   "share/cmake/SDL2"
-         NLOHMANN_JSON_CONFIG_INSTALL_DIR       "share/cmake/nlohmann_json"
     )
     sets(BOOL
 
          FMT_SYSTEM_HEADERS                                 ON
          FMT_MODULE                                         OFF # GCC 14 ICE <https://github.com/sthalik/floormat/actions/runs/23699910581/job/69041568292>
-
-         JSON_Diagnostics                                   ON
-         JSON_Install                                       OFF
-         JSON_MultipleHeaders                               ON
-         JSON_SystemInclude                                 ON
 
          CORRADE_BUILD_STATIC                               OFF
          CORRADE_PLUGINMANAGER_NO_DYNAMIC_PLUGIN_SUPPORT    OFF
@@ -394,7 +385,6 @@ if(FLOORMAT_SUBMODULE-DEPENDENCIES)
         if(CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
             target_compile_definitions(fmt PUBLIC FMT_ZMIJ_USE_NEON=0)
         endif()
-        add_subdirectory(json SYSTEM)
         add_subdirectory(corrade SYSTEM)
         if(MSVC)
             target_compile_options(CorradeTestSuiteObjects PUBLIC -GR)

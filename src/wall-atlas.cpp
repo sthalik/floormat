@@ -154,7 +154,7 @@ wall_atlas::wall_atlas(wall_atlas_def def, String path, const ImageView2D& img)
             // here. Subtraction form avoids the wrap that offset+size can hide.
             fm_soft_assert(f.offset.x() <= img_size.x() && fw <= img_size.x() - f.offset.x());
             fm_soft_assert(f.offset.y() <= full_height && fh <= full_height - f.offset.y());
-            // Y-flip: Magnum bottom-up, JSON top-down. See loader/anim-traits.cpp.
+            // Y-flip: Magnum bottom-up, .sexp top-down. See loader/anim-traits.cpp.
             const u32 mem_y_start = full_height - f.offset.y() - fh;
             PixelStorage sub_storage = img.storage();
             sub_storage.setRowLength((Int)img_size.x())

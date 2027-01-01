@@ -14,7 +14,6 @@ target_link_libraries(
     ${self} PUBLIC
     Magnum::Magnum
     Magnum::Trade
-    nlohmann_json::nlohmann_json
     floormat-common
 )
 

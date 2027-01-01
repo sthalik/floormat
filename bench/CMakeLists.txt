@@ -21,7 +21,6 @@ set(libs
     ${floormat_headless-library}
     Magnum::Magnum
     Magnum::Trade
-    nlohmann_json::nlohmann_json
     floormat-common
     floormat-hwy
     Threads::Threads
