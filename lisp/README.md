@@ -22,6 +22,7 @@ In this rule, a listener `$l` learns what their acquaintance `$t` claims about a
 - `error-message.hpp` writes the text of an error.
 - `types.hpp` turns a tree into a type.
 - `heap-tree.hpp` and `heap-tree.cpp` read text at run time.
+- `writer.hpp` and `writer.cpp` write text at run time. They use `decimal.hpp`.
 
 ## Syntax
 
@@ -182,10 +183,11 @@ The reader's compile-time test passes with clang 23.1, on libstdc++ and on libc+
 
 ## Tests
 
-`floormat-test lisp-reader lisp-heap-tree` runs them.
+`floormat-test lisp-reader lisp-heap-tree lisp-writer` runs them.
 
 - `lisp-reader`: most checks in `test/lisp-reader.cpp` are `static_assert`s. The run-time ones read every text of 6 characters from `()[]{}a`, random texts again after writing them out, pairs of numbers and every code point.
 - `lisp-heap-tree` compares the run-time tree with the compile-time one, and reads `samples/life.cl`, Conway's Game of Life from CMU's AI Repository.
+- `lisp-writer` reads back what the writer wrote: the files in `samples/`, random texts, names, characters and numbers.
 
 Leave the step limit alone when compiling `test/lisp-reader.cpp`: with warnings off, clang takes 2.8 s at the default and over 100 s at 200 million, because it evaluates constant calls while it parses.
 
