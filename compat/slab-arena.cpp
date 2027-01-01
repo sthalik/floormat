@@ -154,6 +154,10 @@ bool is_superpage_committed(const arena& a, u32 i)
 template<thread_model ThreadModel>
 void recommit_arena_bytes(arena& a, usize begin, usize end)
 {
+#ifndef FM_NO_DEBUG3
+    if (a.recommit_test_hook)
+        a.recommit_test_hook(a.resource);
+#endif
     const usize base_offset = (usize)(a.base - a.memory.data());
     if (a.bytes_until_superpages == no_superpages || end <= a.bytes_until_superpages)
         a.memory.commit(base_offset + begin, end - begin);
@@ -1527,7 +1531,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                 h.next = first_unlisted;
                 first_unlisted = first;
                 a.num_extents_decommitted++;
-                a.num_extents_being_decommitted_automatically += !is_forced;
+                a.num_extents_being_decommitted_forcibly += is_forced;
             }
             else
             {
@@ -1605,7 +1609,7 @@ void decommit_extents_on_free_lists(arena& a, bool is_forced)
                                 .has_lazily_decommitted_pages = is_lazy};
         state.num_decommit_passes_since_freed = num_counted_decommit_passes(a);
         relist_free_extent<DecommitPolicy>(a, start, end, arena::extent_decommit_marker, state);
-        a.num_extents_being_decommitted_automatically -= !is_forced;
+        a.num_extents_being_decommitted_forcibly -= is_forced;
         first = h.next;
     }
 }
@@ -2126,9 +2130,10 @@ void release_unused_memory(arena& a)
     if (ThreadModel == thread_model::multi_threaded && a.give_back_empty_slabs_of_all_pools)
         a.give_back_empty_slabs_of_all_pools(a.resource, true);
     lock_arena<ThreadModel>(a);
-    // decommit_extents_on_free_lists() misses free extents that automatic decommitting has taken off the lists.
-    // Those may stay lazily decommitted, keeping their commit charge.
-    while (ThreadModel == thread_model::multi_threaded && a.num_extents_being_decommitted_automatically)
+    // decommit_extents_on_free_lists() misses free extents that automatic decommitting and allocations have taken
+    // off the lists. Those may keep their commit charge.
+    while (ThreadModel == thread_model::multi_threaded &&
+           a.num_unlisted_free_extents > a.num_extents_being_decommitted_forcibly)
     {
         unlock_arena_without_decommitting<ThreadModel, DecommitPolicy>(a);
         std::this_thread::yield();

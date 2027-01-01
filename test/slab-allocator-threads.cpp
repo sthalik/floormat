@@ -2144,9 +2144,6 @@ u8 is_unused_memory_released = 0;
 template<typename R>
 void release_unused_memory_on_another_thread(void* resource) noexcept
 {
-    if (is_decommit_test_hook_called)
-        return;
-    is_decommit_test_hook_called = true;
     thread_releasing_unused_memory = std::thread{[resource] {
         static_cast<R*>(resource)->release_unused_memory();
         atomic_store(&is_unused_memory_released, u8{1}, memory_order::release);
@@ -2176,7 +2173,13 @@ void release_unused_memory_on_another_thread(void* resource) noexcept
     // Automatic decommitting runs now and skips arrays[0], which it takes on its next run.
     r.deallocate_array<16>(arrays[0], bytes);
     fm_assert(arena.num_extents_decommitted == 0);
-    arena.decommit_test_hook = &release_unused_memory_on_another_thread<R>;
+    arena.decommit_test_hook = [](void* resource) noexcept {
+        if (!is_decommit_test_hook_called)
+        {
+            is_decommit_test_hook_called = true;
+            release_unused_memory_on_another_thread<R>(resource);
+        }
+    };
     is_decommit_test_hook_called = false;
     is_unused_memory_released = 0;
     r.deallocate_array<16>(arrays[2], bytes);
@@ -2187,6 +2190,37 @@ void release_unused_memory_on_another_thread(void* resource) noexcept
     fm_assert(arena.num_extents_decommitted == (virtual_memory::is_lazy_decommit_supported() ? 3 : 2));
     r.deallocate_array<16>(arrays[1], bytes);
     r.deallocate_array<16>(arrays[3], bytes);
+}
+
+// release_unused_memory() waits until another thread's allocation puts the rest of its free extent on a list.
+[[fm_noinline]] void test_unused_memory_released_during_recommitting()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 16 << 20,
+                                      .max_array_extent_bytes = 4 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs,
+                                      .decommit_policy = slab::decommit_policy::none};
+    using R = slab::memory_resource<void, settings>;
+    constexpr u32 bytes = 2 << 20, reused_bytes = 3 << 20;
+    R r;
+    void* arrays[3];
+    for (void*& p : arrays)
+        p = r.allocate_array<16>(bytes);
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    r.deallocate_array<16>(arrays[0], bytes);
+    r.release_unused_memory();
+    fm_assert(arena.num_extents_decommitted == 1);
+    r.deallocate_array<16>(arrays[1], bytes);
+    arena.recommit_test_hook = &release_unused_memory_on_another_thread<R>;
+    is_unused_memory_released = 0;
+    void* const p = r.allocate_array<16>(reused_bytes);
+    fm_assert(p == arrays[0] && thread_releasing_unused_memory.joinable());
+    thread_releasing_unused_memory.join();
+    arena.recommit_test_hook = nullptr;
+    // release_unused_memory() took the second half of arrays[1].
+    fm_assert(arena.num_extents_decommitted == 2);
+    r.deallocate_array<16>(p, reused_bytes);
+    r.deallocate_array<16>(arrays[2], bytes);
 }
 
 const u32* lock_of_pool_giving_back_slabs = nullptr;
@@ -2956,6 +2990,7 @@ void Test::test_slab_allocator_threads()
     test_arrays_freed_and_allocated_during_decommit();
     test_adjacent_extents_decommitted_concurrently();
     test_unused_memory_released_during_automatic_decommitting();
+    test_unused_memory_released_during_recommitting();
     test_slabs_given_back_decommitted_with_pool_unlocked();
 #endif
     test_slab_emptied_after_give_back<multi_threaded>();

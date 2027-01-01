@@ -224,7 +224,8 @@ struct arena
     u64 num_automatic_decommit_passes = 0;
     // Free extents on no list while a thread commits or decommits pages without the lock.
     u32 num_unlisted_free_extents = 0;
-    u32 num_extents_being_decommitted_automatically = 0;
+    // Those that release_unused_memory() calls are decommitting.
+    u32 num_extents_being_decommitted_forcibly = 0;
     // The decommit worklist holds the free extents that automatic passes visit. Its head was put on it last.
     // Both are extent ends in 16-byte units, or (u32)-1.
     u32 decommit_worklist_head = (u32)-1, decommit_worklist_tail = (u32)-1;
@@ -258,6 +259,8 @@ struct arena
 #ifndef FM_NO_DEBUG3
     // Called with resource between releasing the lock and decommitting free extents' pages.
     void (*decommit_test_hook)(void* resource) noexcept = nullptr;
+    // Called with resource between releasing the lock and committing a free extent's pages again.
+    void (*recommit_test_hook)(void* resource) noexcept = nullptr;
 #endif
     // Under multi_threaded, 1 while a thread holds the arena's lock.
     alignas(hardware_destructive_interference_size) u32 is_locked = 0;
