@@ -5,7 +5,9 @@
 #include "compat/type-list.hpp"
 #include "entity/component.hpp"
 #include "entity/sort-by-name.hpp"
+#include <array>
 #include <cr/String.h>
+#include <cr/StringView.h>
 #include <mg/Vector4.h>
 
 namespace floormat {
@@ -27,7 +29,7 @@ enum class position_field : u8 { coord, offset, z_offset };
 enum class collider_field : u8 { bbox_offset, bbox_size, pass };
 enum class renderable_field : u8 { atlas, r, frame, delta };
 enum class persistence_field : u8 { ephemeral };
-enum class interactible_field : u8 { active, interactive };
+enum class interactible_field : u8 { flags };
 enum class door_field : u8 { closing };
 enum class critter_field : u8
 {
@@ -35,8 +37,26 @@ enum class critter_field : u8
 };
 enum class named_field : u8 { name };
 enum class scripted_field : u8 { script };
-enum class light_field : u8 { max_distance, radius, color, falloff, enabled };
+enum class light_field : u8 { max_distance, radius, color, flags };
 enum class hole_field : u8 { height, flags };
+
+struct interactible_flags
+{
+    bool active      : 1 = false;
+    bool interactive : 1 = false;
+
+    bool operator==(const interactible_flags&) const = default;
+    static consteval auto bit_field_names() { return std::array{ "active"_s, "interactive"_s }; }
+};
+
+struct light_flags
+{
+    light_falloff falloff : 2 = light_falloff::linear;
+    bool enabled          : 1 = true;
+
+    bool operator==(const light_flags&) const = default;
+    static consteval auto bit_field_names() { return std::array{ "falloff"_s, "enabled"_s }; }
+};
 
 template<> struct component_fields<Position>
 {
@@ -99,8 +119,7 @@ template<> struct component_fields<Interactible>
     {
         using enum interactible_field;
         return field_list<
-            field<active, bool>,
-            field<interactive, bool>>{};
+            field<flags, interactible_flags>>{};
     }
 };
 
@@ -159,8 +178,7 @@ template<> struct component_fields<Light>
             field<max_distance, float>,
             field<radius, float>,
             field<color, Vector4ub>,
-            field<falloff, light_falloff>,
-            field<enabled, bool>>{};
+            field<flags, light_flags>>{};
     }
 };
 

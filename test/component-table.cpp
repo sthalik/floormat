@@ -6,12 +6,14 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include <cr/BitArrayView.h>
+#include <cr/ArrayView.h>
 #include <cr/Format.h>
-#include <cr/GrowableArray.h>
 #include <cr/String.h>
 #include <cr/StringView.h>
 #include <cr/StridedArrayView.h>
+#if fm_ASAN
+#include <sanitizer/asan_interface.h>
+#endif
 
 namespace floormat::component_table_test {
 
@@ -246,35 +248,29 @@ using field_array_type = decltype(std::declval<Table&>().template field_array<En
 
 static_assert(std::is_same_v<field_array_type<separate_table, label_field::text>, ArrayView<String>>);
 static_assert(std::is_same_v<field_array_type<const separate_table, label_field::text>, ArrayView<const String>>);
-static_assert(std::is_same_v<field_array_type<separate_table, stats_field::alive>, MutableBitArrayView>);
-static_assert(std::is_same_v<field_array_type<const separate_table, stats_field::alive>, BitArrayView>);
+static_assert(std::is_same_v<field_array_type<separate_table, stats_field::alive>, ArrayView<bool>>);
+static_assert(std::is_same_v<field_array_type<const separate_table, stats_field::alive>, ArrayView<const bool>>);
 static_assert(std::is_same_v<field_array_type<interleaved_table, stats_field::level>, StridedArrayView1D<u8>>);
 static_assert(std::is_same_v<field_array_type<const interleaved_table, stats_field::level>,
                              StridedArrayView1D<const u8>>);
 static_assert(std::is_same_v<field_array_type<interleaved_table, stats_field::alive>, StridedArrayView1D<bool>>);
 static_assert(std::is_same_v<field_array_type<mixed_table, stats_field::hit_points>, StridedArrayView1D<u32>>);
 static_assert(std::is_same_v<field_array_type<mixed_table, stats_field::experience>, ArrayView<u64>>);
-static_assert(std::is_same_v<field_array_type<mixed_table, owner_field::locked>, MutableBitArrayView>);
+static_assert(std::is_same_v<field_array_type<mixed_table, owner_field::locked>, ArrayView<bool>>);
 static_assert(std::is_same_v<field_array_type<reordered_table, stats_field::level>, ArrayView<u8>>);
-static_assert(std::is_same_v<field_array_type<reordered_table, stats_field::alive>, MutableBitArrayView>);
+static_assert(std::is_same_v<field_array_type<reordered_table, stats_field::alive>, ArrayView<bool>>);
 
-template<typename Table, typename Tracked, typename HitPoints>
+template<typename Table, typename Tracked, typename HitPoints, typename Alive>
 constexpr inline bool has_returned_types =
     std::is_same_v<decltype(std::declval<Table&>().template get<stats_field::hit_points>(0)), HitPoints> &&
     std::is_same_v<decltype(std::declval<Table&>()[0].template get<stats_field::hit_points>()), HitPoints> &&
     std::is_same_v<decltype(std::declval<Table&>()[0].template get<label_field::tracked>()), Tracked> &&
-    std::is_same_v<decltype(std::declval<Table&>().template get<stats_field::alive>(0)), bool> &&
-    std::is_same_v<decltype(std::declval<Table&>()[0].template get<stats_field::alive>()), bool>;
-
-template<typename Table>
-concept has_set = requires (Table& t) { t.template set<stats_field::level>(0, u8{}); };
-template<typename Table>
-concept has_row_set = requires (Table& t) { t[0].template set<stats_field::level>(u8{}); };
+    std::is_same_v<decltype(std::declval<Table&>()[0].template get<stats_field::alive>()), Alive>;
 
 template<typename Table>
 constexpr inline bool is_table_interface_correct =
-    has_returned_types<Table, counted&, u32&> && has_returned_types<const Table, const counted&, const u32&> &&
-    has_set<Table> && has_row_set<Table> && !has_set<const Table> && !has_row_set<const Table> &&
+    has_returned_types<Table, counted&, u32&, bool&> &&
+    has_returned_types<const Table, const counted&, const u32&, const bool&> &&
     !std::is_copy_constructible_v<Table> && !std::is_copy_assignable_v<Table> &&
     std::is_nothrow_move_constructible_v<Table> && std::is_nothrow_move_assignable_v<Table>;
 
@@ -354,13 +350,13 @@ struct checked_table
 
         table.template get<stats_field::level>(row) = e.level;
         table[row].template get<stats_field::hit_points>() = e.hit_points;
-        table.template set<stats_field::experience>(row, e.experience);
-        table.template set<stats_field::alive>(row, e.is_alive);
+        table.template get<stats_field::experience>(row) = e.experience;
+        table.template get<stats_field::alive>(row) = e.is_alive;
         table.template get<label_field::text>(row) = e.text;
-        table[row].template set<label_field::tracked>(counted{e.tracked});
-        table[row].template set<owner_field::name>(e.name);
-        table.template set<owner_field::number>(row, owned_number{e.number});
-        table[row].template set<owner_field::locked>(e.is_locked);
+        table[row].template get<label_field::tracked>() = counted{e.tracked};
+        table[row].template get<owner_field::name>() = e.name;
+        table.template get<owner_field::number>(row) = owned_number{e.number};
+        table[row].template get<owner_field::locked>() = e.is_locked;
         expected.push_back(move(e));
     }
 
@@ -494,19 +490,21 @@ void test_references()
         check_field_reference<stats_field::level>(t.table, row);
         check_field_reference<stats_field::hit_points>(t.table, row);
         check_field_reference<stats_field::experience>(t.table, row);
+        check_field_reference<stats_field::alive>(t.table, row);
         check_field_reference<label_field::text>(t.table, row);
         check_field_reference<label_field::tracked>(t.table, row);
         check_field_reference<owner_field::name>(t.table, row);
         check_field_reference<owner_field::number>(t.table, row);
+        check_field_reference<owner_field::locked>(t.table, row);
     }
     for (u32 row = 0; row < t.table.size(); row += 3)
     {
         expected_row& e = t.expected[row];
         e.is_alive = !e.is_alive;
-        t.table[row].template set<stats_field::alive>(e.is_alive);
+        t.table[row].template get<stats_field::alive>() = e.is_alive;
         t.check();
         e.is_locked = !e.is_locked;
-        t.table.template set<owner_field::locked>(row, e.is_locked);
+        t.table.template get<owner_field::locked>(row) = e.is_locked;
         t.check();
     }
 }
@@ -583,10 +581,10 @@ void test_random_operations()
             switch (random.below(5))
             {
             case 0: t.table.template get<stats_field::level>(row) = e.level = (u8)random.next(); break;
-            case 1: t.table.template set<stats_field::alive>(row, e.is_alive = random.flip()); break;
-            case 2: t.table.template set<label_field::text>(row, e.text = random.text()); break;
+            case 1: t.table.template get<stats_field::alive>(row) = e.is_alive = random.flip(); break;
+            case 2: t.table.template get<label_field::text>(row) = e.text = random.text(); break;
             case 3: t.table.template get<label_field::tracked>(row).value = e.tracked = random.next(); break;
-            case 4: t.table.template set<owner_field::number>(row, owned_number{e.number = random.next()}); break;
+            case 4: t.table.template get<owner_field::number>(row) = owned_number{e.number = random.next()}; break;
             default: fm_assert(false);
             }
         }
@@ -619,6 +617,55 @@ void test_order_of_interleaved_fields()
     fm_assert(address(level[0]) < address(alive[1]));
 }
 
+void test_alignment()
+{
+    separate_table table;
+    const auto is_aligned = [](auto array) { return (uintptr_t)array.data() % 64 == 0; };
+    for (u32 i = 0; i < 200; i++)
+    {
+        table.insert_row(i);
+        fm_assert(is_aligned(table.ids()));
+        fm_assert(is_aligned(table.field_array<stats_field::level>()));
+        fm_assert(is_aligned(table.field_array<stats_field::hit_points>()));
+        fm_assert(is_aligned(table.field_array<stats_field::alive>()));
+        fm_assert(is_aligned(table.field_array<label_field::text>()));
+        fm_assert(is_aligned(table.field_array<label_field::tracked>()));
+    }
+}
+
+#if fm_ASAN
+void test_poisoned_rows()
+{
+    constexpr u32 capacity = 20;
+    separate_table a, b;
+    a.reserve(capacity);
+    b.reserve(capacity);
+    const auto check = [](separate_table& table) {
+        const auto levels = table.field_array<stats_field::level>();
+        const auto names = table.field_array<label_field::text>();
+        const bool is_full = table.size() == capacity;
+        fm_assert(__asan_region_is_poisoned(levels.data(), capacity) == (is_full ? nullptr : levels.end()));
+        fm_assert(__asan_region_is_poisoned(names.data(), capacity * sizeof(String)) ==
+                  (is_full ? nullptr : (void*)names.end()));
+    };
+    for (u32 i = 0; i < capacity; i++)
+    {
+        check(a);
+        a.insert_row(i);
+    }
+    while (a.size() > 2)
+    {
+        check(a);
+        check(b);
+        a.move_row_to(b, 1);
+        check(a);
+        a.erase_row(0);
+    }
+    a.clear();
+    check(a);
+}
+#endif
+
 template<typename Table>
 void test_table()
 {
@@ -639,6 +686,10 @@ void Test::test_component_table()
 {
     using namespace floormat::component_table_test;
     test_order_of_interleaved_fields();
+    test_alignment();
+#if fm_ASAN
+    test_poisoned_rows();
+#endif
     test_table<separate_table>();
     test_table<reordered_table>();
     test_table<interleaved_table>();

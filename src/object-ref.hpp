@@ -26,16 +26,14 @@ template<> struct data_member<persistence_field::ephemeral>
     static void set(auto& x, bool value) { x.ephemeral = value; }
 };
 
-template<> struct data_member<interactible_field::active>
+template<> struct data_member<interactible_field::flags>
 {
-    static bool get(const auto& x) { return x.active; }
-    static void set(auto& x, bool value) { x.active = value; }
-};
-
-template<> struct data_member<interactible_field::interactive>
-{
-    static bool get(const auto& x) { return x.interactive; }
-    static void set(auto& x, bool value) { x.interactive = value; }
+    static interactible_flags get(const auto& x) { return {.active = x.active, .interactive = x.interactive}; }
+    static void set(auto& x, interactible_flags value)
+    {
+        x.active = value.active;
+        x.interactive = value.interactive;
+    }
 };
 
 template<> struct data_member<door_field::closing>
@@ -87,12 +85,21 @@ template<> struct component_accessors<Scenery> {};
 
 template<> struct component_accessors<Interactible>
 {
-    bool is_active(this const auto& self) { return self.template get<interactible_field::active>(); }
-    void set_active(this const auto& self, bool value) { self.template set<interactible_field::active>(value); }
-    bool is_interactive(this const auto& self) { return self.template get<interactible_field::interactive>(); }
+    bool is_active(this const auto& self) { return self.template get<interactible_field::flags>().active; }
+    bool is_interactive(this const auto& self) { return self.template get<interactible_field::flags>().interactive; }
+
+    void set_active(this const auto& self, bool value)
+    {
+        interactible_flags flags = self.template get<interactible_field::flags>();
+        flags.active = value;
+        self.template set<interactible_field::flags>(flags);
+    }
+
     void set_interactive(this const auto& self, bool value)
     {
-        self.template set<interactible_field::interactive>(value);
+        interactible_flags flags = self.template get<interactible_field::flags>();
+        flags.interactive = value;
+        self.template set<interactible_field::flags>(flags);
     }
 };
 
@@ -133,9 +140,9 @@ class object_ref final : public detail::object_ref::accessors_for<C>
 public:
     explicit object_ref(C& object);
 
-    // A bool comes back by value, since bits have no address.
+    // Returns a copy of a field that the object keeps in bit-fields, and a reference to any other.
     template<auto Enumerator> decltype(auto) get() const;
-    template<auto Enumerator> void set(bool value) const;
+    template<auto Enumerator> void set(auto value) const;
 
     void set_bbox(Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size, pass_mode pass) const;
 };
@@ -151,7 +158,7 @@ decltype(auto) object_ref<C>::get() const
 
 template<typename C>
 template<auto Enumerator>
-void object_ref<C>::set(bool value) const
+void object_ref<C>::set(auto value) const
 {
     detail::object_ref::data_member<Enumerator>::set(*_object, value);
 }

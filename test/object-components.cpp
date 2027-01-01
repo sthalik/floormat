@@ -34,12 +34,16 @@ static_assert(is_field_type_of_member<Renderable, renderable_field::frame, declt
 static_assert(is_field_type_of_member<Renderable, renderable_field::delta, decltype(object::delta)>);
 static_assert(is_field_type_of_member<Persistence, persistence_field::ephemeral, decltype(object::ephemeral)>);
 
-static_assert(is_field_type_of_member<Interactible, interactible_field::active, decltype(generic_scenery::active)>);
-static_assert(is_field_type_of_member<Interactible, interactible_field::active, decltype(door_scenery::active)>);
-static_assert(is_field_type_of_member<Interactible, interactible_field::interactive,
-                                      decltype(generic_scenery::interactive)>);
-static_assert(is_field_type_of_member<Interactible, interactible_field::interactive,
-                                      decltype(door_scenery::interactive)>);
+template<typename T> consteval auto bit_field_types(T value)
+{
+    auto& [...field] = value;
+    return type_list<decltype(field)...>{};
+}
+
+static_assert(std::is_same_v<decltype(bit_field_types(interactible_flags{})),
+                             type_list<decltype(generic_scenery::active), decltype(generic_scenery::interactive)>>);
+static_assert(std::is_same_v<decltype(bit_field_types(interactible_flags{})),
+                             type_list<decltype(door_scenery::active), decltype(door_scenery::interactive)>>);
 static_assert(is_field_type_of_member<Door, door_field::closing, decltype(door_scenery::closing)>);
 
 static_assert(is_field_type_of_member<Critter, critter_field::speed, decltype(critter::speed)>);
@@ -55,8 +59,8 @@ static_assert(is_field_type_of_member<Scripted, scripted_field::script, decltype
 static_assert(is_field_type_of_member<Light, light_field::max_distance, decltype(light::max_distance)>);
 static_assert(is_field_type_of_member<Light, light_field::radius, decltype(light::radius)>);
 static_assert(is_field_type_of_member<Light, light_field::color, decltype(light::color)>);
-static_assert(is_field_type_of_member<Light, light_field::falloff, decltype(light::falloff)>);
-static_assert(is_field_type_of_member<Light, light_field::enabled, decltype(light::enabled)>);
+static_assert(std::is_same_v<decltype(bit_field_types(light_flags{})),
+                             type_list<decltype(light::falloff), decltype(light::enabled)>>);
 static_assert(is_field_type_of_member<Hole, hole_field::height, decltype(hole::height)>);
 static_assert(is_field_type_of_member<Hole, hole_field::flags, decltype(hole::flags)>);
 
@@ -106,16 +110,14 @@ template<typename F>
 void visit_fields(const generic_scenery& e, const F& f)
 {
     visit_object_fields(e, f);
-    f.template operator()<interactible_field::active>(e.active);
-    f.template operator()<interactible_field::interactive>(e.interactive);
+    f.template operator()<interactible_field::flags>(interactible_flags{e.active, e.interactive});
 }
 
 template<typename F>
 void visit_fields(const door_scenery& e, const F& f)
 {
     visit_object_fields(e, f);
-    f.template operator()<interactible_field::active>(e.active);
-    f.template operator()<interactible_field::interactive>(e.interactive);
+    f.template operator()<interactible_field::flags>(interactible_flags{e.active, e.interactive});
     f.template operator()<door_field::closing>(e.closing);
 }
 
@@ -140,8 +142,7 @@ void visit_fields(const light& e, const F& f)
     f.template operator()<light_field::max_distance>(e.max_distance);
     f.template operator()<light_field::radius>(e.radius);
     f.template operator()<light_field::color>(e.color);
-    f.template operator()<light_field::falloff>(e.falloff);
-    f.template operator()<light_field::enabled>(e.enabled);
+    f.template operator()<light_field::flags>(light_flags{e.falloff, e.enabled});
 }
 
 template<typename F>
@@ -156,7 +157,7 @@ template<typename Table, typename T>
 void insert_copy(Table& table, const T& e)
 {
     const auto row = table.insert_row(e.id);
-    visit_fields(e, [&]<auto Enumerator>(const auto& member) { table[row].template set<Enumerator>(member); });
+    visit_fields(e, [&]<auto Enumerator>(const auto& member) { table[row].template get<Enumerator>() = member; });
 }
 
 template<typename Table, typename T>
@@ -351,7 +352,7 @@ void test_moved_scripts()
     table_of<critter_archetype> table, table2;
     table.insert_row(object_id{20});
     fm_assert(table.get<field>(0).state() == script_lifecycle::no_init);
-    table.set<field>(0, move(script));
+    table.get<field>(0) = move(script);
     check_moved(table.get<field>(0), script);
 
     for (u32 i = 1; i < 40; i++)

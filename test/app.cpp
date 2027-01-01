@@ -113,6 +113,8 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_entity),
     FM_TEST(test_type_list),
     FM_TEST(test_component_table),
+    FM_TEST(test_bit_fields),
+    FM_TEST(test_saved_fields),
     FM_TEST(test_format),
     FM_TEST(test_debug),
     FM_TEST(test_fps),

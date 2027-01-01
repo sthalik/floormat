@@ -1,63 +1,88 @@
 #pragma once
 #include "component-table.hpp"
-#include "component-storage.inl"
 #include "compat/assert.hpp"
+#include "ecs/aligned-array.inl"
 
-namespace floormat {
+namespace floormat::detail::component_table {
 
 template<typename... Components>
-void sorted_component_table<Components...>::make_room_for_row()
+component_table<Components...>::~component_table() noexcept
 {
-    const u32 n = size();
-    fm_assert(n < u32(-1) - 1);
-    // Corrade picks a grown capacity from the array's size in bytes, so each array would get a different one.
-    if (n == std::get<0>(_storages).capacity())
+    clear();
+}
+
+template<typename... Components>
+component_table<Components...>::component_table(component_table&& other) noexcept:
+    _arrays{move(other._arrays)},
+    _size{std::exchange(other._size, 0)},
+    _capacity{std::exchange(other._capacity, 0)}
+{}
+
+template<typename... Components>
+auto component_table<Components...>::operator=(component_table&& other) noexcept -> component_table&
+{
+    clear();
+    _arrays = move(other._arrays);
+    _size = std::exchange(other._size, 0);
+    _capacity = std::exchange(other._capacity, 0);
+    return *this;
+}
+
+template<typename... Components>
+void component_table<Components...>::make_room_for_row()
+{
+    if (_size == _capacity)
     {
-        const u64 capacity = n < 16 ? 16 : n + u64{n / 2};
-        reserve(capacity < u32(-1) ? (u32)capacity : u32(-1));
+        fm_assert(_capacity < 1u << 31);
+        reserve(_capacity < 16 ? 16 : _capacity + _capacity / 2);
     }
 }
 
 template<typename... Components>
-u32 sorted_component_table<Components...>::insert_row(object_id id)
+u32 component_table<Components...>::insert_row(object_id id)
 {
-    const u32 row = size();
     make_room_for_row();
-    std::apply([](auto&... storages) { (storages.append(), ...); }, _storages);
-    std::get<0>(_storages).set(row, id);
-    return row;
+    std::apply([&](auto&... arrays) { (arrays.append(_size), ...); }, _arrays);
+    std::get<0>(_arrays).data()[_size] = id;
+    return _size++;
 }
 
 template<typename... Components>
-void sorted_component_table<Components...>::erase_row(u32 row)
+void component_table<Components...>::erase_row(u32 row)
 {
-    fm_assert(row < size());
-    std::apply([=](auto&... storages) { (storages.remove_unordered(row), ...); }, _storages);
+    fm_assert(row < _size);
+    std::apply([&](auto&... arrays) { (arrays.remove_unordered(_size, row), ...); }, _arrays);
+    _size--;
 }
 
 template<typename... Components>
-u32 sorted_component_table<Components...>::move_row_to(sorted_component_table& dst, u32 row)
+u32 component_table<Components...>::move_row_to(component_table& dst, u32 row)
 {
     fm_assert(&dst != this);
-    fm_assert(row < size());
-    const u32 dst_row = dst.size();
+    fm_assert(row < _size);
     dst.make_room_for_row();
     [&]<usize... Is>(std::index_sequence<Is...>) {
-        (std::get<Is>(_storages).move_value_to(std::get<Is>(dst._storages), row), ...);
-    }(std::make_index_sequence<std::tuple_size_v<storage_tuple>>{});
-    return dst_row;
+        (std::get<Is>(_arrays).move_value_to(std::get<Is>(dst._arrays), dst._size, _size, row), ...);
+    }(std::make_index_sequence<std::tuple_size_v<array_tuple>>{});
+    _size--;
+    return dst._size++;
 }
 
 template<typename... Components>
-void sorted_component_table<Components...>::reserve(u32 capacity)
+void component_table<Components...>::reserve(u32 capacity)
 {
-    std::apply([=](auto&... storages) { (storages.reserve(capacity), ...); }, _storages);
+    if (capacity > _capacity)
+    {
+        std::apply([&](auto&... arrays) { (arrays.reallocate(_size, capacity), ...); }, _arrays);
+        _capacity = capacity;
+    }
 }
 
 template<typename... Components>
-void sorted_component_table<Components...>::clear()
+void component_table<Components...>::clear()
 {
-    std::apply([](auto&... storages) { (storages.clear(), ...); }, _storages);
+    std::apply([&](auto&... arrays) { (arrays.clear(_size), ...); }, _arrays);
+    _size = 0;
 }
 
-} // namespace floormat
+} // namespace floormat::detail::component_table
