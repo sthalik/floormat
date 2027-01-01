@@ -35,7 +35,7 @@ foreach(target ${self}-atomic ${self}-atomic-delays)
         ../compat/valgrind.cpp ../compat/abort-behavior.cpp ../compat/thread-pool.cpp ../compat/arch.cpp
         ../compat/slab-allocator.cpp ../compat/slab-arena.cpp ../compat/guard-page-memory-resource.cpp
         ../compat/virtual-memory.cpp ../compat/spinlock.cpp ../compat/superpage.cpp ../compat/strerror.cpp
-        ../compat/format.cpp ../compat/executor.cpp ../random/random.cpp ../random/os-seed.cpp ../random/chacha.cpp
+        ../compat/format.cpp ../ecs/executor.cpp ../random/random.cpp ../random/os-seed.cpp ../random/chacha.cpp
         ../compat/thread-id.cpp ../compat/timer.cpp
     )
     target_include_directories(${target} SYSTEM PRIVATE

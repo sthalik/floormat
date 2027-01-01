@@ -1,7 +1,7 @@
 #pragma once
-#include "chase-lev-deque.hpp"
-#include "defs.hpp"
-#include "integer-types.hpp"
+#include "compat/chase-lev-deque.hpp"
+#include "compat/defs.hpp"
+#include "compat/integer-types.hpp"
 #include "task.hpp"
 #include <initializer_list>
 #include <type_traits>

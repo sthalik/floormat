@@ -1,7 +1,7 @@
 #include "app.hpp"
 #include "progress-deadline.hpp"
 #include "compat/array-size.hpp"
-#include "compat/executor.hpp"
+#include "ecs/executor.hpp"
 #include "compat/thread-pool.hpp"
 #include "random/random.hpp"
 #include <cr/Array.h>

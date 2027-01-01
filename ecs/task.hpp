@@ -1,7 +1,7 @@
 #pragma once
-#include "defs.hpp"
-#include "inplace-function.hpp"
-#include "integer-types.hpp"
+#include "compat/defs.hpp"
+#include "compat/inplace-function.hpp"
+#include "compat/integer-types.hpp"
 
 namespace floormat {
 

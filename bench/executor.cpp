@@ -1,7 +1,7 @@
 #include "pinned-thread-pool.hpp"
 #include "compat/assert.hpp"
 #include "compat/atomic.hpp"
-#include "compat/executor.hpp"
+#include "ecs/executor.hpp"
 #include <cr/Array.h>
 
 namespace floormat {
