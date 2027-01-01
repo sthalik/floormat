@@ -77,8 +77,8 @@ struct Block final
     char _pad0[12];
 };
 
-// accum holds linear light. 8 bits per channel would leave too few dark levels once gamma is applied.
-constexpr auto accum_format = GL::TextureFormat::RGBA16F;
+// accum holds linear light. sRGB encoding leaves enough dark levels in 8 bits, unlike RGBA8.
+constexpr auto accum_format = GL::TextureFormat::SRGB8Alpha8;
 
 } // namespace
 
@@ -322,6 +322,7 @@ void lightmap_shader::bind(Framebuffer& target, const Matrix3& target_world_to_c
     setUniform(WorldToClipUniform, world_to_clip);
     target.accum_fb.bind();
     target.accum_fb.clearColor(1, Color4{0, 0, 0, 1});
+    GL::Renderer::enable(GL::Renderer::Feature::FramebufferSrgb);
     GL::Renderer::enable(GL::Renderer::Feature::ScissorTest);
     for (auto f : clip_distance_features)
         GL::Renderer::enable(f);
@@ -372,6 +373,7 @@ void lightmap_shader::blur_accum_texture()
 
 void lightmap_shader::finish()
 {
+    GL::Renderer::disable(GL::Renderer::Feature::FramebufferSrgb);
     GL::Renderer::disable(GL::Renderer::Feature::ScissorTest);
     for (auto f : clip_distance_features)
         GL::Renderer::disable(f);

@@ -1916,8 +1916,8 @@ task app::scene_lightmap()
                 const u32 v = Math::max({(u32)(u8)data[i], (u32)(u8)data[i+1],
                                               (u32)(u8)data[i+2]});
                 sum += v;
-                dark += v < 16;
-                sat += v >= 250;
+                dark += v < 70;
+                sat += v >= 253;
             }
             const auto total = (u32)(data.size()/4), medium = total - dark - sat;
             const auto mean = (double)sum/total;
@@ -1926,7 +1926,7 @@ task app::scene_lightmap()
             fm_debug("lightmap: accum %ux%u, mean %.1f, dark %.1f%%, medium %.1f%%, saturated %.1f%%",
                      (unsigned)img.size().x(), (unsigned)img.size().y(),
                      mean, dark_pct, medium_pct, sat_pct);
-            fm_assert(mean > 45 && mean < 85);
+            fm_assert(mean > 80 && mean < 125);
             fm_assert(dark_pct > 30 && dark_pct < 50);
             fm_assert(medium_pct > 45 && medium_pct < 65);
             fm_assert(sat_pct > 1 && sat_pct < 8);
