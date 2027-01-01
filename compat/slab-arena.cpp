@@ -74,14 +74,14 @@ fn_VirtualAlloc2 find_VirtualAlloc2() noexcept
 }
 
 // Microsoft advises against repeated large-page allocations, which can slow the system once memory is fragmented.
-volatile u8 large_pages_enabled = 1;
-volatile u32 large_page_commit_error_code = 0;
+// 0 while large-page commits are enabled, else 1 << 32 | GetLastError() of the commit that disabled them.
+volatile u64 large_page_commit_failure = 0;
 #endif
 
 bool superpages_enabled()
 {
 #ifdef _WIN32
-    return sizeof(void*) == 8 && atomic_load(&large_pages_enabled, memory_order::relaxed) &&
+    return sizeof(void*) == 8 && is_large_page_commit_enabled() &&
            windows_enable_large_pages().page == superpage_bytes && find_VirtualAlloc2();
 #elifdef __linux__
     const superpage_mode mode = linux_superpage_mode();
@@ -99,17 +99,18 @@ void commit_superpage(arena& a, u32 i, [[maybe_unused]] bool is_large_page_reque
 #ifdef _WIN32
     constexpr ULONG flags = MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER;
     SetLastError(ERROR_SUCCESS);
-    const bool is_large_page_commit_tried =
-        is_large_page_requested && atomic_load(&large_pages_enabled, memory_order::relaxed);
+    const bool is_large_page_commit_tried = is_large_page_requested && is_large_page_commit_enabled();
     if (!is_large_page_commit_tried ||
         !find_VirtualAlloc2()(nullptr, p, superpage_bytes, flags | MEM_LARGE_PAGES, PAGE_READWRITE, nullptr, 0))
     {
+        const auto err = (u32)GetLastError();
+        u64 failure = 0;
         // A call that skipped the large page commit would undo a concurrent reenable_large_pages().
-        if (is_large_page_commit_tried && atomic_exchange(&large_pages_enabled, u8{0}, memory_order::relaxed))
+        if (is_large_page_commit_tried &&
+            atomic_compare_exchange(&large_page_commit_failure, failure, u64{1} << 32 | err,
+                                    memory_order::relaxed))
         {
             char buf[128], message[320];
-            const auto err = (u32)GetLastError();
-            atomic_store(&large_page_commit_error_code, err, memory_order::relaxed);
             snformat(message, "warning: slab::memory_resource: MEM_LARGE_PAGES commit failed, "
                               "using small pages from now on: {} (GetLastError 0x{:08x})",
                      get_win32_error_string(buf, err), err);
@@ -2197,18 +2198,17 @@ template void decommit_free_extents_if_due<thread_model::multi_threaded>(arena&)
 #ifdef _WIN32
 void reenable_large_pages()
 {
-    atomic_store(&large_page_commit_error_code, u32{0}, memory_order::relaxed);
-    atomic_store(&large_pages_enabled, u8{1}, memory_order::relaxed);
+    atomic_store(&large_page_commit_failure, u64{0}, memory_order::relaxed);
 }
 
 bool is_large_page_commit_enabled()
 {
-    return atomic_load(&large_pages_enabled, memory_order::relaxed);
+    return !atomic_load(&large_page_commit_failure, memory_order::relaxed);
 }
 
 u32 large_page_commit_error()
 {
-    return atomic_load(&large_page_commit_error_code, memory_order::relaxed);
+    return (u32)atomic_load(&large_page_commit_failure, memory_order::relaxed);
 }
 #endif
 

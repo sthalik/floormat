@@ -493,6 +493,7 @@ MEMORY_BASIC_INFORMATION memory_basic_information(const void* p)
         a.deallocate(p);
     }
     slab::detail::reenable_large_pages();
+    fm_assert(slab::detail::is_large_page_commit_enabled() && !slab::detail::large_page_commit_error());
     {
         R r;
         const slab::allocator<test_object<bytes>, R> a{&r};
