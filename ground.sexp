@@ -1,0 +1,5 @@
+((:name "floor-tiles" :size (44 4))
+ (:name "tiles" :size (8 5))
+ (:name "texel" :size (2 2) :pass-mode blocked)
+ (:name "metal1" :size (2 2))
+ (:name "concrete6" :size (4 4)))
