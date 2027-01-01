@@ -253,7 +253,7 @@ void SpriteBatch::Impl::reserve_vertex_dest(u32 size)
             const auto capacity = (u32)((float)size * 1.5f);
             const auto bytes = (GLsizeiptr)(capacity * sizeof(Quads::vertexes));
             auto buf = GL::Buffer{};
-            buf.setStorage((usize)bytes, SF::MapWrite|SF::MapPersistent|SF::MapCoherent|SF::ClientStorage);
+            buf.setStorage((usize)bytes, SF::MapWrite|SF::MapPersistent|SF::MapCoherent);
             auto* const V = reinterpret_cast<Quads::vertexes*>(
                 buf.map(0, bytes, MF::Write|MF::Persistent|MF::Coherent).data());
             fm_assert(V);
