@@ -11,6 +11,7 @@
 #include "point.hpp"
 #include "script-enums.hpp"
 #include "search-pred.hpp"
+#include <cr/Optional.h>
 
 namespace floormat {
 
@@ -30,6 +31,8 @@ struct object_proto
     object_type type : 3              = object_type::none;
     rotation r = rotation::N;
     pass_mode pass = pass_mode::see_through; // todo move to struct scenery, add inherit bit
+    /// When empty, the object takes atlas->info().light_coefficient.
+    Optional<float> light_coefficient;
 
     object_proto() noexcept;
     virtual ~object_proto() noexcept;
@@ -63,7 +66,7 @@ public:
     const rotation r = rotation::N; // todo remove bitfield?
     const pass_mode pass = pass_mode::see_through;
     bool ephemeral : 1 = false;
-    //char _pad[4]; // got 4 bytes left
+    const float light_coefficient;
 
     virtual ~object() noexcept override;
 
@@ -89,6 +92,7 @@ public:
     bool can_move_to(Vector2i delta, global_coords coord, Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size,
                      const Search::pred& p);
     void set_bbox(Vector2b offset, Vector2b bbox_offset, Vector2ub bbox_size, pass_mode pass);
+    void set_light_coefficient(float value);
 
     object_type type_of() const noexcept;
 

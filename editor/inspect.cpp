@@ -113,16 +113,34 @@ bool do_inspect_field(void* datum, const erased_accessor& accessor, field_repr r
     }
     else if constexpr (!Math::IsVector<T>())
     {
-        auto [min, max] = accessor.get_range(datum).convert<T>();
+        const auto range = accessor.get_range(datum);
+        auto [min, max] = range.template convert<T>();
         constexpr auto igdt = IGDT<T>;
         constexpr T step(!std::is_floating_point_v<T> ? T(1) : T(1.f)),
                     step2(!std::is_floating_point_v<T> ? T(10) : T(.25f));
+        const auto slider_flags = range.is_slider_logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None;
         switch (repr)
         {
         default: fm_warn_once("invalid repr enum value '%zu'", (usize)repr); break;
         case field_repr::input:  ret = ImGui::InputScalar(label, igdt, &value, &step, &step2); break;
-        case field_repr::slider: ret = ImGui::SliderScalar(label, igdt, &value, &min, &max); break;
+        case field_repr::slider: ret = ImGui::SliderScalar(label, igdt, &value, &min, &max, nullptr, slider_flags); break;
         case field_repr::drag:   ret = ImGui::DragScalar(label, igdt, &value, 1, &min, &max); break;
+        case field_repr::input_with_slider: {
+            // ImGui draws no text past the ##, and rounds the value to the precision after it.
+            constexpr auto* format = std::is_floating_point_v<T> ? "##%.3f" : "##";
+            const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+            const float width = ImGui::CalcItemWidth() - spacing, input_width = Math::floor(width * 2/3);
+            auto _ = push_id(label);
+            ImGui::BeginGroup();
+            ImGui::SetNextItemWidth(input_width);
+            ret = ImGui::InputScalar("##input", igdt, &value, &step, &step2);
+            ImGui::SameLine(0, spacing);
+            ImGui::SetNextItemWidth(width - input_width);
+            ret |= ImGui::SliderScalar("##slider", igdt, &value, &min, &max, format,
+                                       slider_flags | ImGuiSliderFlags_NoInput);
+            ImGui::EndGroup();
+            break;
+        }
         case field_repr::cbx: {
             if constexpr(std::is_integral_v<T>)
             {
@@ -230,7 +248,8 @@ bool do_inspect_field(void* datum, const erased_accessor& accessor, field_repr r
     MAKE_SPEC_REPRS(Math::Vector3<type>)                                                                                        \
     MAKE_SPEC_REPRS(Math::Vector4<type>)                                                                                        \
     MAKE_SPEC_REPRS(type)                                                                                                       \
-    MAKE_SPEC2(type, field_repr::cbx)
+    MAKE_SPEC2(type, field_repr::cbx)                                                                                           \
+    MAKE_SPEC2(type, field_repr::input_with_slider)
 
 MAKE_SPEC_REPRS2(u8)
 MAKE_SPEC_REPRS2(i8)

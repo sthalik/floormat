@@ -239,7 +239,8 @@ void check_chunk_header_rejected(StringView path, ArrayView<const char> save,
 }
 
 template<typename T>
-void check_nan_rejected(StringView path, ArrayView<const char> save, object_id id, float T::* field, float value)
+void check_nan_rejected(StringView path, ArrayView<const char> save, object_id id, const float T::* field,
+                        float value)
 {
     // A valid edit must load, so the NaN load can only fail on the value.
     const auto other = value * 2;
@@ -495,6 +496,7 @@ void test_save_nan()
     cp.name = "test"_s;
     cp.speed = 1.7182817f;
     cp.anim_speed = 3.1415927f;
+    cp.light_coefficient = 1.4142135f;
     const auto cid = w.make_id();
     w.make_object<critter>(cid, {ch, {2, 3}}, cp);
     light_proto lp;
@@ -508,8 +510,55 @@ void test_save_nan()
 
     check_nan_rejected(patched, *save, cid, &critter::speed, cp.speed);
     check_nan_rejected(patched, *save, cid, &critter::anim_speed, cp.anim_speed);
+    check_nan_rejected(patched, *save, cid, &critter::light_coefficient, *cp.light_coefficient);
     check_nan_rejected(patched, *save, lid, &light::max_distance, lp.max_distance);
     check_nan_rejected(patched, *save, lid, &light::radius, lp.radius);
+}
+
+void test_save_light_coefficient()
+{
+    const auto tmp = "test/test-save-light-coefficient.dat"_s;
+    const auto patched = "test/test-save-light-coefficient-patched.dat"_s;
+    constexpr auto ch = chunk_coords_{3, -7, 0};
+    constexpr float critter_value = 7.3890561f;
+
+    auto w = world();
+    auto table = scenery_proto(loader.scenery("table1")), door = scenery_proto(loader.scenery("door1"));
+    table.light_coefficient = 0.f;
+    door.light_coefficient = max_light_coefficient;
+    critter_proto cp;
+    cp.name = "test"_s;
+    cp.light_coefficient = critter_value;
+    const auto table_id = w.make_id(), door_id = w.make_id(), critter_id = w.make_id();
+    w.make_scenery(table_id, {ch, {2, 5}}, move(table));
+    w.make_scenery(door_id, {ch, {7, 11}}, move(door));
+    w.make_object<critter>(critter_id, {ch, {13, 3}}, cp);
+
+    auto w2 = reload_from_save(tmp, w);
+    fm_assert_equal(0.f, w2.find_object(table_id)->light_coefficient);
+    fm_assert_equal(max_light_coefficient, w2.find_object(door_id)->light_coefficient);
+    fm_assert_equal(critter_value, w2.find_object(critter_id)->light_coefficient);
+
+    const auto save = Path::read(tmp);
+    fm_assert(save);
+    for (float out_of_range : { -.125f, max_light_coefficient + .125f })
+    {
+        write_patched(patched, *save, critter_value, std::bit_cast<u32>(out_of_range));
+        bool caught = false;
+        try { (void)world::deserialize(patched, loader_policy::error); }
+        catch (const floormat::exception&) { caught = true; }
+        fm_assert(caught);
+    }
+
+    auto old = world::deserialize("test/save/proto-31-door-mid-swing.dat"_s, loader_policy::error);
+    u32 count = 0;
+    for (auto& c : old.chunks())
+        for (const auto& e : c.objects())
+        {
+            fm_assert_equal(e->atlas->info().light_coefficient, e->light_coefficient);
+            count++;
+        }
+    fm_assert(count > 0);
 }
 
 // Each critter is named after the offset_frac and delta it was saved with. Returns how many ns its
@@ -1176,6 +1225,7 @@ void Test::test_saves()
     test_save_2();
     test_save_objs();
     test_save_nan();
+    test_save_light_coefficient();
     test_save_offset_frac();
     test_save_missing_atlas();
     test_save_missing_tile_atlas();

@@ -74,6 +74,7 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList
         const auto depth = Depth::value_at(center, depth_offset);
         auto v = Quads::make_vertexes(quad, uv3, depth);
         Quads::set_lightmap_sample_point(v, lightmap_sample_point);
+        Quads::set_ambient_and_light_coefficient(v, atlas->info().ambient, e.light_coefficient);
         sb.emit(v, depth);
     }
     else
@@ -141,6 +142,7 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList
                     vert(xa, 0.f, da), vert(xa, ta, da),
                 }};
                 Quads::set_lightmap_sample_point(v, lightmap_sample_point);
+                Quads::set_ambient_and_light_coefficient(v, atlas->info().ambient, e.light_coefficient);
                 static_mesh.add(v, front_depth);
             }
             if (ta < 1.f || tb < 1.f)
@@ -151,6 +153,7 @@ void chunk::add_scenery_mesh(const object& e, SpriteBatch& sb, ScratchSpriteList
                     vert(xa, ta, da), vert(xa, 1.f, da),
                 }};
                 Quads::set_lightmap_sample_point(v, lightmap_sample_point);
+                Quads::set_ambient_and_light_coefficient(v, atlas->info().ambient, e.light_coefficient);
                 static_mesh.add(v, back_depth);
             }
         }

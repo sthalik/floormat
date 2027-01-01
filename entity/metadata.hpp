@@ -28,12 +28,15 @@ template<typename Obj>
 struct Entity final {
     static_assert(std::is_same_v<Obj, std::decay_t<Obj>>);
 
-    template<typename Type>
+    // Repr is Type, or one of the editor's field_repr_ types to pick the inspector's widget.
+    template<typename Type, typename Repr = Type>
     struct type final
     {
         template<FieldReader<Obj, Type> R, FieldWriter<Obj, Type> W, typename... Ts>
         struct field final : entity_field<Obj, Type, R, W, Ts...>
         {
+            using ReprType = Repr;
+
             constexpr field(StringView field_name, R r, W w, Ts&&... ts) noexcept :
                 entity_field<Obj, Type, R, W, Ts...>{field_name, r, w, forward<Ts>(ts)...}
             {}
