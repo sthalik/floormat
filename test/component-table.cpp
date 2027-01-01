@@ -15,17 +15,10 @@
 
 namespace floormat::component_table_test {
 
-// Stats, Label and Owner list the array index of each field. With an empty list each field has its own array.
-template<u8... ArrayIndices> struct Stats;
-template<u8... ArrayIndices> struct Label;
-template<u8... ArrayIndices> struct Owner;
-struct Marked;
-struct Velocity;
-
-enum class stats_field : u8 { level, hit_points, experience, alive, COUNT };
-enum class label_field : u8 { text, tracked, COUNT };
-enum class owner_field : u8 { name, number, locked, COUNT };
-enum class velocity_field : u8 { dx, dy, COUNT };
+enum class stats_field : u8 { level, hit_points, experience, alive };
+enum class label_field : u8 { text, tracked };
+enum class owner_field : u8 { name, number, locked };
+enum class velocity_field : u8 { dx, dy };
 
 struct counted
 {
@@ -62,49 +55,23 @@ struct owned_number
     }
 };
 
-struct stats_fields
-{
-    static consteval auto fields()
-    {
-        using enum stats_field;
-        return field_list<COUNT,
-            component_field<level, u8>,
-            component_field<hit_points, u32>,
-            component_field<experience, u64>,
-            component_field<alive, bool>>{};
-    }
-};
+using level_field = field<stats_field::level, u8>;
+using hit_points_field = field<stats_field::hit_points, u32>;
+using experience_field = field<stats_field::experience, u64>;
+using alive_field = field<stats_field::alive, bool>;
+using text_field = field<label_field::text, String>;
+using tracked_field = field<label_field::tracked, counted>;
+using name_field = field<owner_field::name, String>;
+using number_field = field<owner_field::number, owned_number>;
+using locked_field = field<owner_field::locked, bool>;
 
-struct label_fields
-{
-    static consteval auto fields()
-    {
-        using enum label_field;
-        return field_list<COUNT,
-            component_field<text, String>,
-            component_field<tracked, counted>>{};
-    }
-};
-
-struct owner_fields
-{
-    static consteval auto fields()
-    {
-        using enum owner_field;
-        return field_list<COUNT,
-            component_field<name, String>,
-            component_field<number, owned_number>,
-            component_field<locked, bool>>{};
-    }
-};
-
-template<u8... ArrayIndices>
-struct array_indices
-{
-    static constexpr u8 array_index_per_field[] = { ArrayIndices... };
-};
-
-template<> struct array_indices<> {};
+// Each namespace has Stats, Label and Owner with the same fields, put into different arrays.
+namespace separate { struct Stats; struct Label; struct Owner; }
+namespace reordered { struct Stats; struct Label; struct Owner; }
+namespace interleaved { struct Stats; struct Label; struct Owner; }
+namespace mixed { struct Stats; struct Label; struct Owner; }
+struct Marked;
+struct Velocity;
 
 } // namespace floormat::component_table_test
 
@@ -112,23 +79,119 @@ namespace floormat {
 
 template<> constexpr inline bool is_bitwise_movable<component_table_test::owned_number> = true;
 
-template<u8... ArrayIndices>
-struct component_fields<component_table_test::Stats<ArrayIndices...>> :
-    component_table_test::stats_fields, component_table_test::array_indices<ArrayIndices...> {};
+template<> struct component_fields<component_table_test::separate::Stats>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<level_field, hit_points_field, experience_field, alive_field>{};
+    }
+};
 
-template<u8... ArrayIndices>
-struct component_fields<component_table_test::Label<ArrayIndices...>> :
-    component_table_test::label_fields, component_table_test::array_indices<ArrayIndices...> {};
+template<> struct component_fields<component_table_test::separate::Label>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<text_field, tracked_field>{};
+    }
+};
 
-template<u8... ArrayIndices>
-struct component_fields<component_table_test::Owner<ArrayIndices...>> :
-    component_table_test::owner_fields, component_table_test::array_indices<ArrayIndices...> {};
+template<> struct component_fields<component_table_test::separate::Owner>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<name_field, number_field, locked_field>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::reordered::Stats>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<experience_field, alive_field, hit_points_field, level_field>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::reordered::Label>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<tracked_field, text_field>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::reordered::Owner>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<locked_field, number_field, name_field>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::interleaved::Stats>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<interleaved_fields<level_field, hit_points_field, experience_field, alive_field>>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::interleaved::Label>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<interleaved_fields<tracked_field, text_field>>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::interleaved::Owner>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<interleaved_fields<number_field, name_field, locked_field>>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::mixed::Stats>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<experience_field, interleaved_fields<alive_field, hit_points_field, level_field>>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::mixed::Label>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<tracked_field, text_field>{};
+    }
+};
+
+template<> struct component_fields<component_table_test::mixed::Owner>
+{
+    static consteval auto fields()
+    {
+        using namespace component_table_test;
+        return field_list<interleaved_fields<name_field, number_field>, locked_field>{};
+    }
+};
 
 template<> struct component_fields<component_table_test::Marked>
 {
     static consteval auto fields()
     {
-        return no_fields{};
+        return field_list<>{};
     }
 };
 
@@ -137,9 +200,9 @@ template<> struct component_fields<component_table_test::Velocity>
     static consteval auto fields()
     {
         using enum component_table_test::velocity_field;
-        return field_list<COUNT,
-            component_field<dx, i16>,
-            component_field<dy, float>>{};
+        return field_list<
+            field<dx, i16>,
+            field<dy, float>>{};
     }
 };
 
@@ -147,64 +210,53 @@ template<> struct component_fields<component_table_test::Velocity>
 
 namespace floormat::component_table_test {
 
-using default_table = component_table<Stats<>, Label<>, Owner<>, Marked>;
-using one_array_table = component_table<Stats<0, 0, 0, 0>, Label<0, 0>, Owner<0, 0, 0>, Marked>;
-using two_arrays_table = component_table<Marked, Stats<0, 0, 1, 0>, Label<1, 0>, Owner<0, 0, 1>>;
-using split_table = component_table<Owner<0, 1, 2>, Marked, Label<0, 1>, Stats<3, 1, 0, 2>>;
+using separate_table = component_table<separate::Stats, separate::Label, separate::Owner, Marked>;
+using reordered_table = component_table<Marked, reordered::Owner, reordered::Stats, reordered::Label>;
+using interleaved_table = component_table<interleaved::Label, Marked, interleaved::Owner, interleaved::Stats>;
+using mixed_table = component_table<mixed::Owner, mixed::Label, Marked, mixed::Stats>;
 
-using level_field = component_field<stats_field::level, u8>;
-using hit_points_field = component_field<stats_field::hit_points, u32>;
-using experience_field = component_field<stats_field::experience, u64>;
-using alive_field = component_field<stats_field::alive, bool>;
+static_assert(std::is_same_v<component_table<Marked, Velocity>, component_table<Velocity, Marked>>);
+static_assert(std::is_same_v<mixed_table, component_table<mixed::Stats, Marked, mixed::Label, mixed::Owner>>);
+static_assert(!std::is_same_v<mixed_table, component_table<mixed::Stats, Marked, mixed::Label>>);
+static_assert(!std::is_same_v<separate_table, reordered_table>);
 
-static_assert(is_field_list_in_enumerator_order<stats_field::COUNT, level_field, hit_points_field, experience_field,
-                                                alive_field>);
-static_assert(is_field_list_in_enumerator_order<label_field::COUNT, component_field<label_field::text, String>,
-                                                component_field<label_field::tracked, counted>>);
-static_assert(!is_field_list_in_enumerator_order<stats_field::COUNT, level_field, hit_points_field, experience_field>);
-static_assert(!is_field_list_in_enumerator_order<stats_field::COUNT, level_field, experience_field, hit_points_field,
-                                                 alive_field>);
-static_assert(!is_field_list_in_enumerator_order<stats_field::COUNT, level_field,
-                                                 component_field<label_field::tracked, u32>, experience_field,
-                                                 alive_field>);
-static_assert(!is_field_list_in_enumerator_order<stats_field::COUNT, level_field, hit_points_field, experience_field,
-                                                 alive_field, component_field<stats_field::COUNT, u8>>);
+static_assert(has_distinct_fields<>);
+static_assert(has_distinct_fields<level_field>);
+static_assert(has_distinct_fields<alive_field, interleaved_fields<level_field, hit_points_field>, text_field>);
+static_assert(!has_distinct_fields<level_field, alive_field, level_field>);
+static_assert(!has_distinct_fields<level_field, field<stats_field::level, u32>>);
+static_assert(!has_distinct_fields<level_field, interleaved_fields<alive_field, level_field>>);
+static_assert(!has_distinct_fields<interleaved_fields<alive_field, level_field, alive_field>>);
 
-template<typename Component>
-concept has_field_enum = requires { typename field_enum_of<Component>; };
+static_assert(has_one_field_enum<>);
+static_assert(has_one_field_enum<alive_field, interleaved_fields<level_field, hit_points_field>>);
+static_assert(!has_one_field_enum<level_field, tracked_field>);
+static_assert(!has_one_field_enum<level_field, interleaved_fields<alive_field, tracked_field>>);
 
-static_assert(std::is_same_v<field_enum_of<Stats<>>, stats_field>);
-static_assert(std::is_same_v<field_enum_of<Velocity>, velocity_field>);
-static_assert(!has_field_enum<Marked>);
-static_assert(field_count<Stats<>> == 4);
-static_assert(field_count<Label<>> == 2);
-static_assert(field_count<Velocity> == 2);
-static_assert(field_count<Marked> == 0);
-
-static_assert(std::is_same_v<field_type<stats_field::level, Stats<>, Label<>, Velocity>, u8>);
-static_assert(std::is_same_v<field_type<stats_field::hit_points, Stats<>, Label<>, Velocity>, u32>);
-static_assert(std::is_same_v<field_type<stats_field::experience, Stats<>, Label<>, Velocity>, u64>);
-static_assert(std::is_same_v<field_type<label_field::text, Stats<>, Label<>, Velocity>, String>);
-static_assert(std::is_same_v<field_type<label_field::tracked, Stats<>, Label<>, Velocity>, counted>);
-static_assert(std::is_same_v<field_type<velocity_field::dx, Stats<>, Label<>, Velocity>, i16>);
-static_assert(std::is_same_v<field_type<velocity_field::dy, Stats<>, Label<>, Velocity>, float>);
+static_assert(std::is_same_v<field_type<stats_field::level, separate::Stats, Marked, Velocity>, u8>);
+static_assert(std::is_same_v<field_type<stats_field::hit_points, Velocity, mixed::Stats>, u32>);
+static_assert(std::is_same_v<field_type<stats_field::experience, mixed::Stats, mixed::Label>, u64>);
+static_assert(std::is_same_v<field_type<label_field::text, interleaved::Stats, interleaved::Label>, String>);
+static_assert(std::is_same_v<field_type<label_field::tracked, reordered::Label, Velocity>, counted>);
+static_assert(std::is_same_v<field_type<velocity_field::dx, separate::Stats, Marked, Velocity>, i16>);
+static_assert(std::is_same_v<field_type<velocity_field::dy, Velocity>, float>);
 
 template<typename Table, auto Enumerator>
 using field_array_type = decltype(std::declval<Table&>().template field_array<Enumerator>());
 
-static_assert(std::is_same_v<field_array_type<default_table, label_field::text>, ArrayView<String>>);
-static_assert(std::is_same_v<field_array_type<const default_table, label_field::text>, ArrayView<const String>>);
-static_assert(std::is_same_v<field_array_type<default_table, stats_field::alive>, MutableBitArrayView>);
-static_assert(std::is_same_v<field_array_type<const default_table, stats_field::alive>, BitArrayView>);
-static_assert(std::is_same_v<field_array_type<one_array_table, stats_field::level>, StridedArrayView1D<u8>>);
-static_assert(std::is_same_v<field_array_type<const one_array_table, stats_field::level>,
+static_assert(std::is_same_v<field_array_type<separate_table, label_field::text>, ArrayView<String>>);
+static_assert(std::is_same_v<field_array_type<const separate_table, label_field::text>, ArrayView<const String>>);
+static_assert(std::is_same_v<field_array_type<separate_table, stats_field::alive>, MutableBitArrayView>);
+static_assert(std::is_same_v<field_array_type<const separate_table, stats_field::alive>, BitArrayView>);
+static_assert(std::is_same_v<field_array_type<interleaved_table, stats_field::level>, StridedArrayView1D<u8>>);
+static_assert(std::is_same_v<field_array_type<const interleaved_table, stats_field::level>,
                              StridedArrayView1D<const u8>>);
-static_assert(std::is_same_v<field_array_type<one_array_table, stats_field::alive>, StridedArrayView1D<bool>>);
-static_assert(std::is_same_v<field_array_type<two_arrays_table, stats_field::hit_points>, StridedArrayView1D<u32>>);
-static_assert(std::is_same_v<field_array_type<two_arrays_table, stats_field::experience>, ArrayView<u64>>);
-static_assert(std::is_same_v<field_array_type<two_arrays_table, owner_field::locked>, MutableBitArrayView>);
-static_assert(std::is_same_v<field_array_type<split_table, stats_field::level>, ArrayView<u8>>);
-static_assert(std::is_same_v<field_array_type<split_table, stats_field::alive>, MutableBitArrayView>);
+static_assert(std::is_same_v<field_array_type<interleaved_table, stats_field::alive>, StridedArrayView1D<bool>>);
+static_assert(std::is_same_v<field_array_type<mixed_table, stats_field::hit_points>, StridedArrayView1D<u32>>);
+static_assert(std::is_same_v<field_array_type<mixed_table, stats_field::experience>, ArrayView<u64>>);
+static_assert(std::is_same_v<field_array_type<mixed_table, owner_field::locked>, MutableBitArrayView>);
+static_assert(std::is_same_v<field_array_type<reordered_table, stats_field::level>, ArrayView<u8>>);
+static_assert(std::is_same_v<field_array_type<reordered_table, stats_field::alive>, MutableBitArrayView>);
 
 template<typename Table, typename Tracked, typename HitPoints>
 constexpr inline bool has_returned_types =
@@ -226,10 +278,10 @@ constexpr inline bool is_table_interface_correct =
     !std::is_copy_constructible_v<Table> && !std::is_copy_assignable_v<Table> &&
     std::is_nothrow_move_constructible_v<Table> && std::is_nothrow_move_assignable_v<Table>;
 
-static_assert(is_table_interface_correct<default_table>);
-static_assert(is_table_interface_correct<one_array_table>);
-static_assert(is_table_interface_correct<two_arrays_table>);
-static_assert(is_table_interface_correct<split_table>);
+static_assert(is_table_interface_correct<separate_table>);
+static_assert(is_table_interface_correct<interleaved_table>);
+static_assert(is_table_interface_correct<mixed_table>);
+static_assert(is_table_interface_correct<reordered_table>);
 
 static_assert(is_bitwise_movable<u32> && is_bitwise_movable<String> && !is_bitwise_movable<counted>);
 
@@ -550,6 +602,23 @@ void test_random_operations()
     tables[1].check();
 }
 
+void test_order_of_interleaved_fields()
+{
+    mixed_table table;
+    table.insert_row(1);
+    table.insert_row(2);
+    const auto address = [](const auto& value) { return reinterpret_cast<const char*>(&value); };
+    const auto alive = table.field_array<stats_field::alive>();
+    const auto hit_points = table.field_array<stats_field::hit_points>();
+    const auto level = table.field_array<stats_field::level>();
+    for (u32 row = 0; row < 2; row++)
+    {
+        fm_assert(address(alive[row]) < address(hit_points[row]));
+        fm_assert(address(hit_points[row]) < address(level[row]));
+    }
+    fm_assert(address(level[0]) < address(alive[1]));
+}
+
 template<typename Table>
 void test_table()
 {
@@ -569,10 +638,11 @@ namespace floormat {
 void Test::test_component_table()
 {
     using namespace floormat::component_table_test;
-    test_table<default_table>();
-    test_table<one_array_table>();
-    test_table<two_arrays_table>();
-    test_table<split_table>();
+    test_order_of_interleaved_fields();
+    test_table<separate_table>();
+    test_table<reordered_table>();
+    test_table<interleaved_table>();
+    test_table<mixed_table>();
 }
 
 } // namespace floormat

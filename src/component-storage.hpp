@@ -76,7 +76,7 @@ public:
     void clear();
 };
 
-// What component_table keeps a field of type T in, when the field shares its array with no other field.
+// What component_table keeps a field of type T in, unless the field is interleaved with others.
 template<typename T> struct storage_type { using type = array_storage<T>; };
 template<> struct storage_type<bool> { using type = bit_storage; };
 

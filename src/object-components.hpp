@@ -23,30 +23,30 @@ struct Scripted;
 struct Light;
 struct Hole;
 
-enum class position_field : u8 { coord, offset, z_offset, COUNT };
-enum class collider_field : u8 { bbox_offset, bbox_size, pass, COUNT };
-enum class renderable_field : u8 { atlas, r, frame, delta, COUNT };
-enum class persistence_field : u8 { ephemeral, COUNT };
-enum class interactible_field : u8 { active, interactive, COUNT };
-enum class door_field : u8 { closing, COUNT };
+enum class position_field : u8 { coord, offset, z_offset };
+enum class collider_field : u8 { bbox_offset, bbox_size, pass };
+enum class renderable_field : u8 { atlas, r, frame, delta };
+enum class persistence_field : u8 { ephemeral };
+enum class interactible_field : u8 { active, interactive };
+enum class door_field : u8 { closing };
 enum class critter_field : u8
 {
-    speed, moves, last_walk, playable, anim_speed, anim_progress, last_frame_no, COUNT,
+    speed, moves, last_walk, playable, anim_speed, anim_progress, last_frame_no,
 };
-enum class named_field : u8 { name, COUNT };
-enum class scripted_field : u8 { script, COUNT };
-enum class light_field : u8 { max_distance, radius, color, falloff, enabled, COUNT };
-enum class hole_field : u8 { height, flags, COUNT };
+enum class named_field : u8 { name };
+enum class scripted_field : u8 { script };
+enum class light_field : u8 { max_distance, radius, color, falloff, enabled };
+enum class hole_field : u8 { height, flags };
 
 template<> struct component_fields<Position>
 {
     static consteval auto fields()
     {
         using enum position_field;
-        return field_list<COUNT,
-            component_field<coord, global_coords>,
-            component_field<offset, Vector2b>,
-            component_field<z_offset, u8>>{};
+        return field_list<
+            field<coord, global_coords>,
+            field<offset, Vector2b>,
+            field<z_offset, u8>>{};
     }
 };
 
@@ -55,10 +55,10 @@ template<> struct component_fields<Collider>
     static consteval auto fields()
     {
         using enum collider_field;
-        return field_list<COUNT,
-            component_field<bbox_offset, Vector2b>,
-            component_field<bbox_size, Vector2ub>,
-            component_field<pass, pass_mode>>{};
+        return field_list<
+            field<bbox_offset, Vector2b>,
+            field<bbox_size, Vector2ub>,
+            field<pass, pass_mode>>{};
     }
 };
 
@@ -67,11 +67,11 @@ template<> struct component_fields<Renderable>
     static consteval auto fields()
     {
         using enum renderable_field;
-        return field_list<COUNT,
-            component_field<atlas, bptr<anim_atlas>>,
-            component_field<r, rotation>,
-            component_field<frame, u16>,
-            component_field<delta, u32>>{};
+        return field_list<
+            field<atlas, bptr<anim_atlas>>,
+            field<r, rotation>,
+            field<frame, u16>,
+            field<delta, u32>>{};
     }
 };
 
@@ -80,8 +80,8 @@ template<> struct component_fields<Persistence>
     static consteval auto fields()
     {
         using enum persistence_field;
-        return field_list<COUNT,
-            component_field<ephemeral, bool>>{};
+        return field_list<
+            field<ephemeral, bool>>{};
     }
 };
 
@@ -89,7 +89,7 @@ template<> struct component_fields<Scenery>
 {
     static consteval auto fields()
     {
-        return no_fields{};
+        return field_list<>{};
     }
 };
 
@@ -98,9 +98,9 @@ template<> struct component_fields<Interactible>
     static consteval auto fields()
     {
         using enum interactible_field;
-        return field_list<COUNT,
-            component_field<active, bool>,
-            component_field<interactive, bool>>{};
+        return field_list<
+            field<active, bool>,
+            field<interactive, bool>>{};
     }
 };
 
@@ -109,8 +109,8 @@ template<> struct component_fields<Door>
     static consteval auto fields()
     {
         using enum door_field;
-        return field_list<COUNT,
-            component_field<closing, bool>>{};
+        return field_list<
+            field<closing, bool>>{};
     }
 };
 
@@ -119,14 +119,14 @@ template<> struct component_fields<Critter>
     static consteval auto fields()
     {
         using enum critter_field;
-        return field_list<COUNT,
-            component_field<speed, float>,
-            component_field<moves, critter::move_s>,
-            component_field<last_walk, critter::walk_result>,
-            component_field<playable, bool>,
-            component_field<anim_speed, float>,
-            component_field<anim_progress, u32>,
-            component_field<last_frame_no, u64>>{};
+        return field_list<
+            field<speed, float>,
+            field<moves, critter::move_s>,
+            field<last_walk, critter::walk_result>,
+            field<playable, bool>,
+            field<anim_speed, float>,
+            field<anim_progress, u32>,
+            field<last_frame_no, u64>>{};
     }
 };
 
@@ -135,8 +135,8 @@ template<> struct component_fields<Named>
     static consteval auto fields()
     {
         using enum named_field;
-        return field_list<COUNT,
-            component_field<name, String>>{};
+        return field_list<
+            field<name, String>>{};
     }
 };
 
@@ -145,8 +145,8 @@ template<> struct component_fields<Scripted>
     static consteval auto fields()
     {
         using enum scripted_field;
-        return field_list<COUNT,
-            component_field<script, Script<critter_script, critter>>>{};
+        return field_list<
+            field<script, Script<critter_script, critter>>>{};
     }
 };
 
@@ -155,12 +155,12 @@ template<> struct component_fields<Light>
     static consteval auto fields()
     {
         using enum light_field;
-        return field_list<COUNT,
-            component_field<max_distance, float>,
-            component_field<radius, float>,
-            component_field<color, Vector4ub>,
-            component_field<falloff, light_falloff>,
-            component_field<enabled, bool>>{};
+        return field_list<
+            field<max_distance, float>,
+            field<radius, float>,
+            field<color, Vector4ub>,
+            field<falloff, light_falloff>,
+            field<enabled, bool>>{};
     }
 };
 
@@ -169,9 +169,9 @@ template<> struct component_fields<Hole>
     static consteval auto fields()
     {
         using enum hole_field;
-        return field_list<COUNT,
-            component_field<height, u8>,
-            component_field<flags, hole_proto::Flags>>{};
+        return field_list<
+            field<height, u8>,
+            field<flags, hole_proto::Flags>>{};
     }
 };
 

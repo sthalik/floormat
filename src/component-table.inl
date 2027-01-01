@@ -6,7 +6,7 @@
 namespace floormat {
 
 template<typename... Components>
-void component_table<Components...>::make_room_for_row()
+void sorted_component_table<Components...>::make_room_for_row()
 {
     const u32 n = size();
     fm_assert(n < u32(-1) - 1);
@@ -19,7 +19,7 @@ void component_table<Components...>::make_room_for_row()
 }
 
 template<typename... Components>
-u32 component_table<Components...>::insert_row(object_id id)
+u32 sorted_component_table<Components...>::insert_row(object_id id)
 {
     const u32 row = size();
     make_room_for_row();
@@ -29,14 +29,14 @@ u32 component_table<Components...>::insert_row(object_id id)
 }
 
 template<typename... Components>
-void component_table<Components...>::erase_row(u32 row)
+void sorted_component_table<Components...>::erase_row(u32 row)
 {
     fm_assert(row < size());
     std::apply([=](auto&... storages) { (storages.remove_unordered(row), ...); }, _storages);
 }
 
 template<typename... Components>
-u32 component_table<Components...>::move_row_to(component_table& dst, u32 row)
+u32 sorted_component_table<Components...>::move_row_to(sorted_component_table& dst, u32 row)
 {
     fm_assert(&dst != this);
     fm_assert(row < size());
@@ -49,13 +49,13 @@ u32 component_table<Components...>::move_row_to(component_table& dst, u32 row)
 }
 
 template<typename... Components>
-void component_table<Components...>::reserve(u32 capacity)
+void sorted_component_table<Components...>::reserve(u32 capacity)
 {
     std::apply([=](auto&... storages) { (storages.reserve(capacity), ...); }, _storages);
 }
 
 template<typename... Components>
-void component_table<Components...>::clear()
+void sorted_component_table<Components...>::clear()
 {
     std::apply([](auto&... storages) { (storages.clear(), ...); }, _storages);
 }
