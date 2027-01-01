@@ -1,7 +1,7 @@
 #include "app.hpp"
-#include "entity/component.hpp"
+#include "ecs/component.hpp"
 #include "entity/name-of.hpp"
-#include "src/component-table.inl"
+#include "ecs/component-table.inl"
 #include "random/random.hpp"
 #include <type_traits>
 #include <utility>

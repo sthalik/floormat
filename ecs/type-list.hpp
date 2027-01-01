@@ -1,5 +1,5 @@
 #pragma once
-#include "is-one-of.hpp"
+#include "compat/is-one-of.hpp"
 #include <type_traits>
 
 namespace floormat {

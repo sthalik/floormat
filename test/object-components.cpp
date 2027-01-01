@@ -2,7 +2,7 @@
 #include "compat/borrowed-ptr.inl"
 #include "src/object-components.hpp"
 #include "src/object-ref.hpp"
-#include "src/component-table.inl"
+#include "ecs/component-table.inl"
 #include "src/critter-script.hpp"
 #include "src/world.hpp"
 #include "src/anim-atlas.hpp"

@@ -1,8 +1,8 @@
 #include "app.hpp"
-#include "compat/type-list.hpp"
+#include "ecs/type-list.hpp"
 #include "compat/enum-constant.hpp"
 #include "entity/name-of.hpp"
-#include "entity/sort-by-name.hpp"
+#include "ecs/sort-by-name.hpp"
 #include <array>
 #include <tuple>
 #include <type_traits>

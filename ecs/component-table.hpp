@@ -1,11 +1,11 @@
 #pragma once
-#include "object-id.hpp"
+#include "src/object-id.hpp"
 #include "compat/defs.hpp"
 #include "compat/is-one-of.hpp"
-#include "compat/type-list.hpp"
+#include "ecs/type-list.hpp"
 #include "ecs/aligned-array.hpp"
-#include "entity/component.hpp"
-#include "entity/sort-by-name.hpp"
+#include "ecs/component.hpp"
+#include "ecs/sort-by-name.hpp"
 #include <tuple>
 #include <utility>
 #include <cr/StridedArrayView.h>

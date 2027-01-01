@@ -2,9 +2,9 @@
 #include "critter.hpp"
 #include "hole.hpp"
 #include "light-falloff.hpp"
-#include "compat/type-list.hpp"
-#include "entity/component.hpp"
-#include "entity/sort-by-name.hpp"
+#include "ecs/type-list.hpp"
+#include "ecs/component.hpp"
+#include "ecs/sort-by-name.hpp"
 #include <array>
 #include <cr/String.h>
 #include <cr/StringView.h>

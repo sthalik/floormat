@@ -1,5 +1,5 @@
 #pragma once
-#include "name-of.hpp"
+#include "entity/name-of.hpp"
 #include <array>
 #include <type_traits>
 #include <utility>

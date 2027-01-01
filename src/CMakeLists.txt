@@ -10,7 +10,7 @@ if(FLOORMAT_NO_PGO_DRIVER)
 endif()
 
 set(self floormat)
-file(GLOB sources CONFIGURE_DEPENDS *.cpp ../shaders/*.cpp ../compat/*.cpp ../entity/*.cpp)
+file(GLOB sources CONFIGURE_DEPENDS *.cpp ../shaders/*.cpp ../compat/*.cpp ../entity/*.cpp ../ecs/*.cpp)
 add_library(${self} OBJECT "${sources}")
 # Executables link floormat-shader-res. Linked here, every TU would wait for its
 # corrade-rc step, which waits for the Corrade and Magnum DLLs to link.

@@ -1,6 +1,6 @@
 #pragma once
 #include "compat/is-one-of.hpp"
-#include "compat/type-list.hpp"
+#include "ecs/type-list.hpp"
 #include <type_traits>
 
 namespace floormat {
