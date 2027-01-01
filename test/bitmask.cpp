@@ -120,7 +120,7 @@ void bitmask_sweep_test()
 
 void bitmask_wide_test()
 {
-    // bitmask_sweep_test() stops at width 96, and art/anim/npc-walk is 3382 wide. 3391 is prime, leaves
+    // bitmask_sweep_test() stops at width 96, and art/anim/npc-walk is 3405 wide. 3391 is prime, leaves
     // the widest possible tail after 16- and 32-pixel blocks, and 3391 % 8 == 7 walks every byte offset.
     constexpr u32 W = 3391, H = 64;
     Array<unsigned char> px{NoInit, (usize)W*H*4};
