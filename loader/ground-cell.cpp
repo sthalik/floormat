@@ -1,18 +1,24 @@
 #include "ground-cell.hpp"
 #include "loader.hpp"
-#include "serialize/json-helper.hpp"
-#include "serialize/ground-atlas.hpp"
-#include "serialize/corrade-array.hpp"
-#include "compat/slab-allocator.inl"
-#include <cr/Array.h>
+#include "serialize/lisp-plist.hpp"
+#include "serialize/pass-mode.hpp"
+#include "src/ground-atlas.hpp"
+#include "compat/borrowed-ptr.hpp"
 
 namespace floormat {
 
-Array<ground_cell> ground_cell::load_atlases_from_json()
+template<maybe_const<ground_cell> T, typename F> static void visit_fields(T& x, F& f)
+{
+    f.required_field("name"_s, x.name);
+    f.required_field("size"_s, x.size);
+    f.optional_field("pass-mode"_s, x.pass);
+}
+
+Array<ground_cell> ground_cell::load_atlas_list()
 {
     char buf[fm_FILENAME_MAX];
-    auto s = loader.make_atlas_path(buf, loader.GROUND_TILESET_PATH, "ground.json"_s);
-    return json_helper::from_json<Array<ground_cell>>(s);
+    auto path = loader.make_atlas_path(buf, loader.GROUND_TILESET_PATH, "ground.sexp"_s);
+    return lisp_helper::from_lisp<Array<ground_cell>>(path);
 }
 
 } // namespace floormat

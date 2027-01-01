@@ -5,10 +5,7 @@
 #include "compat/path.hpp"
 #include "src/anim-atlas.hpp"
 #include "src/anim.hpp"
-#include "serialize/json-helper.hpp"
-#include "serialize/corrade-string.hpp"
-#include "compat/slab-allocator.inl"
-#include <cr/ArrayViewStl.h>
+#include "serialize/lisp-plist.hpp"
 #include <cr/GrowableArray.h>
 #include <cr/StridedArrayView.h>
 #include <mg/ImageData.h>
@@ -18,40 +15,13 @@ namespace floormat::detail::loader {
 struct vobj {
     String name, descr, image_filename;
 };
-} // namespace floormat::detail::loader
 
-namespace nlohmann {
-
-using floormat::detail::loader::vobj;
-
-template<>
-struct adl_serializer<vobj> {
-    static void to_json(floormat::nlohmann_json& j, const vobj& val);
-    static void from_json(const floormat::nlohmann_json& j, vobj& val);
-};
-
-void adl_serializer<vobj>::to_json(floormat::nlohmann_json& j, const vobj& val)
+template<maybe_const<struct vobj> T, typename F> static void visit_fields(T& x, F& f)
 {
-    j["name"] = val.name;
-    if (val.descr)
-        j["description"] = val.descr;
-    j["image"] = val.image_filename;
+    f.required_field("name"_s, x.name);
+    f.optional_field("description"_s, x.descr);
+    f.required_field("image"_s, x.image_filename);
 }
-
-void adl_serializer<vobj>::from_json(const floormat::nlohmann_json& j, vobj& val)
-{
-    val = {};
-    val.name = j["name"];
-    if (j.contains("description"))
-        val.descr = j["description"];
-    else
-        val.descr = val.name;
-    val.image_filename = j["image"];
-}
-
-} // namespace nlohmann
-
-namespace floormat::detail::loader {
 
 ::floormat::bptr<class anim_atlas> loader_impl::make_vobj_anim_atlas(StringView name, StringView image_filename)
 {
@@ -100,7 +70,7 @@ void loader_impl::get_vobj_list()
 
     arrayClear(vobjs);
     vobj_atlas_map.clear();
-    auto vec = json_helper::from_json<std::vector<struct vobj>>(Path::join(VOBJ_PATH, "vobj.json"));
+    const auto vec = lisp_helper::from_lisp<Array<struct vobj>>(Path::join(VOBJ_PATH, "vobj.sexp"_s));
 
     arrayReserve(vobjs, vec.size());
     vobj_atlas_map.set_load_factor(vec.size());
@@ -108,7 +78,7 @@ void loader_impl::get_vobj_list()
     for (const auto& [name, descr, img_name] : vec)
     {
         auto atlas = make_vobj_anim_atlas(name, img_name);
-        auto info = vobj_cell{name, descr, atlas};
+        auto info = vobj_cell{name, descr ? descr : name, atlas};
         arrayAppend(vobjs, move(info));
         const auto& x = vobjs.back();
         vobj_atlas_map[x.atlas->name()] = vobjs.size() - 1;

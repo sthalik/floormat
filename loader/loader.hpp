@@ -23,7 +23,6 @@ struct ground_cell;
 struct wall_cell;
 class wall_atlas;
 struct scenery_proto;
-struct json_wrapper;
 class sprite_atlas;
 
 struct placeholder_anim_params

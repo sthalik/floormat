@@ -1,5 +1,4 @@
 #pragma once
-#include "src/tile-image.hpp"
 #include "json-fwd.hpp"
 
 namespace floormat {
@@ -12,12 +11,6 @@ struct global_coords;
 } // namespace floormat
 
 namespace nlohmann {
-
-template<>
-struct adl_serializer<floormat::tile_image_proto> {
-    static void to_json(floormat::nlohmann_json& j, const floormat::tile_image_proto& val);
-    static void from_json(const floormat::nlohmann_json& j, floormat::tile_image_proto& val);
-};
 
 template<>
 struct adl_serializer<floormat::local_coords> {

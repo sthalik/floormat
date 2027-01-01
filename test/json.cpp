@@ -1,6 +1,4 @@
 #include "app.hpp"
-#include "serialize/ground-atlas.hpp"
-#include "serialize/wall-atlas.hpp"
 #include "serialize/magnum-vector.hpp"
 #include "serialize/json-helper.hpp"
 #include "serialize/tile.hpp"
@@ -8,11 +6,7 @@
 #include "compat/exception.inl"
 #include "compat/path.hpp"
 #include "src/global-coords.hpp"
-#include "src/ground-atlas.hpp"
 #include "src/world.hpp"
-#include "loader/ground-cell.hpp"
-#include "loader/loader.hpp"
-#include "loader/wall-cell.hpp"
 #include "compat/slab-allocator.inl"
 #include <cr/StringView.h>
 #include <nlohmann/json.hpp>
@@ -68,24 +62,6 @@ void Test::test_json() // NOLINT(readability-convert-member-functions-to-static)
         fm_assert(nlohmann_json(g2).get<global_coords>() == g2);
         expect_throw([] { (void)nlohmann_json{{"x", 16}, {"y", 0}}.get<local_coords>(); });
     }
-}
-
-void Test::test_json2()
-{
-    const auto output_dir = "test"_s;
-    auto atlas1 = loader.invalid_ground_atlas().atlas;
-    json_helper::to_json(atlas1, Path::join(output_dir, "atlas1.json"));
-    auto atlas2 = loader.invalid_wall_atlas().atlas;
-    atlas2->serialize(Path::join(output_dir, "atlas2.sexp"));
-}
-
-void Test::test_json3()
-{
-    const auto output_dir = "test"_s;
-    auto atlas3 = loader.ground_atlas("metal1");
-    json_helper::to_json(atlas3, Path::join(output_dir, "atlas3.json"));
-    auto atlas4 = loader.wall_atlas("empty");
-    atlas4->serialize(Path::join(output_dir, "atlas4.sexp"));
 }
 
 } // namespace floormat

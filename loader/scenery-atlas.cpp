@@ -2,9 +2,6 @@
 #include "atlas-loader.inl"
 #include "scenery-traits.hpp"
 #include "scenery-cell.hpp"
-#include "serialize/scenery.hpp"
-#include "serialize/json-wrapper.hpp"
-#include "compat/slab-allocator.inl"
 
 namespace floormat::detail::loader {
 

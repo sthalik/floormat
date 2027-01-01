@@ -1,36 +1,21 @@
 #include "wall-cell.hpp"
 #include "loader.hpp"
-#include "compat/exception.hpp"
-#include "compat/borrowed-ptr.h"
-#include "serialize/json-helper.hpp"
-#include "serialize/corrade-string.hpp"
-#include "serialize/corrade-array.hpp"
-#include "compat/slab-allocator.inl"
-#include <cr/Array.h>
+#include "serialize/lisp-plist.hpp"
+#include "src/wall-atlas.hpp"
+#include "compat/borrowed-ptr.hpp"
 
 namespace floormat {
 
-
-[[maybe_unused]] static void from_json(const nlohmann_json& j, wall_cell& val)
+template<maybe_const<wall_cell> T, typename F> static void visit_fields(T& x, F& f)
 {
-    val = { .atlas = {}, .name = j["name"], };
-    fm_soft_assert(loader.check_atlas_name(val.name));
+    f.required_field("name"_s, x.name);
 }
 
-[[maybe_unused]] static void to_json(nlohmann_json& j, const wall_cell& val)
-{
-    j["name"] = val.name;
-}
-
-Array<wall_cell> wall_cell::load_atlases_from_json()
+Array<wall_cell> wall_cell::load_atlas_list()
 {
     char buf[fm_FILENAME_MAX];
-    auto s = loader.make_atlas_path(buf, loader.WALL_TILESET_PATH, "walls.json"_s);
-    return {json_helper::from_json<Array<wall_cell>>(s)};
+    auto path = loader.make_atlas_path(buf, loader.WALL_TILESET_PATH, "walls.sexp"_s);
+    return lisp_helper::from_lisp<Array<wall_cell>>(path);
 }
 
 } // namespace floormat
-
-namespace floormat::detail::loader {
-
-} // namespace floormat::detail::loader

@@ -1,5 +1,4 @@
 #include "tile.hpp"
-#include "ground-atlas.hpp"
 #include "src/tile.hpp"
 #include "src/global-coords.hpp"
 #include "compat/exception.hpp"
@@ -41,20 +40,6 @@ inline void from_json(const nlohmann_json& j, global_coords& coord)
 namespace nlohmann {
 
 using namespace floormat;
-
-void adl_serializer<tile_image_proto>::to_json(floormat::nlohmann_json& j, const floormat::tile_image_proto& val)
-{
-    using nlohmann::to_json;
-    j["atlas"] = val.atlas;
-    j["variant"] = val.variant;
-}
-
-void adl_serializer<tile_image_proto>::from_json(const floormat::nlohmann_json& j, floormat::tile_image_proto& val)
-{
-    using nlohmann::from_json;
-    val.atlas = j.at("atlas");
-    val.variant = j.at("variant");
-}
 
 void adl_serializer<local_coords>::to_json(floormat::nlohmann_json& j, const local_coords& val) { using nlohmann::to_json; to_json(j, local_coords_{val.x, val.y}); }
 void adl_serializer<local_coords>::from_json(const floormat::nlohmann_json& j, local_coords& val)

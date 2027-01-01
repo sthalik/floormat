@@ -12,8 +12,6 @@
 #include "atlas-loader-storage.hpp"
 #include "stb-zlib.hpp"
 #include "compat/assert.hpp"
-#include "serialize/json-wrapper.hpp"
-#include "compat/slab-allocator.inl"
 #include <cr/GrowableArray.h>
 
 namespace floormat {

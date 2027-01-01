@@ -1,59 +1,88 @@
 #include "app.hpp"
-#include "compat/exception.inl"
+#include "definition-error.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/nanosecond.hpp"
+#include "compat/variant.hpp"
+#include "src/anim-atlas.hpp"
+#include "src/anim.hpp"
 #include "src/scenery-proto.hpp"
 #include "src/scenery.hpp"
 #include "src/world.hpp"
 #include "serialize/scenery.hpp"
-#include "serialize/magnum-vector.hpp"
 #include "loader/loader.hpp"
 #include "loader/anim-cell.hpp"
-#include "compat/slab-allocator.inl"
-#include <nlohmann/json.hpp>
+#include "loader/scenery-cell.hpp"
 
 namespace floormat::Test {
 
 namespace {
 
-
-void test_scenery_bad_type()
+scenery_proto read_scenery(StringView text)
 {
-    nlohmann_json j;
-    j["atlas-name"] = "table"; // from_json prepends SCENERY_PATH to resolve this
-    (void)j.get<scenery_proto>(); // baseline: a valid generic scenery deserializes
-    // "none" parses (it's a live entry in scenery_type_map) rather than throwing at from_string
-    j["type"] = "none";
-    bool caught = false;
-    try { auto f = j.get<scenery_proto>(); (void)f; }
-    catch (const floormat::exception&) { caught = true; }
-    fm_assert(caught);
+    const auto cell = lisp_helper::from_lisp<scenery_cell>(lisp_file{"file"_s, text});
+    return loader.get_scenery(cell.name, cell);
 }
 
-void test_scenery_odd_bbox()
+void test_scenery_defaults()
 {
-    nlohmann_json j;
-    j["atlas-name"] = "table";
-    j["bbox-offset"] = Vector2i{-3, 5};
-    j["bbox-size"] = Vector2ui{63, 25};
-    const auto f = j.get<scenery_proto>();
-    fm_assert(f.bbox_size == Vector2ub(63, 25));
-    fm_assert(f.bbox_offset == Vector2b(-3, 5));
-    const nlohmann_json j2 = f;
-    fm_assert(j2.at("bbox-size").get<Vector2ui>() == Vector2ui(63, 25));
+    const auto p = read_scenery("(:atlas-name \"table\")"_s);
+    const scenery_proto default_proto;
+    fm_assert(p.atlas == loader.anim_atlas("table"_s, loader.SCENERY_PATH));
+    fm_assert(p.scenery_type() == scenery_type::generic);
+    fm_assert(p.type == object_type::scenery);
+    fm_assert(p.r == p.atlas->first_rotation());
+    fm_assert(p.frame == 0);
+    fm_assert(p.pass == default_proto.pass);
+    fm_assert(p.offset == Vector2b{});
+    fm_assert(p.z_offset == 0);
+    fm_assert(p.bbox_offset == Vector2b{});
+    fm_assert(p.bbox_size == default_proto.bbox_size);
 }
 
-void test_scenery_atlas_name_round_trip()
+void test_scenery_fields()
 {
-    for (const char* name : { "table", "furniture/bench1" })
-    {
-        nlohmann_json j;
-        j["atlas-name"] = name;
-        const auto f = j.get<scenery_proto>();
-        const nlohmann_json j2 = f;
-        fm_assert(j2.at("atlas-name").get<std::string>() == name);
-        fm_assert(j2.get<scenery_proto>().atlas == f.atlas);
-    }
+    const auto p = read_scenery(R"((:name "bench" :type generic :atlas-name "furniture/bench1" :rotation w :frame 0
+                                    :pass-mode shoot-through :offset (-32 31) :z-offset 191
+                                    :bbox-offset (-3 5) :bbox-size (63 25) :active #t :interactive #t))"_s);
+    fm_assert(p.atlas == loader.anim_atlas("furniture/bench1"_s, loader.SCENERY_PATH));
+    fm_assert(p.r == rotation::W);
+    fm_assert(p.pass == pass_mode::shoot_through);
+    fm_assert(p.offset == Vector2b(-32, 31));
+    fm_assert(p.z_offset == 191);
+    fm_assert(p.bbox_offset == Vector2b(-3, 5));
+    fm_assert(p.bbox_size == Vector2ub(63, 25));
+    const auto* subtype = p.subtype.get_if<generic_scenery_proto>();
+    fm_assert(subtype);
+    fm_assert(subtype->active && subtype->interactive);
+}
+
+void test_scenery_door_starts_closed()
+{
+    const auto p = read_scenery("(:type door :atlas-name \"door-close\")"_s);
+    fm_assert(p.scenery_type() == scenery_type::door);
+    fm_assert(p.pass == pass_mode::blocked);
+    fm_assert(p.frame == p.atlas->group(p.r).frames.size()-1);
+    const auto* subtype = p.subtype.get_if<door_scenery_proto>();
+    fm_assert(subtype);
+    fm_assert(!subtype->active && subtype->interactive && !subtype->closing);
+}
+
+void test_scenery_errors()
+{
+    constexpr struct { StringView text, error; } cases[] = {
+        { "(:name \"x\")"_s, "file:1:1: missing key :atlas-name"_s },
+        { "(:atlas-name \"\")"_s, "file:1:14: :atlas-name can't be empty"_s },
+        { "(:atlas-name \"x\" :type none)"_s, "file:1:24: invalid scenery type 'none'"_s },
+        { "(:atlas-name \"x\" :rotation up)"_s, "file:1:28: invalid rotation 'up'"_s },
+        { "(:atlas-name \"x\" :offset (32 0))"_s, "file:1:1: :offset has to be from -32 to 31"_s },
+        { "(:atlas-name \"x\" :offset (0 -33))"_s, "file:1:1: :offset has to be from -32 to 31"_s },
+        { "(:atlas-name \"x\" :z-offset 192)"_s, "file:1:1: :z-offset has to be below 192"_s },
+        { "(:atlas-name \"x\" :bbox-size (256 1))"_s, "file:1:30: expected an integer from 0 to 255"_s },
+        { "(:atlas-name \"x\" :type door :pass-mode pass)"_s, "file:1:29: unexpected key :pass-mode"_s },
+        { "(:atlas-name \"x\" :type door :frame 1)"_s, "file:1:29: unexpected key :frame"_s },
+    };
+    for (const auto& [text, error] : cases)
+        fm_assert_equal(error, StringView{definition_error<scenery_cell>(text)});
 }
 
 void test_scenery_door_fps_zero()
@@ -101,9 +130,10 @@ void test_scenery_door_placeholder()
 
 void test_scenery()
 {
-    test_scenery_bad_type();
-    test_scenery_odd_bbox();
-    test_scenery_atlas_name_round_trip();
+    test_scenery_defaults();
+    test_scenery_fields();
+    test_scenery_door_starts_closed();
+    test_scenery_errors();
     test_scenery_door_fps_zero();
     test_scenery_door_placeholder();
 }

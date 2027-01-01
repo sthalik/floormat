@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes into <dir> the traces floormat-benchmark replays with FLOORMAT_ALLOC_TRACE_DIR=<dir>.
-# Recording floormat's own needs a display, and json_atlas_defs needs a build with fm_ALLOC_TRACE_SHIM=1.
+# Recording floormat's own needs a display.
 set -eu
 
 print_usage_and_exit() {
@@ -131,7 +131,7 @@ if [ -n "$build" ]; then
         --benchmark_filter='^Slab_RecordTrace/' || handle_failure
     for name in world_load_proto_31 world_load_proto_32 world_load_proto_32_copy_4 world_load_generated \
                 world_save_proto_32 world_save_proto_32_copy_4 world_save_generated world_create_generated \
-                json_atlas_defs critter_cover_chase; do
+                atlas_defs critter_cover_chase; do
         bytes=$(file_bytes "$out/$name.trace")
         if [ "$bytes" -eq 0 ] || [ $((bytes % 32)) -ne 0 ]; then
             echo "$out/$name.trace: $bytes bytes" >&2

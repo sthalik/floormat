@@ -11,7 +11,7 @@ struct wall_cell
     bptr<wall_atlas> atlas;
     String name;
 
-    static Array<wall_cell> load_atlases_from_json();
+    static Array<wall_cell> load_atlas_list();
 };
 
 } // namespace floormat
