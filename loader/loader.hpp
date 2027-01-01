@@ -14,7 +14,6 @@ namespace floormat {
 struct scenery_cell;
 namespace Serialize {}
 
-struct anim_def;
 class anim_atlas;
 struct anim_cell;
 struct scenery_proto;
@@ -92,8 +91,6 @@ struct loader_
     static constexpr auto WALL_TILESET_PATH = "art/walls/"_s;
 
 protected:
-    static anim_def deserialize_anim_def(StringView filename) noexcept(false);
-
     loader_();
 };
 

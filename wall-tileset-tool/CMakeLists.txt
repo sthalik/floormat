@@ -8,7 +8,6 @@ if(OpenCV_FOUND)
     link_libraries(Corrade::Containers Corrade::Utility Magnum::Magnum Magnum::GL)
     link_libraries(opencv_imgproc opencv_imgcodecs opencv_core)
     link_libraries(floormat-jxl-encoder)
-    link_libraries(nlohmann_json::nlohmann_json)
     link_libraries(floormat-common)
 
     file(GLOB sources CONFIGURE_DEPENDS "*.cpp")

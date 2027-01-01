@@ -1,6 +1,6 @@
 # Lisp reader and rules
 
-Reads Lisp text into a tree, at compile time or at run time. A tree read at compile time can also be turned into a C++ type. It is meant for asset files such as animations, for NPC rules, and maybe for scripts. Nothing in the game uses it yet.
+Reads Lisp text into a tree, at compile time or at run time. A tree read at compile time can also be turned into a C++ type. Animation and wall definitions are written in it. It is also meant for NPC rules, and maybe for scripts.
 
 Rules written in C++ source are matched on their type at compile time and become machine code. An interpreter runs only the rules that are loaded at run time. This is settled.
 

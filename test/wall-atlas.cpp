@@ -1,10 +1,8 @@
 #include "app.hpp"
+#include "definition-error.hpp"
 #include "src/wall-atlas.hpp"
 #include "serialize/wall-atlas.hpp"
-#include "serialize/json-helper.hpp"
-#include "compat/exception.inl"
 #include "compat/path.hpp"
-#include "compat/slab-allocator.inl"
 #include <cr/String.h>
 
 namespace floormat::Wall::detail {
@@ -12,52 +10,32 @@ namespace floormat::Wall::detail {
 
 namespace {
 
-constexpr auto json_path = "test/json"_s, temp_filename = "test/test-wall-atlas.json"_s;
+constexpr auto path = "test/sexp/wall-atlas.sexp"_s, temp_filename = "test/test-wall-atlas.sexp"_s;
 
-void test_read_header(StringView filename)
+void test_read_groups()
 {
-    const auto jroot = json_helper::from_json_(Path::join(json_path, filename));
-    auto info = read_info_header(jroot);
-    fm_assert(info.name == "foo"_s);
-    fm_assert(info.depth == 42);
-}
+    const auto atlas = wall_atlas_def::deserialize(path);
+    fm_assert(atlas.header.name == "foo"_s);
+    fm_assert(atlas.header.depth == 42);
+    fm_assert(atlas.header.passability == pass_mode::shoot_through);
+    fm_assert(atlas.frames.size() == 3);
+    fm_assert(atlas.direction_mask[(usize)Direction_::N]);
+    fm_assert(atlas.direction_mask[(usize)Direction_::W]);
 
-void test_read_groups(StringView filename)
-{
-    const auto path = Path::join(json_path, filename);
-    const auto jroot = json_helper::from_json_(path);
-
-    auto info = read_info_header(jroot);
-    fm_assert(info.name == "foo"_s);
-    fm_assert(info.depth == 42);
-    fm_assert(info.passability == pass_mode::shoot_through);
-
-    fm_assert(jroot["depth"] == 42);
-    fm_assert( jroot.contains("n") );
-    fm_assert( jroot.contains("w") );
-    fm_assert(jroot["n"].is_object() && !jroot["n"].empty());
-    fm_assert(jroot["w"].is_object() && !jroot["w"].empty());
-    fm_assert(is_direction_defined(read_direction_metadata(jroot, Direction_::N)));
-
-    const auto dir = read_direction_metadata(jroot, Direction_::W);
+    auto idx = atlas.direction_map[(usize)Direction_::W];
+    fm_assert(idx);
+    const auto& dir = atlas.direction_array[idx.val];
     fm_assert(is_direction_defined(dir));
     fm_assert(dir.wall.pixel_size   == Vector2ui{42, 192}                 );
     fm_assert(dir.wall.mirrored     == true                               );
     fm_assert(dir.side.pixel_size   == Vector2ui{42, 192}                 );
+    fm_assert(dir.top.pixel_size    == Vector2ui{42, 192}                 );
     fm_assert(dir.corner.index == 2);
     fm_assert(dir.corner.count == 1);
-
-    const auto atlas2 = wall_atlas_def::deserialize(path);
-    fm_assert(atlas2.header == info);
-    auto idx2 = atlas2.direction_map[(usize)Direction_::W];
-    fm_assert(idx2);
-    const auto& dir2 = atlas2.direction_array[idx2.val];
-    fm_assert(dir == dir2);
 }
 
-void test_from_rotation(StringView filename)
+void test_from_rotation()
 {
-    const auto path = Path::join(json_path, filename);
     auto atlas = wall_atlas_def::deserialize(path);
     auto DAI_n = atlas.direction_map[(usize)Direction_::N];
     auto DAI_w = atlas.direction_map[(usize)Direction_::W];
@@ -101,27 +79,36 @@ void test_expected_size()
 {
     fm_assert_equal(Vector2ui{64, 192}, wall_atlas::expected_size(42, Group_::wall));
     fm_assert_equal(Vector2ui{42, 192}, wall_atlas::expected_size(42, Group_::side));
-    // swapped in atlas.json during reading and writing, rotated counter-clockwise in atlas image file
+    // swapped in the definition during reading and writing, rotated counter-clockwise in atlas image file
     fm_assert_equal(Vector2ui{42, 64}, wall_atlas::expected_size(42, Group_::top));
 }
 
-void test_bad_json()
+void test_errors()
 {
-    const auto expect_throw = [](auto&& fn) {
-        bool caught = false;
-        try { fn(); }
-        catch (const floormat::exception&) { caught = true; }
-        fm_assert(caught);
-    };
+    using Test::definition_error;
 
-    const auto with_depth = [](int depth) { nlohmann_json j; j["name"] = "x"; j["depth"] = depth; return j; };
-    expect_throw([&] { (void)read_info_header(with_depth(-1)); });
-    expect_throw([&] { (void)read_info_header(with_depth(40000)); });
-    expect_throw([&] { (void)read_info_header(with_depth(0x101)); });
-    fm_assert(read_info_header(with_depth(0x100)).depth == 0x100);
-    nlohmann_json jframes; jframes["frames"] = 5;
-    expect_throw([&] { (void)read_all_frames(jframes); });
-    expect_throw([] { (void)read_group_metadata(nlohmann_json(3)); });
+    constexpr struct { StringView text, error; } cases[] = {
+        { "(:name \"x\" :depth 256 :n (:wall ()))"_s, {} },
+        { "(:name \"x\" :depth 257 :n (:wall ()))"_s, "file:1:1: :depth has to be from 1 to 256"_s },
+        { "(:name \"x\" :depth 40000 :n (:wall ()))"_s, "file:1:1: :depth has to be from 1 to 256"_s },
+        { "(:name \"x\" :depth 0 :n (:wall ()))"_s, "file:1:1: :depth has to be from 1 to 256"_s },
+        { "(:name \"x\" :depth -1 :n (:wall ()))"_s, "file:1:19: expected an integer from 0 to 4294967295"_s },
+        { "(:name \"x\" :depth 1)"_s, "file:1:1: neither :n nor :w has a wall"_s },
+        { "(:name \"x/../y\" :depth 1 :n (:wall ()))"_s, "file:1:1: invalid atlas name 'x/../y'"_s },
+        { "(:name \"x\" :depth 1 :frames 5)"_s, "file:1:29: expected a list"_s },
+        { "(:name \"x\" :depth 1 :frames ((:size (1 1))))"_s, "file:1:30: missing key :offset"_s },
+        { "(:name \"x\" :depth 1 :pass-mode walk)"_s, "file:1:32: invalid pass mode 'walk'"_s },
+        { "(:name \"x\" :depth 1 :n (:wall 3))"_s, "file:1:31: expected a list"_s },
+        { "(:name \"x\" :depth 1 :n (:wall (:tint 1)))"_s, "file:1:32: unexpected key :tint"_s },
+        { "(:name \"x\" :depth 1 :n (:top (:from-rotation e)))"_s, "file:1:46: bad rotation name 'e'"_s },
+        { "(:name \"x\" :depth 1 :n (:wall (:offset 0)))"_s,
+          "file:1:31: :offset needs a :count above 0, and :count needs an :offset"_s },
+        { "(:name \"x\" :depth 1 :n (:wall (:count 1)))"_s,
+          "file:1:31: :offset needs a :count above 0, and :count needs an :offset"_s },
+        { "(:name \"x\" :depth 1 :n (:wall (:offset 1048576 :count 1)))"_s, "file:1:31: :offset has to be below 1048576"_s },
+    };
+    for (const auto& [text, error] : cases)
+        fm_assert_equal(error, StringView{definition_error<wall_atlas_def>(text)});
 }
 
 } // namespace
@@ -133,26 +120,13 @@ void floormat::Test::test_wall_atlas()
     using namespace floormat::Wall::detail;
     using namespace floormat::Wall;
 
-    {
-        test_expected_size();
-        test_bad_json();
-    }
+    test_expected_size();
+    test_errors();
+    test_read_groups();
+    test_from_rotation();
 
-    {
-        constexpr auto S_01_header_json = "wall-atlas-01_header.json"_s,
-                       S_02_groups_json = "wall-atlas-02_groups.json"_s;
-
-        test_read_header(S_01_header_json);
-
-        { test_read_header(S_02_groups_json);
-          test_read_groups(S_02_groups_json);
-          test_from_rotation(S_02_groups_json);
-        }
-
-        { auto a = read_and_check(Path::join(json_path, S_02_groups_json));
-          a.serialize(temp_filename);
-          auto b = read_and_check(temp_filename);
-          fm_assert(a == b);
-        }
-    }
+    auto a = read_and_check(path);
+    a.serialize(temp_filename);
+    auto b = read_and_check(temp_filename);
+    fm_assert(a == b);
 }

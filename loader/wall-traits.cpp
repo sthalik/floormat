@@ -4,11 +4,9 @@
 #include "loader.hpp"
 #include "src/tile-defs.hpp"
 #include "src/wall-atlas.hpp"
-#include "compat/array-size.hpp"
 #include "compat/borrowed-ptr.hpp"
 #include "compat/exception.hpp"
 #include "compat/assert.hpp"
-#include <cstdio>
 #include <cr/Optional.h>
 #include <mg/ImageData.h>
 #include <mg/ImageView.h>
@@ -51,12 +49,9 @@ auto wall_traits::make_invalid_atlas(Storage& s) -> Cell
 
 auto wall_traits::make_atlas(StringView name, const Cell&) -> ::floormat::bptr<Atlas>
 {
-    char file_buf[fm_FILENAME_MAX], json_buf[fm_FILENAME_MAX];
+    char file_buf[fm_FILENAME_MAX], def_buf[fm_FILENAME_MAX];
     auto file = ::floormat::loader.make_atlas_path(file_buf, ::floormat::loader.WALL_TILESET_PATH, name);
-    int json_size = std::snprintf(json_buf, array_size(json_buf), "%s.json", file_buf);
-    fm_soft_assert(json_size > 0 && (usize)json_size < array_size(json_buf));
-    auto json_name = StringView{json_buf, (usize)json_size};
-    auto def = wall_atlas_def::deserialize(json_name);
+    auto def = wall_atlas_def::deserialize(::floormat::loader.make_atlas_path(def_buf, {}, file, ".sexp"_s));
     fm_soft_assert(name == def.header.name);
     fm_soft_assert(!def.frames.isEmpty());
     auto tex = ::floormat::loader.texture(""_s, file);
