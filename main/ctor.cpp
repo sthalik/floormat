@@ -25,6 +25,7 @@ main_impl::main_impl(floormat_app& app, fm_settings&& se, int& argc, char** argv
     else
         (void)setSwapInterval(0);
     set_fp_mask();
+    _shader.set_gamma(s.gamma);
     arrayReserve(_clickable_scenery, 128);
     if (s.log_frame_times == "-"_s)
         _frame_times_file = stdout;

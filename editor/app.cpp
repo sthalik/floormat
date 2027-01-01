@@ -53,6 +53,20 @@ u32 parse_uint(StringView name, const Corrade::Utility::Arguments& args)
     return value;
 }
 
+float parse_float(StringView name, const Corrade::Utility::Arguments& args, float min, float max)
+{
+    auto str = args.value<StringView>(name);
+    float value = 0;
+    int n = 0;
+    if (std::sscanf(str.data(), "%f%n", &value, &n) != 1 || (usize)n != str.size() || !(value >= min && value <= max))
+    {
+        ERR << cat("invalid --", name) << "argument" << quoted(str)
+            << nospace(": should be a number from") << min << "to" << max;
+        std::exit(EX_USAGE);
+    }
+    return value;
+}
+
 } // namespace
 
 Optional<struct point> cursor_state::point() const
@@ -138,6 +152,7 @@ fm_settings app::parse_cmdline(int argc, const char* const* const argv)
     args.addSkippedPrefix("magnum")
         .addOption("vsync", "1").setFromEnvironment("vsync", "FLOORMAT_VSYNC").setHelp("vsync", "vertical sync", "true|false")
         .addOption('g', "geometry", "").setHelp("geometry", "width x height, e.g. 1024x768", "WxH")
+        .addOption("gamma", "").setHelp("gamma", "the display's gamma; 2.2 draws unlit art unchanged, higher is brighter", "GAMMA")
         .addOption("window", "windowed").setFromEnvironment("window", "FLOORMAT_WINDOW_MODE").setHelp("window", "window mode", "fullscreen|maximized|windowed|minimized")
         .addOption("fixed-framerate", "").setHelp("fixed-framerate", "feed update() a constant dt, 0 for the measured frame time; 60 with --scenes, else 0", "HZ")
         .addOption("load-game", "").setHelp("load-game", "load a savegame at startup; a relative FILE is looked up in save/ under --home-dir, then among the stock saves, then in the directory the editor started in", "FILE")
@@ -274,6 +289,8 @@ fm_settings app::parse_cmdline(int argc, const char* const* const argv)
         ERR << "--fixed-framerate must be at least 10";
         std::exit(EX_USAGE);
     }
+    if (args.value<StringView>("gamma"))
+        opts.gamma = parse_float("gamma", args, .1f, 10);
     if (auto str = args.value<StringView>("geometry"))
     {
         Vector2us size;

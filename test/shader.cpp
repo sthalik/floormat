@@ -346,6 +346,29 @@ void test_lightmap_light_at_occluder_corner()
     GL::defaultFramebuffer.bind();
 }
 
+GL::Mesh make_chunk_floor(Vector2i win, Vector2i camera)
+{
+    const auto depth = Depth::value_atʹ(tile_shader::pixel_to_point(win/2, win, camera, 0));
+    const auto ground = Quads::make_vertexes(
+        Quads::floor_quad(Vector3{chunk_size<Vector2>/2 - half_tile<Vector2>, 0}, chunk_size<Vector2>), {}, depth);
+    GL::Mesh mesh{GL::MeshPrimitive::Triangles};
+    mesh.addVertexBuffer(GL::Buffer{ground}, 0, tile_shader::Position{}, tile_shader::TextureCoordinates{},
+                         tile_shader::Depth{},
+                         tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short})
+        .setIndexBuffer(GL::Buffer{Quads::quad_indexes(0)}, 0, Quads::index_gl_type)
+        .setCount((i32)Quads::indexes_per_quad);
+    return mesh;
+}
+
+Color4ub pixel_at(GL::Framebuffer& framebuffer, Vector2 world_xy, Vector2i camera)
+{
+    const auto win = framebuffer.viewport().size();
+    const auto px = Vector2i(tile_shader::point_to_pixel(Vector3{world_xy, 0}, win, camera));
+    fm_assert(px >= Vector2i{} && px < win);
+    const auto rect = Range2Di::fromSize({px.x(), win.y() - 1 - px.y()}, Vector2i{1});
+    return framebuffer.read(rect, Image2D{PixelFormat::RGBA8Unorm}).pixels<Color4ub>()[0][0];
+}
+
 void test_lightmap_window_sized_doorway(Vector2i win)
 {
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
@@ -370,15 +393,7 @@ void test_lightmap_window_sized_doorway(Vector2i win)
     const Color4ub white[] = {Color4ub{255}};
     atlas.setStorage(1, GL::TextureFormat::RGBA8, Vector3i{1})
          .setSubImage(0, {}, ImageView3D{PixelFormat::RGBA8Unorm, Vector3i{1}, white});
-    const auto depth = Depth::value_atʹ(tile_shader::pixel_to_point(win/2, win, camera, 0));
-    const auto ground = Quads::make_vertexes(
-        Quads::floor_quad(Vector3{chunk_size<Vector2>/2 - half_tile<Vector2>, 0}, chunk_size<Vector2>), {}, depth);
-    GL::Mesh mesh{GL::MeshPrimitive::Triangles};
-    mesh.addVertexBuffer(GL::Buffer{ground}, 0, tile_shader::Position{}, tile_shader::TextureCoordinates{},
-                         tile_shader::Depth{},
-                         tile_shader::LightmapSampleOffset{tile_shader::LightmapSampleOffset::DataType::Short})
-        .setIndexBuffer(GL::Buffer{Quads::quad_indexes(0)}, 0, Quads::index_gl_type)
-        .setCount((i32)Quads::indexes_per_quad);
+    auto mesh = make_chunk_floor(win, camera);
 
     GL::Renderbuffer color;
     color.setStorage(GL::RenderbufferFormat::RGBA8, win);
@@ -391,17 +406,131 @@ void test_lightmap_window_sized_doorway(Vector2i win)
     S.set_lightmap(&L.window_sized_accum_texture(), lightmap_shader::covered_window_rect(win), 0);
     S.draw(atlas, mesh);
 
-    const auto pixel_at = [&](Vector2 world_xy) {
-        const auto px = Vector2i(tile_shader::point_to_pixel(Vector3{world_xy, 0}, win, camera));
-        const auto rect = Range2Di::fromSize({px.x(), win.y() - 1 - px.y()}, Vector2i{1});
-        return framebuffer.read(rect, Image2D{PixelFormat::RGBA8Unorm}).pixels<Color4ub>()[0][0];
-    };
-    const auto doorway = pixel_at(Vector2(8, 6) * TILE_SIZE2), wall_shadow = pixel_at(Vector2(4, 6) * TILE_SIZE2);
+    const auto doorway = pixel_at(framebuffer, Vector2(8, 6) * TILE_SIZE2, camera),
+               wall_shadow = pixel_at(framebuffer, Vector2(4, 6) * TILE_SIZE2, camera);
     fm_assert_equal(Color4ub{255}, doorway);
     fm_assert(wall_shadow.r() < doorway.r()/2);
 
     GL::Renderer::disable(GL::Renderer::Feature::Blending);
     GL::defaultFramebuffer.bind();
+}
+
+Color4ub encoded_art(Color4ub art, Vector3 light, float gamma)
+{
+    const auto linear_art = Math::pow(Vector3(art.rgb()) / 255.f, tile_shader::art_gamma);
+    const auto encoded = Math::pow(linear_art * light, 1 / gamma);
+    return { Color3ub(Math::round(Math::min(encoded, 1.f) * 255.f)), art.a() };
+}
+
+void assert_colors_close(Color4ub expected, Color4ub actual, i32 tolerance)
+{
+    if (Math::abs(Vector4i(expected) - Vector4i(actual)).max() > tolerance)
+        fm_assert_equal(expected, actual);
+}
+
+struct lit_scene
+{
+    static constexpr auto win = Vector2i{1024, 768}, camera = Vector2i{0, -512};
+    static constexpr auto lamp_tile = Vector2i{8, 8};
+    static constexpr auto lamp_pos = Vector2(lamp_tile) * TILE_SIZE2;
+    static constexpr auto lamp_color = Color4ub{251, 131, 67, 197};
+    static constexpr float lamp_range = 6.5f;
+
+    texture_unit_cache tuc;
+    lightmap_shader L{tuc};
+    tile_shader S{tuc};
+    GL::Renderbuffer color;
+    GL::Framebuffer framebuffer{{{}, win}};
+
+    lit_scene();
+    ~lit_scene() noexcept;
+    void draw_lightmap(light_falloff falloff);
+    Color4ub pixel_at(Vector2 world_xy);
+    static Vector3 linear_lamp_color();
+};
+
+lit_scene::lit_scene()
+{
+    GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
+    GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
+    S.set_scale(Vector2(win));
+    S.set_camera_offset(Vector2d(camera));
+    color.setStorage(GL::RenderbufferFormat::RGBA8, win);
+    framebuffer.attachRenderbuffer(GL::Framebuffer::ColorAttachment{0}, color).bind();
+}
+
+lit_scene::~lit_scene() noexcept { GL::defaultFramebuffer.bind(); }
+
+void lit_scene::draw_lightmap(light_falloff falloff)
+{
+    auto w = world();
+    auto proto = light_proto{};
+    proto.max_distance = lamp_range;
+    proto.falloff = falloff;
+    proto.color = lamp_color;
+    (void)w.make_object<light>(w.make_id(), {{0, 0, 0}, {lamp_tile.x(), lamp_tile.y()}}, move(proto));
+    const chunk_coords_ visible_chunks[] = {{0, 0, 0}};
+    GL::Renderer::enable(GL::Renderer::Feature::Blending);
+    L.render_window_sized_lightmap(w, visible_chunks, win, camera, 0);
+    GL::Renderer::disable(GL::Renderer::Feature::Blending);
+    S.set_lightmap(&L.window_sized_accum_texture(), lightmap_shader::covered_window_rect(win), 0);
+    framebuffer.bind();
+}
+
+Color4ub lit_scene::pixel_at(Vector2 world_xy) { return Test::pixel_at(framebuffer, world_xy, camera); }
+
+Vector3 lit_scene::linear_lamp_color()
+{
+    return Math::pow(Vector3(lamp_color.rgb()) / 255.f, tile_shader::art_gamma) * ((float)lamp_color.a() / 255.f);
+}
+
+void test_gamma()
+{
+    constexpr float gammas[] = {1.8f, tile_shader::art_gamma, 2.6f};
+    constexpr auto lamp_pos = lit_scene::lamp_pos;
+    lit_scene s;
+    GL::Texture2DArray atlas;
+    atlas.setStorage(1, GL::TextureFormat::RGBA8, Vector3i{1});
+    auto mesh = make_chunk_floor(s.win, s.camera);
+
+    const auto draw = [&](Color4ub art) {
+        const Color4ub texels[] = {art};
+        atlas.setSubImage(0, {}, ImageView3D{PixelFormat::RGBA8Unorm, Vector3i{1}, texels});
+        s.S.draw(atlas, mesh);
+    };
+
+    for (auto gamma : gammas)
+    {
+        s.S.set_gamma(gamma);
+        for (auto i = 0u; i < 256; i++)
+        {
+            const auto art = Color4ub{(u8)i, u8(255 - i), u8(i * 7), 255};
+            draw(art);
+            const auto pixel = s.pixel_at(lamp_pos);
+            if (gamma == tile_shader::art_gamma)
+                fm_assert_equal(art, pixel);
+            else
+                assert_colors_close(encoded_art(art, Vector3{1}, gamma), pixel, 1);
+        }
+    }
+
+    constexpr auto art = Color4ub{199, 127, 61, 255};
+    for (auto falloff : { light_falloff::linear, light_falloff::constant, light_falloff::quadratic })
+    {
+        s.draw_lightmap(falloff);
+        for (auto gamma : gammas)
+        {
+            s.S.set_gamma(gamma);
+            draw(art);
+            for (float t : { .13f, .37f, .61f, .83f })
+            {
+                const auto intensity = falloff == light_falloff::constant ? 1
+                                     : falloff == light_falloff::linear ? 1 - t : (1 - t) * (1 - t);
+                const auto pixel = s.pixel_at(lamp_pos - Vector2{t * s.lamp_range * tile_size_xy, 0});
+                assert_colors_close(encoded_art(art, s.linear_lamp_color() * intensity, gamma), pixel, 2);
+            }
+        }
+    }
 }
 
 void test_tuc_eviction()
@@ -439,6 +568,7 @@ void test_shader()
     test_lightmap_window_sized_doorway({1024, 768});
     // With its margins, this window's lightmap would be wider than GL::Texture2D::maxSize().
     test_lightmap_window_sized_doorway({GL::Texture2D::maxSize().x(), 768});
+    test_gamma();
 }
 
 } // namespace floormat::Test

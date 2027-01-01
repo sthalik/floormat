@@ -77,6 +77,9 @@ struct Block final
     char _pad0[12];
 };
 
+// accum holds linear light. 8 bits per channel would leave too few dark levels once gamma is applied.
+constexpr auto accum_format = GL::TextureFormat::RGBA16F;
+
 } // namespace
 
 auto lightmap_shader::make_framebuffer(Vector2i size, GL::SamplerWrapping wrapping, GL::SamplerFilter accum_filter)
@@ -88,7 +91,7 @@ auto lightmap_shader::make_framebuffer(Vector2i size, GL::SamplerWrapping wrappi
     framebuffer.scratch
         .setWrapping(wrapping)
         .setBorderColor(Color4{0, 0, 0, 1})
-        .setStorage(1, GL::TextureFormat::RGBA8, size)
+        .setStorage(1, GL::TextureFormat::R8, size)
         .setMinificationFilter(GL::SamplerFilter::Nearest)
         .setMagnificationFilter(GL::SamplerFilter::Nearest);
 
@@ -96,7 +99,7 @@ auto lightmap_shader::make_framebuffer(Vector2i size, GL::SamplerWrapping wrappi
     framebuffer.accum
         .setWrapping(wrapping)
         .setBorderColor(Color4{0, 0, 0, 1})
-        .setStorage(1, GL::TextureFormat::RGBA8, size)
+        .setStorage(1, accum_format, size)
         .setMinificationFilter(accum_filter)
         .setMagnificationFilter(accum_filter);
 
@@ -256,9 +259,10 @@ void lightmap_shader::add_light(Vector2 neighbor_offset, const light_s& light)
     const auto range = std::fmax(0.f, light.dist * tile_size<float>);
 
     const auto center = light.center + neighbor_offset * chunk_size<Vector2>;
+    const auto color = Vector4(light.color) / 255.f;
 
     Block block = {
-        .light_color = Vector4(light.color)  / 255.f,
+        .light_color = {Math::pow(color.rgb(), tile_shader::art_gamma), color.a()},
         .light_center = center,
         .range = range,
         .falloff = (u32)light.falloff,
@@ -332,21 +336,36 @@ void lightmap_shader::blur_accum_texture()
     constexpr auto num_box_blur_iterations = 3u;
 
     auto& target = *render_target;
+    if (!target.horizontally_blurred_accum.id())
+    {
+        const auto size = target.accum_fb.viewport().size();
+        target.horizontally_blurred_accum = GL::Texture2D{};
+        target.horizontally_blurred_accum
+            .setWrapping(GL::SamplerWrapping::ClampToEdge)
+            .setStorage(1, accum_format, size)
+            .setMinificationFilter(GL::SamplerFilter::Nearest)
+            .setMagnificationFilter(GL::SamplerFilter::Nearest);
+        target.horizontal_blur_fb = GL::Framebuffer{{ {}, size }};
+        target.horizontal_blur_fb
+            .attachTexture(GL::Framebuffer::ColorAttachment{0}, target.horizontally_blurred_accum, 0);
+    }
+
     GL::Renderer::disable(GL::Renderer::Feature::ScissorTest);
     using BlendFunction = Magnum::GL::Renderer::BlendFunction;
     GL::Renderer::setBlendFunction(BlendFunction::One, BlendFunction::Zero);
-    const auto accum_unit = tuc.bind(target.accum), scratch_unit = tuc.bind(target.scratch);
+    const auto accum_unit = tuc.bind(target.accum),
+               horizontally_blurred_accum_unit = tuc.bind(target.horizontally_blurred_accum);
 
     for (auto i = 0u; i < num_box_blur_iterations; i++)
     {
-        target.fb.bind();
+        target.horizontal_blur_fb.bind();
         setUniform(ModeUniform, BoxBlurHorizontalMode);
         setUniform(SamplerUniform, accum_unit);
         AbstractShaderProgram::draw(light_mesh);
 
         target.accum_fb.bind();
         setUniform(ModeUniform, BoxBlurVerticalMode);
-        setUniform(SamplerUniform, scratch_unit);
+        setUniform(SamplerUniform, horizontally_blurred_accum_unit);
         AbstractShaderProgram::draw(light_mesh);
     }
 }

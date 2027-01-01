@@ -31,6 +31,9 @@ struct tile_shader final : private GL::AbstractShaderProgram
     tile_shader& set_camera_offset(const Vector2d& camera_offset);
     Vector4 tint() const;
     tile_shader& set_tint(const Vector4& tint);
+    float gamma() const;
+    /// The display's gamma. At art_gamma, art without a lightmap is drawn unchanged.
+    tile_shader& set_gamma(float gamma);
     bool is_lightmap_enabled() const;
     /// window_rect is the texture's area in GL window coordinates (y up), min at texture coordinate (0, 0).
     /// floor_z is the world z of the floor the lightmap was computed for.
@@ -52,6 +55,7 @@ struct tile_shader final : private GL::AbstractShaderProgram
     template<typename T, typename... Xs> GL::AbstractShaderProgram& draw(GL::AbstractTexture& tex, T&& mesh, Xs&&... xs);
 
     static constexpr float foreshortening_factor = float{0.5};
+    static constexpr float art_gamma = 2.2f;
 
     tile_shader& set_sampler(Int sampler);
     Int sampler() const;
@@ -66,7 +70,8 @@ private:
         SamplerUniform = 4, LightmapSamplerUniform = 5,
         CameraDepthUniform = 6,
         LightmapOriginUniform = 7, LightmapSizeUniform = 8, LightmapFloorZUniform = 9,
-        UNIFORM_COUNT = 10
+        ArtExponentUniform = 10, LightExponentUniform = 11,
+        UNIFORM_COUNT = 12
     };
 
     void setUniform(Uniform u, auto value);
@@ -84,6 +89,8 @@ private:
         "lightmap_origin"_s,
         "lightmap_size"_s,
         "lightmap_floor_z"_s,
+        "art_exponent"_s,
+        "light_exponent"_s,
     };
 
     static constexpr StringView attribute_names[] = {
@@ -98,6 +105,7 @@ private:
     GL::Texture2D _lightmap_fallback;
     Range2D _lightmap_window_rect{{}, Vector2{1}};
     float _lightmap_floor_z = 0;
+    float _gamma = 0;
     Vector2d _camera_offset;
     Vector2i _camera_offsetʹ;
     Vector4 _tint, _real_tint;
