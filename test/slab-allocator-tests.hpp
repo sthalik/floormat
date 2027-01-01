@@ -33,6 +33,8 @@ static_assert(default_resource::size_class_index(32, 32) != default_resource::si
 static_assert(default_resource::size_class_index(default_resource::tunables.max_slab_bytes, 8192) <
               default_resource::num_size_classes);
 static_assert(default_resource::size_class_index(default_resource::tunables.max_slab_bytes + 1, 16) == (u32)-1);
+static_assert(default_resource::size_class_index((usize)-1, 32) == (u32)-1);
+static_assert(default_resource::size_class_index((usize)-31, 32) == (u32)-1);
 static_assert(can_allocate<default_resource, 16, 8192> && !can_allocate<default_resource, 16, 16384>);
 static_assert(!can_allocate<default_resource, 16, 0> && !can_allocate<default_resource, 16, 3>);
 static_assert(can_allocate_array<default_resource, 8192> && !can_allocate_array<default_resource, 16384>);
