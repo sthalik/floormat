@@ -1,78 +1,159 @@
 #include "wall-atlas.hpp"
-#include "magnum-vector.hpp"
-#include "corrade-string.hpp"
+#include "lisp-plist.hpp"
 #include "pass-mode.hpp"
-#include "json-helper.hpp"
-#include "corrade-array.hpp"
-#include "compat/exception.hpp"
 #include "compat/array-size.hpp"
-#include "compat/count-if.hpp"
-#include "compat/enumerate.hpp"
 #include "compat/equal.hpp"
+#include "compat/exception.hpp"
 #include "compat/zip.hpp"
 #include "loader/loader.hpp"
-#include "compat/slab-allocator.inl"
-#include <string_view>
-#include <cr/ArrayViewStl.h>
-#include <cr/StringStl.h>
-#include <cr/StringStlView.h>
-#include <mg/ImageView.h>
-#include <mg/ImageData.h>
-#include <nlohmann/json.hpp>
+#include <cr/GrowableArray.h>
 
 namespace floormat::Wall {
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Frame, offset, size)
-} // namespace floormat::Wall
 
-namespace nlohmann {
+namespace {
 
-using floormat::Wall::Frame;
-
-template<>
-struct adl_serializer<floormat::Wall::Frame> {
-    static void to_json(floormat::nlohmann_json& j, const Frame& val);
-    static void from_json(const floormat::nlohmann_json& j, Frame& val);
+// Group's bit-fields can't be passed to visit_fields() by reference.
+struct group_fields
+{
+    u32 offset = (u32)-1, count = 0;
+    Vector2ui pixel_size;
+    bool mirrored = false;
+    Direction_ from_rotation = Direction_::COUNT;
 };
 
-void adl_serializer<Frame>::to_json(floormat::nlohmann_json& j, const Frame& x) { using nlohmann::to_json; to_json(j, x); }
-void adl_serializer<Frame>::from_json(const floormat::nlohmann_json& j, Frame& x) { using nlohmann::from_json; from_json(j, x); }
+template<maybe_const<group_fields> T, typename F> void visit_fields(T& x, F& f)
+{
+    f.optional_field("offset"_s, x.offset, (u32)-1);
+    f.optional_field("count"_s, x.count);
+    f.optional_field("pixel-size"_s, x.pixel_size);
+    f.optional_field("mirrored"_s, x.mirrored);
+    f.optional_field("from-rotation"_s, x.from_rotation, Direction_::COUNT);
+}
 
-} // namespace nlohmann
+} // namespace
+
+template<maybe_const<Frame> T, typename F> static void visit_fields(T& x, F& f)
+{
+    f.required_field("offset"_s, x.offset);
+    f.required_field("size"_s, x.size);
+}
+
+template<maybe_const<Info> T, typename F> static void visit_fields(T& x, F& f)
+{
+    f.required_field("name"_s, x.name);
+    f.required_field("depth"_s, x.depth);
+    f.optional_field("pass-mode"_s, x.passability, Info{}.passability);
+}
+
+static void read_value(const lisp_file& file, const lisp::item& x, Direction_& dir)
+{
+    StringView name = file.symbol_name_of(x);
+    for (auto [dir_name, value] : wall_atlas::directions)
+        if (dir_name == name)
+        {
+            dir = value;
+            return;
+        }
+    file.error_at(x, "bad rotation name '{}'", name);
+}
+
+static void write_value(lisp::writer& writer, Direction_ dir)
+{
+    writer.write_symbol(direction_index_to_name((usize)dir));
+}
+
+static void read_value(const lisp_file& file, const lisp::item& x, Group& group)
+{
+    group_fields fields;
+    read_value(file, x, fields);
+    bool has_offset = fields.offset != (u32)-1;
+    if (has_offset != (fields.count != 0))
+        file.error_at(x, ":offset needs a :count above 0, and :count needs an :offset");
+    if (has_offset && fields.offset >= 1 << 20)
+        file.error_at(x, ":offset has to be below {}", 1 << 20);
+    group = {
+        .index = fields.offset, .count = fields.count, .pixel_size = fields.pixel_size,
+        .from_rotation = fields.from_rotation == Direction_::COUNT ? (u8)-1 : (u8)fields.from_rotation,
+        .mirrored = fields.mirrored, .is_defined = true,
+    };
+}
+
+static void write_value(lisp::writer& writer, const Group& group)
+{
+    floormat::write_value(writer, group_fields {
+        .offset = group.index, .count = group.count, .pixel_size = group.pixel_size, .mirrored = group.mirrored,
+        .from_rotation = group.from_rotation == (u8)-1 ? Direction_::COUNT : (Direction_)group.from_rotation,
+    });
+}
+
+static void read_value(const lisp_file& file, const lisp::item& x, Direction& dir)
+{
+    lisp_plist_reader plist{file, x};
+    for (auto [name, member, _] : Direction::groups)
+        plist.optional_field(name, dir.*member);
+    plist.check_unknown_keys();
+    dir.top.pixel_size = dir.top.pixel_size.flipped();
+}
+
+static void write_value(lisp::writer& writer, const Direction& dir)
+{
+    writer.begin_list();
+    for (auto [name, member, tag] : Direction::groups)
+        if (Group group = dir.*member; group.is_defined)
+        {
+            if (tag == Group_::top)
+                group.pixel_size = group.pixel_size.flipped();
+            writer.write_keyword(name);
+            write_value(writer, group);
+        }
+    writer.end_list();
+}
+
+bool detail::is_direction_defined(const Direction& dir)
+{
+    for (auto [_, ptr, _] : Direction::groups)
+    {
+        const auto& group = dir.*ptr;
+        if (group.is_defined)
+            return true;
+    }
+    return false;
+}
+
+} // namespace floormat::Wall
 
 namespace floormat {
 
 using namespace floormat::Wall;
 using namespace floormat::Wall::detail;
 
-namespace {
-
-struct direction_triple
+void read_value(const lisp_file& file, const lisp::item& x, wall_atlas_def& atlas) noexcept(false)
 {
-    Array<Direction> array;
-    std::array<DirArrayIndex, Direction_COUNT> map;
-    std::array<bool, Direction_COUNT> mask;
-};
-
-direction_triple read_all_directions(const nlohmann_json& jroot)
-{
-    const u32 count =
-        count_if(wall_atlas::directions, [&](const auto& d) { return jroot.contains(std::string_view{d.name}); });
-    direction_triple ret = { Array<Direction>{ValueInit, count}, {}, {}, };
-    auto& [array, map, mask] = ret;
-    u8 pos = 0;
-    for (const auto& [i, d] : enumerate(wall_atlas::directions))
+    lisp_plist_reader plist{file, x};
+    visit_fields(atlas.header, plist);
+    plist.optional_field("frames"_s, atlas.frames);
+    arrayReserve(atlas.direction_array, Direction_COUNT);
+    for (auto [name, dir] : wall_atlas::directions)
     {
-        if (jroot.contains(std::string_view{d.name}))
+        Direction direction;
+        plist.optional_field(name, direction);
+        if (is_direction_defined(direction))
         {
-            mask[i] = true;
-            map[i] = {.val = pos};
-            array[pos++] = read_direction_metadata(jroot, d.direction);
+            atlas.direction_mask[(usize)dir] = true;
+            atlas.direction_map[(usize)dir] = {.val = (u8)atlas.direction_array.size()};
+            arrayAppend(atlas.direction_array, direction);
         }
     }
-    return ret;
-}
+    plist.check_unknown_keys();
 
-} // namespace
+    if (!loader.check_atlas_name(atlas.header.name))
+        file.error_at(x, "invalid atlas name '{}'", atlas.header.name);
+    // a deeper wall reaches past chunk_collision_bounds
+    if (atlas.header.depth == 0 || atlas.header.depth > 0x100)
+        file.error_at(x, ":depth has to be from 1 to {}", 0x100);
+    if (atlas.direction_array.isEmpty())
+        file.error_at(x, "neither :n nor :w has a wall");
+}
 
 bool wall_atlas_def::operator==(const wall_atlas_def& other) const noexcept
 {
@@ -97,20 +178,7 @@ bool wall_atlas_def::operator==(const wall_atlas_def& other) const noexcept
 
 wall_atlas_def wall_atlas_def::deserialize(StringView filename)
 {
-    wall_atlas_def atlas;
-
-    const auto jroot = json_helper::from_json_(filename);
-    atlas.header = read_info_header(jroot);
-    fm_soft_assert(loader.check_atlas_name(atlas.header.name));
-    atlas.frames = read_all_frames(jroot);
-    auto [dirs, dir_indexes, mask] = read_all_directions(jroot);
-    fm_soft_assert(!dirs.isEmpty());
-    fm_soft_assert(dir_indexes != std::array<Wall::DirArrayIndex, Direction_COUNT>{});
-    atlas.direction_array = move(dirs);
-    atlas.direction_map = dir_indexes;
-    atlas.direction_mask = mask;
-
-    return atlas;
+    return lisp_helper::from_lisp<wall_atlas_def>(filename);
 }
 
 void wall_atlas_def::serialize(StringView filename, const Info& header,
@@ -118,23 +186,16 @@ void wall_atlas_def::serialize(StringView filename, const Info& header,
                                ArrayView<const Direction> dir_array,
                                std::array<DirArrayIndex, Direction_COUNT> dir_map)
 {
-    auto jroot = nlohmann_json{};
-
-    write_info_header(jroot, header);
-    write_all_frames(jroot, frames);
-
-    for (const auto [name_, dir] : wall_atlas::directions)
-        if (auto idx = dir_map[(usize)dir])
-        {
-            const auto& dir = dir_array[idx.val];
-            if (is_direction_defined(dir))
-            {
-                std::string_view name = {name_.data(), name_.size()};
-                write_direction_metadata(jroot[name], dir);
-            }
-        }
-
-    json_helper::to_json_(jroot, filename);
+    lisp::writer writer;
+    writer.begin_list();
+    lisp_plist_writer plist{writer};
+    visit_fields(header, plist);
+    for (auto [name, dir] : wall_atlas::directions)
+        if (auto i = dir_map[(usize)dir]; i && is_direction_defined(dir_array[i.val]))
+            plist.required_field(name, dir_array[i.val]);
+    plist.optional_field("frames"_s, frames);
+    writer.end_list();
+    lisp_helper::write_file(writer, filename);
 }
 
 void wall_atlas_def::serialize(StringView filename) const
@@ -148,177 +209,3 @@ void wall_atlas::serialize(StringView filename) const
 }
 
 } // namespace floormat
-
-namespace floormat::Wall::detail {
-
-Array<Frame> read_all_frames(const nlohmann_json& jroot)
-{
-    if (!jroot.contains("frames"))
-        return {};
-
-    Array<Frame> frames;
-    const auto& jframes = jroot["frames"];
-
-    fm_soft_assert(jframes.is_array());
-    const auto sz = jframes.size();
-    frames = Array<Frame>{ValueInit, sz};
-
-    for (auto i = 0uz; i < sz; i++)
-    {
-        const auto& jframe = jframes[i];
-        fm_soft_assert(jframe.is_object());
-        frames[i] = jframe;
-    }
-
-    return frames;
-}
-
-bool is_direction_defined(const Direction& dir)
-{
-    for (auto [_, ptr, _] : Direction::groups)
-    {
-        const auto& group = dir.*ptr;
-        if (group.is_defined)
-            return true;
-    }
-    return false;
-}
-
-// todo add test on dummy files that generates 100% coverage on the j.contains() blocks!
-
-Group read_group_metadata(const nlohmann_json& jgroup)
-{
-    fm_soft_assert(jgroup.is_object());
-    Group val;
-
-    {
-        int count = 0, index = -1;
-        bool has_count = jgroup.contains("count") && (count = jgroup["count"]) != 0,
-             has_index = jgroup.contains("offset") && (index = jgroup["offset"]) != -1;
-        fm_soft_assert(has_count == has_index);
-        fm_soft_assert(!has_index || index >= 0 && index < 1 << 20);
-        fm_soft_assert(count >= 0);
-        if (has_count)
-        {
-            val.index = (u32)index;
-            val.count = (u32)count;
-        }
-    }
-
-    if (jgroup.contains("pixel-size"))
-        val.pixel_size = jgroup["pixel-size"];
-    if (jgroup.contains("mirrored"))
-        val.mirrored = jgroup["mirrored"];
-    if (jgroup.contains("from-rotation") && !jgroup["from-rotation"].is_null())
-        val.from_rotation = direction_index_from_name(jgroup["from-rotation"]);
-
-    val.is_defined = true;
-    return val;
-}
-
-Direction read_direction_metadata(const nlohmann_json& jroot, Direction_ dir)
-{
-    const auto sʹ = direction_index_to_name((usize)dir);
-    fm_assert(sʹ.size() == 1);
-    std::string_view s = {sʹ.data(), sʹ.size()};
-    fm_assert(s.size() == 1);
-    if (!jroot.contains(s))
-        return {};
-    const auto& jdir = jroot[s];
-
-    Direction val;
-
-    for (auto [name, memfn, _] : Direction::groups)
-    {
-        std::string_view s = {name.data(), name.size()};
-        if (!jdir.contains(s))
-            continue;
-        val.*memfn = read_group_metadata(jdir[s]);
-    }
-
-    val.top.pixel_size = val.top.pixel_size.flipped();
-
-    return val;
-}
-
-Info read_info_header(const nlohmann_json& jroot)
-{
-    fm_soft_assert(jroot.contains(("name")));
-    fm_soft_assert(jroot.contains(("depth")));
-    // read signed first to catch nlohmann's negative→huge-unsigned wrap, as in serialize/anim.cpp
-    const i64 d = jroot["depth"];
-    // a deeper wall reaches past chunk_collision_bounds
-    fm_soft_assert(d > 0 && d <= 0x100);
-    Info val = {std::string{jroot["name"]}, (unsigned)d};
-    if (jroot.contains("pass-mode"))
-        val.passability = jroot["pass-mode"];
-    return val;
-}
-
-void write_all_frames(nlohmann_json& jroot, ArrayView<const Frame> array)
-{
-    auto jframes = nlohmann_json{};
-    for (const Frame& frame : array)
-    {
-        nlohmann_json jframe = frame;
-        jframes.push_back(move(jframe));
-    }
-    jroot["frames"] = move(jframes);
-}
-
-void write_group_metadata(nlohmann_json& jgroup, const Group& val)
-{
-    fm_assert(jgroup.is_null());
-    fm_assert(val.is_defined);
-
-    if (val.index != (u32)-1)
-        jgroup["offset"] = val.index;
-    else
-        jgroup["offset"] = -1;
-
-    jgroup["count"] = val.count;
-    jgroup["pixel-size"] = val.pixel_size;
-    jgroup["mirrored"] = val.mirrored;
-    if (val.from_rotation != (u8 )-1)
-        jgroup["from-rotation"] = direction_index_to_name(val.from_rotation);
-}
-
-void write_direction_metadata(nlohmann_json& jdir, const Direction& dir)
-{
-    for (auto [name, memfn, _] : Direction::groups)
-    {
-        const auto& group = dir.*memfn;
-        if (!group.is_defined)
-            continue;
-        std::string_view s = {name.data(), name.size()};
-        write_group_metadata(jdir[s], group);
-    }
-    if (jdir.contains("top"))
-    {
-        nlohmann_json& top = jdir["top"];
-        Vector2i vec = top["pixel-size"];
-        top["pixel-size"] = vec.flipped();
-    }
-}
-
-void write_all_directions(nlohmann_json& jroot, const wall_atlas& a)
-{
-    for (auto [name, i] : wall_atlas::directions)
-    {
-        if (const auto* dir = a.direction((usize)i))
-        {
-            auto jdir = nlohmann_json{};
-            write_direction_metadata(jdir, *dir);
-            jroot[std::string_view{name}] = move(jdir);
-        }
-    }
-}
-
-void write_info_header(nlohmann_json& jroot, const Info& info)
-{
-    jroot["name"] = info.name;
-    jroot["depth"] = info.depth;
-    jroot["pass-mode"] = info.passability;
-}
-
-} // namespace floormat::Wall::detail

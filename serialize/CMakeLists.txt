@@ -4,7 +4,7 @@ if(MSVC)
     add_compile_options(-EHsc)
 endif()
 
-file(GLOB sources CONFIGURE_DEPENDS "*.cpp" "../loader/*.cpp")
+file(GLOB sources CONFIGURE_DEPENDS "*.cpp" "../loader/*.cpp" "../lisp/heap-tree.cpp" "../lisp/writer.cpp")
 add_library(${self} OBJECT "${sources}")
 target_include_directories(${self} SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../external/magnum-plugins/src/external/stb")
 if(NOT MSVC)

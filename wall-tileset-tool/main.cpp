@@ -4,6 +4,7 @@
 #include "compat/fix-argv0.hpp"
 #include "compat/format.hpp"
 #include "compat/debug.hpp"
+#include "compat/exception.inl"
 #include "compat/enumerate.hpp"
 #include "compat/path.hpp"
 #include "src/tile-constants.hpp"
@@ -162,12 +163,12 @@ bool save_image(state st)
         return true;
 }
 
-bool save_json(state st)
+bool save_definition(state st)
 {
     using namespace floormat::Wall::detail;
     fm_assert(!st.new_atlas.frames.isEmpty());
     fm_assert(st.new_atlas.header.depth > 0);
-    auto filename = ""_s.join({Path::join(st.opts.output_dir, st.new_atlas.header.name), ".json"_s});
+    auto filename = ""_s.join({Path::join(st.opts.output_dir, st.new_atlas.header.name), ".sexp"_s});
     st.new_atlas.serialize(filename);
     return true;
 }
@@ -345,7 +346,7 @@ argument_tuple parse_cmdline(int argc, const char* const* argv) noexcept
 {
     Corrade::Utility::Arguments args{};
     args.addOption('o', "output"s, "\0"_s).setHelp("output"s, ""_s, "DIR"s);
-    args.addArgument("input.json"s);
+    args.addArgument("input.sexp"s);
     args.addOption('j', "threads"s, "0"s).setHelp("threads"s, "JPEG XL encoder threads, 0 for one per CPU thread"s, "N"s);
     args.addOption("jxl-effort"s, "11"s).setHelp("jxl-effort"s, "JPEG XL encoder effort, 1 to 11"s, "N"s);
     args.parse(argc, argv);
@@ -353,7 +354,7 @@ argument_tuple parse_cmdline(int argc, const char* const* argv) noexcept
     opts.num_threads = args.value<u32>("threads");
     opts.jxl_effort = args.value<u32>("jxl-effort");
 
-    opts.input_file = Path::join(loader.startup_directory(), args.value<StringView>("input.json"));
+    opts.input_file = Path::join(loader.startup_directory(), args.value<StringView>("input.sexp"));
     opts.input_dir = Path::path(opts.input_file);
     if (auto val = args.value<StringView>("output"); val != "\0"_s)
         opts.output_dir = Path::join(loader.startup_directory(), val);
@@ -403,7 +404,17 @@ int main(int argc, char** argv)
     if (!opts_ok)
         return usage(args);
 
-    auto old_atlas = wall_atlas_def::deserialize(opts.input_file);
+    wall_atlas_def old_atlas;
+    try
+    {
+        old_atlas = wall_atlas_def::deserialize(opts.input_file);
+    }
+    catch (const exception& e)
+    {
+        ERR << "fatal:" << e.what();
+        return EX_DATAERR;
+    }
+
     auto new_atlas = wall_atlas_def{};
     auto dest = cv::Mat4b{};
     auto error = EX_DATAERR;
@@ -429,7 +440,7 @@ int main(int argc, char** argv)
         .dest = dest,
         .error = error,
     };
-    if (!do_input_file(st) || !save_image(st) || !save_json(st))
+    if (!do_input_file(st) || !save_image(st) || !save_definition(st))
     {
         fm_assert(error);
         return error;

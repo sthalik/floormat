@@ -1,12 +1,11 @@
 #include "atlas.hpp"
 #include "compat/debug.hpp"
+#include "compat/exception.inl"
 #include "compat/sysexits.hpp"
 #include "compat/fix-argv0.hpp"
 #include "compat/path.hpp"
 #include "loader/loader.hpp"
-#include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
-#include "compat/slab-allocator.inl"
 #include <cr/GrowableArray.h>
 #include <cr/Pair.h>
 #include <cr/Arguments.h>
@@ -217,7 +216,7 @@ arg_tuple parse_cmdline(int argc, const char* const* argv) noexcept
 {
     Corrade::Utility::Arguments args{};
     args.addOption('o', "output").setHelp("output", "", "DIR")
-        .addArgument("input.json")
+        .addArgument("input.sexp")
         .addOption('W', "width", "")
         .addOption('H', "height", "")
         .addOption('F', "scale", "")
@@ -241,7 +240,7 @@ arg_tuple parse_cmdline(int argc, const char* const* argv) noexcept
         ERR << "fatal: --jxl-effort must be between 1 and 11";
         return { move(opts), move(args), false };
     }
-    opts.input_file = Path::join(loader.startup_directory(), args.value<StringView>("input.json"));
+    opts.input_file = Path::join(loader.startup_directory(), args.value<StringView>("input.sexp"));
     opts.input_dir = Path::path(opts.input_file);
 
     if (const auto output_dir = args.value<StringView>("output"); !output_dir.isEmpty())
@@ -268,7 +267,16 @@ int main(int argc, char** argv)
     if (!opts_ok)
         return usage(args);
 
-    auto anim_info = json_helper::from_json<anim_def>(opts.input_file);
+    anim_def anim_info;
+    try
+    {
+        anim_info = lisp_helper::from_lisp<anim_def>(opts.input_file);
+    }
+    catch (const exception& e)
+    {
+        Error{} << "error:" << e.what();
+        return EX_DATAERR;
+    }
 
     if (!loader.check_atlas_name(anim_info.object_name))
     {
@@ -304,7 +312,7 @@ int main(int argc, char** argv)
         return EX_CANTCREAT;
     }
     anim_info.pixel_size = Vector2ui(atlas.size());
-    json_helper::to_json<anim_def>(anim_info, Path::join(opts.output_dir, (base_name + ".json")));
+    lisp_helper::to_lisp(anim_info, Path::join(opts.output_dir, (base_name + ".sexp")));
 
     return 0;
 }

@@ -21,9 +21,7 @@
 #include "loader/ground-cell.hpp"
 #include "loader/wall-cell.hpp"
 #include "loader/scenery-cell.hpp"
-#include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
-#include "serialize/json-wrapper.hpp"
 #include <algorithm>
 #include <barrier>
 #include <chrono>
@@ -697,7 +695,7 @@ void make_generated_save(const String& filename)
     w.serialize(filename);
 }
 
-Array<String> json_paths_in(StringView dir, StringView excluded_name)
+Array<String> definition_paths_in(StringView dir)
 {
     const auto names = Path::list(dir, Path::ListFlag::SkipDirectories | Path::ListFlag::SkipDotAndDotDot |
                                            Path::ListFlag::SortAscending);
@@ -705,23 +703,23 @@ Array<String> json_paths_in(StringView dir, StringView excluded_name)
     Array<String> paths;
     arrayReserve(paths, names->size());
     for (const String& name : *names)
-        if (name.hasSuffix(".json"_s) && name != excluded_name)
+        if (name.hasSuffix(".sexp"_s))
             arrayAppend(paths, Path::join(dir, name));
     return paths;
 }
 
 auto make_json_atlas_defs_workload()
 {
-    Array<String> anim_paths = json_paths_in(loader.ANIM_PATH, {});
-    for (String& path : json_paths_in(loader.SCENERY_PATH, "scenery.json"_s))
+    Array<String> anim_paths = definition_paths_in(loader.ANIM_PATH);
+    for (String& path : definition_paths_in(loader.SCENERY_PATH))
         arrayAppend(anim_paths, std::move(path));
-    for (String& path : json_paths_in(Path::join(loader.SCENERY_PATH, "furniture"_s), {}))
+    for (String& path : definition_paths_in(Path::join(loader.SCENERY_PATH, "furniture"_s)))
         arrayAppend(anim_paths, std::move(path));
-    Array<String> wall_paths = json_paths_in(loader.WALL_TILESET_PATH, "walls.json"_s);
+    Array<String> wall_paths = definition_paths_in(loader.WALL_TILESET_PATH);
     auto run_workload = [anim_paths = std::move(anim_paths), wall_paths = std::move(wall_paths)] {
         for (const String& path : anim_paths)
         {
-            auto def = json_helper::from_json<anim_def>(path);
+            auto def = lisp_helper::from_lisp<anim_def>(path);
             benchmark::DoNotOptimize(&def);
         }
         for (const String& path : wall_paths)

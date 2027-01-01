@@ -76,7 +76,7 @@ void Test::test_json2()
     auto atlas1 = loader.invalid_ground_atlas().atlas;
     json_helper::to_json(atlas1, Path::join(output_dir, "atlas1.json"));
     auto atlas2 = loader.invalid_wall_atlas().atlas;
-    atlas2->serialize(Path::join(output_dir, "atlas2.json"));
+    atlas2->serialize(Path::join(output_dir, "atlas2.sexp"));
 }
 
 void Test::test_json3()
@@ -85,7 +85,7 @@ void Test::test_json3()
     auto atlas3 = loader.ground_atlas("metal1");
     json_helper::to_json(atlas3, Path::join(output_dir, "atlas3.json"));
     auto atlas4 = loader.wall_atlas("empty");
-    atlas4->serialize(Path::join(output_dir, "atlas4.json"));
+    atlas4->serialize(Path::join(output_dir, "atlas4.sexp"));
 }
 
 } // namespace floormat

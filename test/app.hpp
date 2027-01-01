@@ -20,6 +20,7 @@ bool has_gl_context();
 ScopeGuard silence_gl_debug_output();
 
 void test_alloc_trace_replay();
+void test_anim_def();
 void test_astar();
 void test_astar_pool();
 void test_atomic();

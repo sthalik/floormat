@@ -6,7 +6,6 @@
 #include "src/tile-defs.hpp"
 #include "src/sprite-atlas.hpp"
 #include "src/sprite-constants.hpp"
-#include "serialize/json-helper.hpp"
 #include "serialize/anim.hpp"
 #include "compat/exception.hpp"
 #include "compat/array-size.hpp"
@@ -14,6 +13,7 @@
 #include "compat/borrowed-ptr.hpp"
 #include "compat/path.hpp"
 #include "compat/slab-allocator.inl"
+#include <algorithm>
 #include <cr/Algorithms.h>
 #include <cr/GrowableArray.h>
 #include <cr/StridedArrayView.h>
@@ -105,8 +105,8 @@ auto anim_traits::make_invalid_atlas(StringView name, placeholder_anim_params pa
 auto anim_traits::make_atlas(StringView name, const Cell&) -> ::floormat::bptr<Atlas>
 {
     char buf[fm_FILENAME_MAX];
-    auto json_path = ::floormat::loader.make_atlas_path(buf, {}, name, ".json"_s);
-    auto anim_info = json_helper::from_json<struct anim_def>(json_path);
+    auto path = ::floormat::loader.make_atlas_path(buf, {}, name, ".sexp"_s);
+    auto anim_info = lisp_helper::from_lisp<struct anim_def>(path);
 
     for (anim_group& group : anim_info.groups)
     {
@@ -185,8 +185,8 @@ auto anim_traits::make_cell(StringView name) -> Optional<Cell>
     // Anims have no pre-loaded name list. Probe the file so a missing asset
     // returns {} and honors loader_policy instead of throwing from make_atlas().
     char buf[fm_FILENAME_MAX];
-    auto json_path = ::floormat::loader.make_atlas_path(buf, {}, name, ".json"_s);
-    if (!Path::exists(json_path))
+    auto path = ::floormat::loader.make_atlas_path(buf, {}, name, ".sexp"_s);
+    if (!Path::exists(path))
         return {};
     return { InPlace, Cell { .atlas = {}, .name = name } };
 }

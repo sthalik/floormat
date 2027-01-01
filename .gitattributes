@@ -7,7 +7,7 @@
 *.vert text eol=lf
 *.frag text eol=lf
 *.json text eol=lf
-*.json.bak -text
+*.sexp text eol=lf
 *.sh text eol=lf
 *.cmake text eol=lf
 *.conf text eol=lf
