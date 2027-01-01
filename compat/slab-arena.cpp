@@ -1985,14 +1985,19 @@ allocate_from_free_extent:
                     if (has_waited_for_held_locks || !a.give_back_empty_slabs_of_all_pools)
                     {
                         // Extents freed while this thread holds the lock stay on the pending list.
-                        if (!has_pending_extent(a))
+                        if (has_pending_extent(a))
+                        {
+                            free_pending_extents<DecommitPolicy>(a);
+                            goto search_free_lists;
+                        }
+                        // The last search left pools whose lock was held on this list, maybe with an empty slab.
+                        else if (atomic_load(&a.first_pool_needing_empty_slab_check, memory_order::relaxed) ==
+                                 (u32)-1)
                             fm_abort("slab::memory_resource: %zu-byte reservation used up",
                                      a.arena_reservation_bytes);
-                        free_pending_extents<DecommitPolicy>(a);
-                        goto search_free_lists;
                     }
                     // A pool off first_pool_needing_empty_slab_check's list can hold an empty slab.
-                    // Only the call before the abort waits for pool locks that other threads hold.
+                    // Only the calls after the first wait for pool locks that other threads hold.
                     const auto give_back_empty_slabs_of_all_pools = a.give_back_empty_slabs_of_all_pools;
                     void* const resource = a.resource;
                     unlock_arena<ThreadModel, DecommitPolicy>(a);

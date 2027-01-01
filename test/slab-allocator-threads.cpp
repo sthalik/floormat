@@ -1884,6 +1884,58 @@ void give_back_empty_slabs_then_free_array_while_arena_locked(void* resource, bo
     r.deallocate_array<16>(p, bytes);
 }
 
+void* buffer_freed_after_wait_for_held_locks = nullptr;
+
+// Empties the pool's slab after the wait for held locks, then holds the pool's lock as another thread would.
+template<typename R>
+void give_back_empty_slabs_then_empty_slab_and_lock_pool(void* resource, bool should_wait_for_held_locks) noexcept
+{
+    original_give_back_empty_slabs_of_all_pools(resource, should_wait_for_held_locks);
+    if (should_wait_for_held_locks && buffer_freed_after_wait_for_held_locks)
+    {
+        auto& r = *static_cast<R*>(resource);
+        r.template deallocate<16, 16>(buffer_freed_after_wait_for_held_locks);
+        buffer_freed_after_wait_for_held_locks = nullptr;
+        free_cached_buffers(r);
+        fm_assert(r.arena().first_pool_needing_empty_slab_check != (u32)-1);
+        slab::detail::lock_pool(const_cast<slab::detail::pool_state<multi_threaded>&>(
+            *r.template pool_state<16, 16>()));
+    }
+}
+
+template<typename R>
+void give_back_empty_slabs_then_unlock_pool(void* resource) noexcept
+{
+    original_give_back_empty_slabs(resource);
+    auto& s = const_cast<slab::detail::pool_state<multi_threaded>&>(
+        *static_cast<R*>(resource)->template pool_state<16, 16>());
+    if (s.is_locked)
+        slab::detail::unlock_pool(s);
+}
+
+// The last search before the abort skips a pool with an empty slab, since its lock is held.
+[[fm_noinline]] void test_full_reservation_reclaiming_slab_emptied_after_wait_for_held_locks()
+{
+    constexpr slab::tunables settings{.arena_reservation_bytes = 1 << 20,
+                                      .max_array_extent_bytes = 1 << 20,
+                                      .bytes_until_superpages = slab::tunables::no_superpages,
+                                      .thread_model = multi_threaded, .buffer_source = slab::buffer_source::slabs};
+    using R = slab::memory_resource<void, settings>;
+    R r;
+    buffer_freed_after_wait_for_held_locks = r.allocate<16, 16>();
+    auto& arena = const_cast<slab::detail::arena&>(r.arena());
+    original_give_back_empty_slabs = arena.give_back_empty_slabs;
+    original_give_back_empty_slabs_of_all_pools = arena.give_back_empty_slabs_of_all_pools;
+    arena.give_back_empty_slabs = &give_back_empty_slabs_then_unlock_pool<R>;
+    arena.give_back_empty_slabs_of_all_pools = &give_back_empty_slabs_then_empty_slab_and_lock_pool<R>;
+    void* const p = r.allocate_array<16>(1 << 20);
+    arena.give_back_empty_slabs = original_give_back_empty_slabs;
+    arena.give_back_empty_slabs_of_all_pools = original_give_back_empty_slabs_of_all_pools;
+    fm_assert(!buffer_freed_after_wait_for_held_locks);
+    fm_assert((r.num_committed_slabs<16, 16>() == 0));
+    r.deallocate_array<16>(p, 1 << 20);
+}
+
 // Leaves the array's extent on the pending list, as a free during another thread's unlock can.
 template<typename R>
 void free_array_while_other_thread_unlocks_arena(R& r, void* p, u32 bytes)
@@ -3003,6 +3055,7 @@ void Test::test_slab_allocator_threads()
     test_full_reservation_reclaiming_slab_of_locked_pool();
     test_release_unused_memory_giving_back_slab_of_locked_pool();
     test_full_reservation_taking_extent_freed_while_arena_locked();
+    test_full_reservation_reclaiming_slab_emptied_after_wait_for_held_locks();
     test_decommit_pass_started_by_extents_freed_while_recommitting();
     test_extents_left_on_pending_list();
     test_resource_destroyed_while_other_thread_exits();
