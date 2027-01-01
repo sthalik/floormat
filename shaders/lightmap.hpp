@@ -38,8 +38,8 @@ struct lightmap_shader final : GL::AbstractShaderProgram
     ~lightmap_shader() override;
 
     struct Framebuffer final {
-        GL::Framebuffer fb{NoCreate}, accum_fb{NoCreate};
-        GL::Texture2D scratch{NoCreate}, accum{NoCreate};
+        GL::Framebuffer fb{NoCreate}, accum_fb{NoCreate}, horizontal_blur_fb{NoCreate};
+        GL::Texture2D scratch{NoCreate}, accum{NoCreate}, horizontally_blurred_accum{NoCreate};
     };
 
     struct shadow_vertex {

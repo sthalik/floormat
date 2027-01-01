@@ -19,7 +19,7 @@ struct light_proto : object_proto
     float max_distance = 0;
     float radius = 0;
     Vector4ub color{255};
-    light_falloff falloff = light_falloff::linear;
+    light_falloff falloff = light_falloff::quadratic;
     bool enabled = true;
 };
 

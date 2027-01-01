@@ -46,6 +46,7 @@ tile_shader::tile_shader(texture_unit_cache& tuc) : tuc{tuc}
 
     set_scale({640, 480});
     set_tint({1, 1, 1, 1});
+    set_gamma(art_gamma);
     setUniform(OffsetUniform, Vector2(_real_camera_offsetʹ)*.5f);
     setUniform(CameraDepthUniform, floormat::Depth::bias);
     setUniform(EnableLightmapUniform, _enable_lightmap);
@@ -63,6 +64,7 @@ Vector2 tile_shader::scale() const { return _scale; }
 Vector2d tile_shader::camera_offset() const { return _camera_offset; }
 Vector2i tile_shader::camera_offsetʹ() const { return _camera_offsetʹ; }
 Vector4 tile_shader::tint() const { return _tint; }
+float tile_shader::gamma() const { return _gamma; }
 bool tile_shader::is_lightmap_enabled() const { return _enable_lightmap; }
 Int tile_shader::sampler() const { return _sampler; }
 
@@ -84,6 +86,18 @@ tile_shader& tile_shader::set_camera_offset(const Vector2d& camera_offset)
 tile_shader& tile_shader::set_tint(const Vector4& tint)
 {
     _tint = tint;
+    return *this;
+}
+
+tile_shader& tile_shader::set_gamma(float gamma)
+{
+    fm_assert(gamma > 0);
+    if (gamma != _gamma)
+    {
+        _gamma = gamma;
+        setUniform(ArtExponentUniform, art_gamma / gamma);
+        setUniform(LightExponentUniform, 1 / gamma);
+    }
     return *this;
 }
 
