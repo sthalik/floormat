@@ -1770,12 +1770,11 @@ void reserve_arena_addr_range(arena& a)
         const usize usable_bytes = (usize)a.max_bump_offset * 16;
         const u64 boundary_offset = a.bytes_until_superpages == no_superpages ? 0 : a.bytes_until_superpages;
         usize bytes_from_base = a.arena_reservation_bytes;
-        if (a.bytes_until_superpages != no_superpages && a.bytes_until_superpages < usable_bytes)
+        if (a.bytes_until_superpages != no_superpages && a.bytes_until_superpages < usable_bytes &&
+            superpages_enabled())
             bytes_from_base = a.bytes_until_superpages
                               + round_up(usable_bytes - a.bytes_until_superpages, superpage_bytes);
         else
-            a.bytes_until_superpages = no_superpages;
-        if (a.bytes_until_superpages != no_superpages && !superpages_enabled())
             a.bytes_until_superpages = no_superpages;
         const usize reservation_bytes = bytes_from_base + superpage_bytes;
 

@@ -490,6 +490,7 @@ MEMORY_BASIC_INFORMATION memory_basic_information(const void* p)
         const slab::allocator<test_object<bytes>, R> a{&r};
         char* const p = allocate_bytes(a);
         fm_assert(r.arena().bytes_until_superpages == slab::tunables::no_superpages);
+        fm_assert(r.arena().memory.size() == r.arena().arena_reservation_bytes + superpage_bytes);
         a.deallocate(p);
     }
     slab::detail::reenable_large_pages();
