@@ -1,5 +1,4 @@
 #include "scratch-buffer.inl"
-#include "assert.hpp"
 #include "spinlock.hpp"
 #include <new>
 #if fm_ASAN
@@ -42,7 +41,6 @@ void Pool::push(Buffer* buffer) noexcept
 
 void Buffer::allocate_memory(usize bytes)
 {
-    fm_assert(bytes == (u32)bytes);
     data = ::operator new(bytes, std::align_val_t{memory_alignment});
     capacity = bytes;
 }

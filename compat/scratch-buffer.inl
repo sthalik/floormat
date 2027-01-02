@@ -136,7 +136,8 @@ void ScratchBuffer<T>::reserve(u32 n)
             _data = new_data;
         }
 
-        _capacity = (u32)(_buffer->capacity / sizeof(T) - is_null_terminated);
+        const usize new_capacity = _buffer->capacity / sizeof(T) - is_null_terminated;
+        _capacity = new_capacity < ~u32{0} ? (u32)new_capacity : ~u32{0};
         _buffer->annotate_contiguous_container(_buffer->capacity, size_in_bytes(_size));
         if constexpr (is_null_terminated)
             _data[_size] = T{};
