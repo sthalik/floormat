@@ -48,6 +48,20 @@ u32 component_table<Components...>::insert_row(object_id id)
 }
 
 template<typename... Components>
+void component_table<Components...>::set_id(u32 row, object_id id) noexcept
+{
+    fm_assert(row < _size);
+    std::get<0>(_arrays).data()[row] = id;
+}
+
+template<typename... Components>
+void component_table<Components...>::reset_row(u32 row)
+{
+    fm_assert(row < _size);
+    std::apply([&](auto&... arrays) { (arrays.reset_value(row), ...); }, _arrays);
+}
+
+template<typename... Components>
 void component_table<Components...>::erase_row(u32 row)
 {
     fm_assert(row < _size);

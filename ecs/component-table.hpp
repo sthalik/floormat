@@ -127,6 +127,7 @@ public:
     component_table& operator=(component_table&& other) noexcept;
 
     u32 size() const noexcept;
+    u32 capacity() const noexcept;
     bool empty() const noexcept;
     ArrayView<const object_id> ids() const noexcept;
 
@@ -134,6 +135,9 @@ public:
     u32 insert_row(object_id id);
     // The last row, if it's another one, becomes this row. ids()[row] then tells whose row changed.
     void erase_row(u32 row);
+    // Sets the row's id to 0 and value-initializes its fields. No row moves.
+    void reset_row(u32 row);
+    void set_id(u32 row, object_id id) noexcept;
     // Returns the row's index in dst. Changes the rows here as erase_row() does.
     u32 move_row_to(component_table& dst, u32 row);
 
@@ -181,6 +185,12 @@ template<typename... Components>
 u32 component_table<Components...>::size() const noexcept
 {
     return _size;
+}
+
+template<typename... Components>
+u32 component_table<Components...>::capacity() const noexcept
+{
+    return _capacity;
 }
 
 template<typename... Components>

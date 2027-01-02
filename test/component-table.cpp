@@ -337,6 +337,13 @@ struct checked_table
         const u32 row = table.insert_row(e.id);
         fm_assert(owned_number::num_moves == num_moves);
         fm_assert(row == expected.size());
+        check_default_values(row);
+        set_values(row, e);
+        expected.push_back(move(e));
+    }
+
+    void check_default_values(u32 row) const
+    {
         const Table& t = table;
         fm_assert(t.template get<stats_field::level>(row) == 0);
         fm_assert(t.template get<stats_field::hit_points>(row) == 0);
@@ -347,7 +354,10 @@ struct checked_table
         fm_assert(t.template get<owner_field::name>(row).isEmpty());
         fm_assert(!t.template get<owner_field::number>(row).ptr);
         fm_assert(!t.template get<owner_field::locked>(row));
+    }
 
+    void set_values(u32 row, const expected_row& e)
+    {
         table.template get<stats_field::level>(row) = e.level;
         table[row].template get<stats_field::hit_points>() = e.hit_points;
         table.template get<stats_field::experience>(row) = e.experience;
@@ -357,7 +367,6 @@ struct checked_table
         table[row].template get<owner_field::name>() = e.name;
         table.template get<owner_field::number>(row) = owned_number{e.number};
         table[row].template get<owner_field::locked>() = e.is_locked;
-        expected.push_back(move(e));
     }
 
     void insert_random_rows(u32 count, object_id first_id, u64 seed)
@@ -453,6 +462,32 @@ void test_erase_row()
         erase_and_check(t.table.size() - 1);
     t.insert_random_rows(20, 1, 31);
     t.check();
+}
+
+template<typename Table>
+void test_reset_row()
+{
+    constexpr u32 num_rows = 23;
+    const live_counts counts;
+    checked_table<Table> t;
+    t.insert_random_rows(num_rows, 1, 83);
+    auto random = random_source{89};
+    for (const u32 row : {0u, 11u, num_rows - 1})
+    {
+        const u32 num_moves = owned_number::num_moves;
+        t.table.reset_row(row);
+        fm_assert(owned_number::num_moves == num_moves);
+        fm_assert(t.table.size() == num_rows && t.table.ids()[row] == 0);
+        t.check_default_values(row);
+        fm_assert(counted::num_live == counts.num_counted + (i32)num_rows);
+        fm_assert(owned_number::num_allocated == counts.num_owned + (i32)num_rows - 1);
+
+        t.expected[row] = random_row(1000 + row, random);
+        t.table.set_id(row, t.expected[row].id);
+        t.set_values(row, t.expected[row]);
+        t.check();
+        counts.check_added(num_rows);
+    }
 }
 
 template<typename Table>
@@ -670,6 +705,7 @@ template<typename Table>
 void test_table()
 {
     test_erase_row<Table>();
+    test_reset_row<Table>();
     test_move_row_to<Table>();
     test_references<Table>();
     test_lifetime<Table>();

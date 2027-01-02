@@ -40,6 +40,7 @@ public:
     void reallocate(u32 size, u32 capacity);
     // Value-initializes the new value. There must be room for it.
     void append(u32 size);
+    void reset_value(u32 i);
     // The last value moves to index i.
     void remove_unordered(u32 size, u32 i);
     // Appends value i to dst, then removes it here as remove_unordered() does.

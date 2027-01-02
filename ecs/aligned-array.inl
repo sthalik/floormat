@@ -83,6 +83,13 @@ void aligned_array<T>::append(u32 size)
 }
 
 template<typename T>
+void aligned_array<T>::reset_value(u32 i)
+{
+    std::destroy_at(_data + i);
+    std::construct_at(_data + i);
+}
+
+template<typename T>
 void aligned_array<T>::move_last_to(u32 size, u32 i) noexcept
 {
     using namespace detail::aligned_array_impl;
