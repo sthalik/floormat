@@ -1,6 +1,7 @@
 #pragma once
 #include "compat/is-one-of.hpp"
 #include "ecs/type-list.hpp"
+#include "ecs/aligned-array.hpp"
 #include <type_traits>
 
 namespace floormat {
@@ -118,6 +119,12 @@ using fields_of = field_list_traits<field_list_of<Component>>::fields;
 template<typename Component>
 using fields_per_array = field_list_traits<field_list_of<Component>>::fields_per_array;
 
+template<typename... Fields>
+consteval bool has_trivially_relocatable_fields(type_list<Fields...>)
+{
+    return (is_trivially_relocatable<typename Fields::type> && ...);
+}
+
 template<auto Enumerator, typename... Fields>
 consteval bool has_field(type_list<Fields...>)
 {
@@ -174,6 +181,11 @@ struct field_type
 } // namespace floormat::detail::component
 
 namespace floormat {
+
+// True when every field of every listed component is moved by copying its bytes.
+template<typename... Components>
+constexpr inline bool has_trivially_relocatable_fields =
+    (detail::component::has_trivially_relocatable_fields(detail::component::fields_of<Components>{}) && ...);
 
 // Exactly one of Components must have the enumerator's field enum.
 template<auto Enumerator, typename... Components>

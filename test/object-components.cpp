@@ -64,10 +64,6 @@ static_assert(std::is_same_v<decltype(bit_field_types(light_flags{})),
 static_assert(is_field_type_of_member<Hole, hole_field::height, decltype(hole::height)>);
 static_assert(is_field_type_of_member<Hole, hole_field::flags, decltype(hole::flags)>);
 
-static_assert(is_trivially_relocatable<field_type<renderable_field::atlas, Renderable>>);
-static_assert(is_trivially_relocatable<field_type<named_field::name, Named>>);
-static_assert(is_trivially_relocatable<field_type<scripted_field::script, Scripted>>);
-
 template<typename Archetype, typename... Components>
 constexpr inline bool has_components = is_subset_of<type_list<Components...>, Archetype>;
 

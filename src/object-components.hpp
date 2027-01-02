@@ -2,6 +2,7 @@
 #include "critter.hpp"
 #include "hole.hpp"
 #include "light-falloff.hpp"
+#include "ecs/aligned-array.hpp"
 #include "ecs/type-list.hpp"
 #include "ecs/component.hpp"
 #include "ecs/sort-by-name.hpp"
@@ -58,15 +59,18 @@ struct light_flags
     static consteval auto bit_field_names() { return std::array{ "falloff"_s, "enabled"_s }; }
 };
 
+template<> constexpr inline bool is_trivially_relocatable<global_coords> = true;
+
 template<> struct component_fields<Position>
 {
     static consteval auto fields()
     {
         using enum position_field;
         return field_list<
-            field<coord, global_coords>,
-            field<offset, Vector2b>,
-            field<z_offset, u8>>{};
+            interleaved_fields<
+                field<coord, global_coords>,
+                field<offset, Vector2b>,
+                field<z_offset, u8>>>{};
     }
 };
 
@@ -76,9 +80,10 @@ template<> struct component_fields<Collider>
     {
         using enum collider_field;
         return field_list<
-            field<bbox_offset, Vector2b>,
-            field<bbox_size, Vector2ub>,
-            field<pass, pass_mode>>{};
+            interleaved_fields<
+                field<bbox_offset, Vector2b>,
+                field<bbox_size, Vector2ub>,
+                field<pass, pass_mode>>>{};
     }
 };
 
@@ -88,10 +93,11 @@ template<> struct component_fields<Renderable>
     {
         using enum renderable_field;
         return field_list<
-            field<atlas, bptr<anim_atlas>>,
-            field<r, rotation>,
-            field<frame, u16>,
-            field<delta, u32>>{};
+            interleaved_fields<
+                field<atlas, bptr<anim_atlas>>,
+                field<r, rotation>,
+                field<frame, u16>,
+                field<delta, u32>>>{};
     }
 };
 
@@ -192,6 +198,10 @@ template<> struct component_fields<Hole>
             field<flags, hole_proto::Flags>>{};
     }
 };
+
+static_assert(has_trivially_relocatable_fields<Position, Collider, Renderable, Persistence, Scenery, Interactible,
+                                               Door, Critter, Named, Scripted, Light, Hole>,
+              "specialize is_trivially_relocatable for the field's type");
 
 template<typename... Components>
 using object_archetype = sort_by_name<type_list, Position, Collider, Renderable, Persistence, Components...>;
