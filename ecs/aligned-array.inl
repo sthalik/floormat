@@ -30,7 +30,7 @@ void unpoison([[maybe_unused]] const T* data, [[maybe_unused]] usize count) noex
 template<typename T>
 void move_to_unused_memory(T* to, T* from, u32 count) noexcept
 {
-    if constexpr (is_bitwise_movable<T>)
+    if constexpr (is_trivially_relocatable<T>)
     {
         if (count)
             std::memcpy((void*)to, (const void*)from, count * sizeof(T));

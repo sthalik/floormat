@@ -79,7 +79,7 @@ struct Velocity;
 
 namespace floormat {
 
-template<> constexpr inline bool is_bitwise_movable<component_table_test::owned_number> = true;
+template<> constexpr inline bool is_trivially_relocatable<component_table_test::owned_number> = true;
 
 template<> struct component_fields<component_table_test::separate::Stats>
 {
@@ -279,7 +279,7 @@ static_assert(is_table_interface_correct<interleaved_table>);
 static_assert(is_table_interface_correct<mixed_table>);
 static_assert(is_table_interface_correct<reordered_table>);
 
-static_assert(is_bitwise_movable<u32> && is_bitwise_movable<String> && !is_bitwise_movable<counted>);
+static_assert(is_trivially_relocatable<u32> && is_trivially_relocatable<String> && !is_trivially_relocatable<counted>);
 
 static_assert(enumerator_name<label_field::tracked> == "tracked"_s);
 

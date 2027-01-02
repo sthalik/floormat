@@ -74,8 +74,8 @@ struct field_location
 namespace floormat {
 
 template<typename... Fields>
-constexpr inline bool is_bitwise_movable<detail::component_table::interleaved_element<Fields...>> =
-    (is_bitwise_movable<typename Fields::type> && ...);
+constexpr inline bool is_trivially_relocatable<detail::component_table::interleaved_element<Fields...>> =
+    (is_trivially_relocatable<typename Fields::type> && ...);
 
 // Refers to one row of a component_table. Inserting, erasing or moving any row of its table invalidates it.
 template<typename Table>

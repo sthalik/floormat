@@ -9,10 +9,10 @@ namespace floormat {
 template<typename S, typename Obj> class Script;
 
 // True when copying a T's bytes moves it, if the old bytes are then forgotten without running the destructor.
-template<typename T> constexpr inline bool is_bitwise_movable = std::is_trivially_copyable_v<T>;
-template<typename T, typename Policy> constexpr inline bool is_bitwise_movable<basic_bptr<T, Policy>> = true;
-template<> constexpr inline bool is_bitwise_movable<String> = true;
-template<typename S, typename Obj> constexpr inline bool is_bitwise_movable<Script<S, Obj>> = true;
+template<typename T> constexpr inline bool is_trivially_relocatable = std::is_trivially_copyable_v<T>;
+template<typename T, typename Policy> constexpr inline bool is_trivially_relocatable<basic_bptr<T, Policy>> = true;
+template<> constexpr inline bool is_trivially_relocatable<String> = true;
+template<typename S, typename Obj> constexpr inline bool is_trivially_relocatable<Script<S, Obj>> = true;
 
 // Starts on a 64-byte boundary. Its owner keeps the size and capacity, which arrays of one length can share.
 // The destructor only frees the memory, so the owner calls clear() first.
