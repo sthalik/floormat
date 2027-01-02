@@ -8,6 +8,8 @@
  (:name "chair1" :type generic :atlas-name "furniture/chair1" :pass-mode shoot-through)
  (:name "chair4" :type generic :atlas-name "furniture/chair4" :pass-mode shoot-through)
  (:name "drawers1" :type generic :atlas-name "furniture/drawers1" :pass-mode shoot-through)
+ (:name "lantern1" :type generic :atlas-name "lantern1" :pass-mode shoot-through
+  :bbox-offset (0 0) :bbox-size (36 36))
  (:name "shelf1" :type generic :atlas-name "furniture/shelf1" :pass-mode shoot-through)
  (:name "shelf3" :type generic :atlas-name "furniture/shelf3" :pass-mode shoot-through)
  (:name "shelf4" :type generic :atlas-name "furniture/shelf4" :pass-mode shoot-through
