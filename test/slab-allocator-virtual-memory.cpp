@@ -2,6 +2,7 @@
 #include "compat/slab-allocator-std.hpp"
 #include "slab-allocator-tests.hpp"
 #include "compat/superpage.hpp"
+#include "compat/valgrind.hpp"
 #include "compat/virtual-memory.hpp"
 #include "random/random.hpp"
 #include <cstring>
@@ -1484,8 +1485,12 @@ void run_slab_allocator_virtual_memory_tests()
 #endif
     test_guard_pages_in_slab_allocator();
 #if defined _WIN32 || defined __linux__
-    test_pool_pointer_pages_committed_as_size_classes_get_used();
-    test_pools_without_slabs_reserving_no_memory();
+    // Valgrind maps memory of its own, which process_memory_usage() counts.
+    if (!is_valgrind())
+    {
+        test_pool_pointer_pages_committed_as_size_classes_get_used();
+        test_pools_without_slabs_reserving_no_memory();
+    }
 #endif
     test_release_unused_memory<single_threaded>();
     test_release_unused_memory<multi_threaded>();
