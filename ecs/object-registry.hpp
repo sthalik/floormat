@@ -6,6 +6,7 @@
 #include "ecs/aligned-array.hpp"
 #include "ecs/component.hpp"
 #include "ecs/component-table.hpp"
+#include "ecs/entity-range.hpp"
 #include "ecs/object-handle.hpp"
 #include "ecs/type-list.hpp"
 #include <tuple>
@@ -26,6 +27,7 @@ class object_registry<type_list<SharedComponents...>, OptionalComponents...> fin
     static_assert(types_are_distinct<SharedComponents..., OptionalComponents...>, "a component is listed twice");
 
     friend struct Test::object_registry_access;
+    template<typename Registry, typename... Components> friend class entity_ref;
 
     static constexpr u32 no_row = (u32)-1;
     // No object gets this generation. A row that reaches it is never used again.
@@ -82,6 +84,8 @@ public:
     template<auto Enumerator> auto field_array(this auto& self) noexcept;
     // Returns the id of the object that each element of the component's field arrays belongs to, or 0 for none.
     template<typename Component> ArrayView<const object_id> ids() const noexcept;
+    // Returns the objects that have all of Components. Each may be const, which makes its fields read-only.
+    template<typename... Components> auto entities(this auto& self) noexcept;
 
     void reserve(u32 num_objects);
 };
@@ -167,6 +171,21 @@ template<typename Component>
 ArrayView<const object_id> object_registry<type_list<SharedComponents...>, OptionalComponents...>::ids() const noexcept
 {
     return table_of<Component>().ids();
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<typename... Components>
+auto object_registry<type_list<SharedComponents...>, OptionalComponents...>::entities(this auto& self) noexcept
+{
+    static_assert((is_one_of<std::remove_const_t<Components>, SharedComponents..., OptionalComponents...> && ...),
+                  "the registry has no such component");
+    // No other table is as long as the shared one, whose row 0 never has an object.
+    ArrayView<const object_id> smallest = self._shared_table.ids();
+    for (const auto ids : { self.template ids<std::remove_const_t<Components>>()... })
+        if (ids.size() < smallest.size())
+            smallest = ids;
+    using range = entity_range<std::remove_reference_t<decltype(self)>, Components...>;
+    return range{self, smallest.data(), 0, (u32)smallest.size()};
 }
 
 } // namespace floormat

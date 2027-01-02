@@ -12,6 +12,7 @@ class object_handle final
     static_assert(types_are_distinct<Components...>, "a component is listed twice");
 
     template<typename SharedComponents, typename... OptionalComponents> friend class object_registry;
+    template<typename Registry, typename... OtherComponents> friend class entity_ref;
 
     object_id _id = 0;
 

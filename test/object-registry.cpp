@@ -1,4 +1,6 @@
 #include "app.hpp"
+#include "compat/thread-pool.hpp"
+#include "ecs/executor.hpp"
 #include "ecs/object-registry.inl"
 #include "random/random.hpp"
 #include <type_traits>
@@ -7,6 +9,7 @@
 #include <cr/Format.h>
 #include <cr/String.h>
 #include <cr/StridedArrayView.h>
+#include <mg/Functions.h>
 
 namespace floormat::object_registry_test {
 
@@ -144,6 +147,29 @@ static_assert(!std::is_convertible_v<object_handle<>, object_id> && !std::is_con
 static_assert(sizeof(object_handle<Health, Label>) == sizeof(object_id));
 static_assert(std::is_trivially_copyable_v<object_handle<Health>>);
 
+template<typename Registry, typename... Components>
+using entity_of = std::remove_cvref_t<decltype(*std::declval<Registry&>().template entities<Components...>().begin())>;
+
+template<typename Entity, auto Enumerator, typename T>
+constexpr inline bool is_entity_get_type =
+    std::is_same_v<decltype(std::declval<const Entity&>().template get<Enumerator>()), T>;
+
+static_assert(is_entity_get_type<entity_of<registry, Health, Place>, health_field::hit_points, u32&>);
+static_assert(is_entity_get_type<entity_of<registry, const Health, Place>, health_field::hit_points, const u32&>);
+static_assert(is_entity_get_type<entity_of<registry, const Health, Place>, place_field::x, i32&>);
+static_assert(is_entity_get_type<entity_of<registry, const Place>, place_field::x, const i32&>);
+static_assert(is_entity_get_type<entity_of<const registry, Health, Place>, place_field::x, const i32&>);
+
+template<typename Entity, auto Enumerator>
+concept can_entity_get = requires(const Entity& entity) { entity.template get<Enumerator>(); };
+
+static_assert(can_entity_get<entity_of<registry, Health>, health_field::hit_points>);
+static_assert(!can_entity_get<entity_of<registry, Health>, label_field::text>);
+static_assert(!can_entity_get<entity_of<registry, Health>, place_field::x>);
+
+static_assert(std::is_same_v<decltype(std::declval<entity_of<registry, const Health, Label>>().handle()),
+                             object_handle<Health, Label>>);
+
 namespace {
 
 constexpr u32 has_health = 1, has_label = 2, is_marked = 4, num_combinations = 8;
@@ -261,6 +287,37 @@ struct checked_registry
         fm_assert(num_found == num_expected);
     }
 
+    template<typename... Components>
+    void check_entities(u32 combination) const
+    {
+        const auto range = r.entities<Components...>();
+        usize smallest_size = (usize)-1;
+        for (const usize size : { r.ids<Components>().size()... })
+            smallest_size = size < smallest_size ? size : smallest_size;
+        fm_assert(range.num_rows() == smallest_size);
+
+        std::vector<bool> visited_rows(r.ids<Place>().size());
+        u32 num_expected = 0, num_visited = 0;
+        for (const auto& e : expected)
+            num_expected += (e.combination & combination) == combination;
+        for (const auto& entity : range)
+        {
+            const object_handle<Components...> object = entity.handle();
+            fm_assert(r.find_handle<Components...>(object) == object);
+            const auto row = (u32)object.raw_object_id();
+            fm_assert(!visited_rows[row]);
+            visited_rows[row] = true;
+            num_visited++;
+            if constexpr (is_one_of<Place, Components...>)
+                fm_assert(&entity.template get<place_field::y>() == &r.get<place_field::y>(object));
+            if constexpr (is_one_of<Health, Components...>)
+                fm_assert(&entity.template get<health_field::regeneration>() == &r.get<health_field::regeneration>(object));
+            if constexpr (is_one_of<Label, Components...>)
+                fm_assert(&entity.template get<label_field::text>() == &r.get<label_field::text>(object));
+        }
+        fm_assert(num_visited == num_expected);
+    }
+
     void check() const
     {
         for (const auto& e : expected)
@@ -282,6 +339,13 @@ struct checked_registry
         check_ids<Health>(has_health);
         check_ids<Label>(has_label);
         check_ids<Marked>(is_marked);
+        check_entities<Place>(0);
+        check_entities<Health>(has_health);
+        check_entities<Place, Marked>(is_marked);
+        check_entities<Label, Owner, Place>(has_label);
+        check_entities<Health, Label>(has_health|has_label);
+        check_entities<Marked, Place, Health>(is_marked|has_health);
+        check_entities<Label, Marked, Health>(is_marked|has_health|has_label);
         fm_assert(r.field_array<place_field::x>().size() == r.ids<Place>().size());
         fm_assert(r.field_array<health_field::hit_points>().size() == r.ids<Health>().size());
         for (u32 row = 0; row < r.ids<Health>().size(); row++)
@@ -387,6 +451,81 @@ void test_handles()
     fm_assert(!r.is_alive(empty) && !r.has_component<Health>(empty) && !r.find_handle<>(empty));
 }
 
+template<typename... Components>
+void test_slices(registry& r)
+{
+    std::vector<object_handle<>> objects;
+    const auto range = r.entities<Components...>();
+    for (const auto& entity : range)
+        objects.push_back(entity.handle());
+
+    for (const u32 num_rows_in_slice : { 1u, 3u, 64u, range.num_rows() })
+    {
+        u32 i = 0;
+        for (u32 begin = 0; begin < range.num_rows(); begin += num_rows_in_slice)
+        {
+            const u32 end = Math::min(begin + num_rows_in_slice, range.num_rows());
+            const auto slice = range.slice(begin, end);
+            fm_assert(slice.num_rows() == end - begin);
+            const u32 middle = (end - begin) / 2;
+            for (const auto& half : { slice.slice(0, middle), slice.slice(middle, end - begin) })
+                for (const auto& entity : half)
+                    fm_assert(entity.handle() == objects[i++]);
+        }
+        fm_assert(i == objects.size());
+    }
+}
+
+void test_entities()
+{
+    checked_registry c{107};
+    fm_assert(c.r.entities<Place>().begin() == c.r.entities<Place>().end());
+    fm_assert(c.r.entities<Health>().begin() == c.r.entities<Health>().end());
+
+    for (u32 i = 0; i < 400; i++)
+        c.make(c.random_below(num_combinations));
+    for (u32 i = 0; i < 100; i++)
+        c.erase(c.random_below((u32)c.expected.size()));
+    test_slices<Place>(c.r);
+    test_slices<Health>(c.r);
+    test_slices<const Health, Label, Place>(c.r);
+
+    for (const auto& entity : c.r.entities<const Health, Place>())
+        entity.get<place_field::x>() = (i32)entity.get<health_field::hit_points>();
+    for (auto& e : c.expected)
+        if (e.combination & has_health)
+            e.x = (i32)e.hit_points;
+    c.check();
+}
+
+void test_entities_in_tasks()
+{
+    ThreadPool pool{4};
+    Executor executor{pool};
+    checked_registry c{109};
+    for (u32 i = 0; i < 3000; i++)
+        c.make(c.random_below(num_combinations));
+
+    const auto range = c.r.entities<Health, const Label, Place>();
+    for (u32 i = 0; i < 10; i++)
+        executor.parallel_for(range.num_rows(), 64, [&](u32 begin, u32 end, ExecutorThread&) noexcept {
+            for (const auto& entity : range.slice(begin, end))
+            {
+                entity.get<health_field::hit_points>()++;
+                entity.get<place_field::x>() = (i32)entity.get<label_field::text>().size();
+            }
+        });
+
+    constexpr u32 health_and_label = has_health|has_label;
+    for (auto& e : c.expected)
+        if ((e.combination & health_and_label) == health_and_label)
+        {
+            e.hit_points += 10;
+            e.x = (i32)e.text.size();
+        }
+    c.check();
+}
+
 void test_ids_of_no_object()
 {
     registry r;
@@ -450,6 +589,8 @@ void Test::test_object_registry()
     test_random_operations();
     test_erased_object();
     test_handles();
+    test_entities();
+    test_entities_in_tasks();
     test_ids_of_no_object();
     test_last_generation();
     test_reserve();
