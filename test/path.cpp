@@ -1003,6 +1003,57 @@ void test_copy()
                 "Path::copy(): can't open nonexistent for reading: error 2 ("_s);
 }
 
+void check_copy_same_file(StringView from, StringView to)
+{
+    fm_assert(Path::write(from, file_data));
+    String warning;
+    {
+        const Corrade::Utility::Warning redirect{&warning};
+        fm_assert(Path::copy(from, to));
+    }
+    fm_assert_equal(""_s.join({"Path::copy(): "_s, from, " and "_s, to, " are the same file, nothing to do\n"_s}),
+                    warning);
+    check_file(from, file_data);
+}
+
+void test_copy_same_file()
+{
+    const String file = in_test_dir("copy-same-file"_s), hard_link = in_test_dir("copy-same-file-link"_s);
+    check_copy_same_file(file, file);
+    check_copy_same_file(file, in_test_dir("./copy-same-file"_s));
+
+    remove_if_exists(hard_link);
+#ifdef _WIN32
+    ScratchBuffer<wchar_t> wide_link, wide_file;
+    fm_assert(CreateHardLinkW(utf8_to_utf16(wide_link, hard_link), utf8_to_utf16(wide_file, file), nullptr));
+#else
+    fm_assert(::link(file.data(), hard_link.data()) == 0);
+#endif
+    check_copy_same_file(file, hard_link);
+}
+
+void test_copy_truncate()
+{
+    const String from = in_test_dir("copy-short"_s), to = in_test_dir("copy-longer"_s);
+    fm_assert(Path::write(from, "hello"_s));
+    fm_assert(Path::write(to, file_data));
+#ifdef _WIN32
+    {
+        // Windows opens a mapped file for writing but doesn't truncate it.
+        const auto mapped = Path::map(to);
+        fm_assert(mapped);
+        check_fails([&] { return Path::copy(from, to); },
+                    error_for("Path::copy(): can't truncate "_s, to, ": error 13 ("_s));
+        check_file(to, file_data);
+    }
+#else
+    // Linux can't truncate a device, and the copy has to succeed anyway.
+    fm_assert(Path::copy(from, "/dev/null"_s));
+#endif
+    fm_assert(Path::copy(from, to));
+    check_file(to, "hello"_s);
+}
+
 void test_io_errors()
 {
 #ifdef _WIN32
@@ -1186,6 +1237,8 @@ void test_path()
     test_read();
     test_write();
     test_copy();
+    test_copy_same_file();
+    test_copy_truncate();
     test_io_errors();
 
     test_map_file();

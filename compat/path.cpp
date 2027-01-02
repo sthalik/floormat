@@ -1610,11 +1610,12 @@ bool copy(const Containers::StringView from, const Containers::StringView to) {
     }
     #endif
 
-    // XXX BUG: if both paths name the same file, opening it for writing empties it. - Claude
+    /* Opening with "wb" would truncate right away, losing the contents if both
+       paths point to the same file */
     #ifndef CORRADE_TARGET_WINDOWS
-    std::FILE* const out = std::fopen(Containers::String::nullTerminatedView(to).data(), "wb");
+    std::FILE* const out = std::fopen(Containers::String::nullTerminatedView(to).data(), "ab");
     #else
-    std::FILE* const out = _wfopen(utf8_to_utf16(pathBuffer, to), L"wb");
+    std::FILE* const out = _wfopen(utf8_to_utf16(pathBuffer, to), L"ab");
     #endif
     if(!out) {
         Error err;
@@ -1624,6 +1625,44 @@ bool copy(const Containers::StringView from, const Containers::StringView to) {
     }
 
     Containers::ScopeGuard exitOut{out, std::fclose};
+
+    #if defined(CORRADE_TARGET_UNIX) || defined(CORRADE_TARGET_EMSCRIPTEN)
+    struct stat inStat, outStat;
+    const bool isSameFile = fstat(fileno(in), &inStat) == 0 &&
+        fstat(fileno(out), &outStat) == 0 &&
+        S_ISREG(inStat.st_mode) &&
+        inStat.st_dev == outStat.st_dev &&
+        inStat.st_ino == outStat.st_ino;
+    #elif defined(CORRADE_TARGET_WINDOWS) && !defined(CORRADE_TARGET_WINDOWS_RT)
+    /* The CRT fstat() doesn't fill st_ino */
+    BY_HANDLE_FILE_INFORMATION inInfo, outInfo;
+    const bool isSameFile = GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(in))), &inInfo) &&
+        GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(out))), &outInfo) &&
+        inInfo.dwVolumeSerialNumber == outInfo.dwVolumeSerialNumber &&
+        inInfo.nFileIndexHigh == outInfo.nFileIndexHigh &&
+        inInfo.nFileIndexLow == outInfo.nFileIndexLow &&
+        /* The 64-bit index isn't guaranteed to be unique on ReFS */
+        CompareFileTime(&inInfo.ftCreationTime, &outInfo.ftCreationTime) == 0;
+    #else
+    const bool isSameFile = false;
+    #endif
+    if(isSameFile) {
+        Utility::Warning{} << "Path::copy():" << from << "and" << to << "are the same file, nothing to do";
+        return true;
+    }
+
+    /* Devices and pipes can't be truncated, which is reported as EINVAL */
+    #ifndef CORRADE_TARGET_WINDOWS
+    if(ftruncate(fileno(out), 0) != 0 && errno != EINVAL)
+    #else
+    if(_chsize_s(_fileno(out), 0) != 0 && errno != EINVAL)
+    #endif
+    {
+        Error err;
+        err << "Path::copy(): can't truncate" << to << Debug::nospace << ":";
+        Utility::Implementation::printErrnoErrorString(err, errno);
+        return false;
+    }
 
     #if defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L
     /* As noted in https://eklitzke.org/efficient-file-copying-on-linux, might
