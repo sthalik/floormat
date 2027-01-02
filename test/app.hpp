@@ -77,6 +77,7 @@ void test_inplace_array();
 void test_inplace_function();
 void test_latch();
 void test_lisp_heap_tree();
+void test_lisp_long_text();
 void test_lisp_keyword_with_underscore();
 void test_lisp_name_with_control_character();
 void test_lisp_reader();

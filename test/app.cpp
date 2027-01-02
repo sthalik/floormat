@@ -187,6 +187,8 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_saves),
     FM_TEST_GL(test_sprites),
     FM_TEST(test_multi_level_table),
+    // Comes last because ScratchBuffer never frees the 1.7 GiB that read_text() takes from it.
+    FM_TEST(test_lisp_long_text),
 };
 
 #undef FM_XFAIL_TEST

@@ -6,6 +6,8 @@
 #include "compat/array-size.hpp"
 #include "compat/contains.hpp"
 #include "compat/heap-array.inl"
+#include "compat/valgrind.hpp"
+#include <cr/Algorithms.h>
 
 namespace floormat::Test {
 
@@ -978,6 +980,201 @@ bool is_life_read()
            && num_items_of_kind(item_kind::string) == 5 && num_items_of_kind(item_kind::list) == 219 && tree.items.size() == 385 + 18 + 5 + 219;
 }
 
+constexpr usize max_rule_size = 600;
+
+struct rule_writer
+{
+    written_text out;
+    u64 state;
+
+    u32 random_below(u32 n) { return u32(next_random(state) % n); }
+    template<usize N> void add_any_of(const StringView (&texts)[N]) { out.add(texts[random_below(N)]); }
+    void add_count(u32 n) { write_number(out, {i32(n), 0}); }
+    void add_fraction()
+    {
+        write_number(out, fixed_point::from_bits(next_random(state) % (u64{2} << 32) - (u64{1} << 32)));
+    }
+    void add_line(u32 depth)
+    {
+        out.add('\n');
+        for (u32 i = 0; i < depth * 2; i++)
+            out.add(' ');
+    }
+    void add_name()
+    {
+        constexpr StringView first_parts[] = {"bogu"_s, "brzeti"_s, "dobro"_s, "jaro"_s, "kazi"_s, "ludo"_s, "mści"_s, "prze"_s,
+                                              "raci"_s, "sobie"_s, "stani"_s, "świeto"_s, "wielo"_s, "włodzi"_s, "zdzi"_s, "żeli"_s};
+        constexpr StringView last_parts[] = {"bor"_s, "chna"_s, "gniew"_s, "mir"_s, "mysł"_s, "rad"_s, "sław"_s, "wit"_s};
+        constexpr StringView places[] = {"łęczna"_s, "młyn"_s, "nowy-dwór"_s, "rzeszów"_s, "stary-sącz"_s, "żnin"_s};
+        add_any_of(first_parts);
+        add_any_of(last_parts);
+        if (random_below(3))
+        {
+            out.add("-z-"_s);
+            add_any_of(places);
+        }
+    }
+    void add_sentence()
+    {
+        constexpr StringView openings[] = {"Psst."_s, "By the gods!"_s, "You didn't hear this from me;"_s, "(whispers)"_s,
+                                           "\\o/"_s, "Źle, bardzo źle."_s};
+        constexpr StringView claims[] = {"the miller's \"flour\" is chalk"_s, "somebody sold the bell; again"_s,
+                                         "#| nobody |# saw the knife"_s, "he owes me 12.5 crowns"_s,
+                                         "the well\n\tis talking"_s, "ask the one-eyed goose"_s};
+        written_text sentence;
+        sentence.add(openings[random_below(array_size(openings))]);
+        sentence.add(' ');
+        sentence.add(claims[random_below(array_size(claims))]);
+        write_quoted(out, '"', sentence.view());
+    }
+    void add_npc()
+    {
+        constexpr StringView trades[] = {"smith"_s, "gravedigger"_s, "|rat catcher|"_s, "beekeeper"_s,
+                                         "|witch (retired)|"_s, "tax\\ collector"_s};
+        constexpr char32_t initials[] = {U'ż', U'(', U' ', U'Q', U'\n', U';'};
+        out.add("(npc "_s);
+        add_name();
+        out.add(" {trade "_s);
+        add_any_of(trades);
+        out.add(" age "_s);
+        add_count(16 + random_below(80));
+        out.add(" courage "_s);
+        add_fraction();
+        out.add(" initial "_s);
+        write_character(out, initials[random_below(array_size(initials))]);
+        out.add(random_below(2) ? " sober #t}"_s : " sober #f}"_s);
+        add_line(1);
+        out.add("(knows "_s);
+        add_name();
+        out.add(" . ("_s);
+        add_name();
+        out.add(random_below(2) ? " . $others)))"_s : ")))"_s);
+    }
+    void add_gossip()
+    {
+        u32 event = random_below(1'000);
+        out.add("(<- (claims $l event-"_s);
+        add_count(event);
+        out.add(" $suspect [$t . $tellers])"_s);
+        add_line(1);
+        out.add("(claims $t event-"_s);
+        add_count(event);
+        out.add(" $suspect $tellers)"_s);
+        add_line(1);
+        out.add(random_below(2) ? "#;(rivals $l [$t #;'never . $suspect]) (acquainted $t $l)"_s : "(acquainted $t $l)"_s);
+        add_line(1);
+        out.add("(!= $l "_s);
+        add_name();
+        out.add(") (> (trust $l $t) "_s);
+        add_fraction();
+        out.add("))"_s);
+    }
+    void add_conversation()
+    {
+        u32 depth = 0, max_depth = 1 + random_below(8);
+        out.add("(conversation "_s);
+        add_name();
+        while (depth < max_depth && out.length < max_rule_size - 200)
+        {
+            add_line(++depth);
+            out.add(depth % 2 ? "[reply "_s : "{answer "_s);
+            add_sentence();
+            out.add(" (mood . "_s);
+            add_fraction();
+            out.add(')');
+        }
+        for (; depth; depth--)
+            out.add(depth % 2 ? ']' : '}');
+        out.add(')');
+    }
+    void add_quest()
+    {
+        out.add("`(quest ,(pick-thief '"_s);
+        add_name();
+        out.add(") ,@(rewards "_s);
+        add_count(random_below(100'000));
+        out.add(") 'urgent "_s);
+        add_sentence();
+        out.add(')');
+    }
+    void add_rule(u32 number)
+    {
+        out.add("; "_s);
+        add_count(number);
+        out.add('\n');
+        u32 kind = random_below(9);
+        if (!kind)
+            out.add("#| Cut from the game. #| Too \"grim\". |# |# #;"_s);
+        if (kind < 3)
+            add_npc();
+        else if (kind < 5)
+            add_gossip();
+        else if (kind < 8)
+            add_conversation();
+        else
+            add_quest();
+        out.add('\n');
+    }
+};
+written_text write_rule(u32 number)
+{
+    rule_writer w{.out = {}, .state = number};
+    w.add_rule(number);
+    fm_assert(w.out.length <= max_rule_size);
+    return w.out;
+}
+
+bool is_same_subtree(const auto& tree_a, const item& a, const auto& tree_b, const item& b)
+{
+    if (a.kind != b.kind || a.position.line != b.position.line || a.position.column != b.position.column)
+        return false;
+    else if (a.has_name() || a.kind == item_kind::string)
+        return tree_a.text_of(a) == tree_b.text_of(b);
+    else if (a.kind == item_kind::list)
+    {
+        auto items_a = tree_a.items_of(a), items_b = tree_b.items_of(b);
+        bool is_same = a.list.opener == b.list.opener && a.list.is_dotted == b.list.is_dotted && items_a.size() == items_b.size();
+        for (usize i = 0; is_same && i < items_a.size(); i++)
+            is_same = is_same_subtree(tree_a, items_a[i], tree_b, items_b[i]);
+        return is_same;
+    }
+    else
+        return is_same_item(a, b, 0);
+}
+
+// Returns true when every rule of a long text gives the same items as it does when read alone.
+bool is_every_rule_read(u32 min_text_size)
+{
+    HeapArray<char[]> text{DefaultInit, min_text_size + max_rule_size};
+    u32 text_size = 0, num_rules = 0;
+    for (; text_size < min_text_size; num_rules++)
+    {
+        auto rule = write_rule(num_rules);
+        Utility::copy(rule.view(), MutableStringView{text.get() + text_size, rule.length});
+        text_size += u32(rule.length);
+    }
+    auto tree = read_text({text.get(), text_size});
+    if (tree.has_error())
+        return false;
+    auto top_items = tree.items_of(tree.top);
+    usize num_top_items = 0, num_items = 0;
+    u32 line = 1;
+    for (u32 i = 0; i < num_rules; i++)
+    {
+        auto rule = write_rule(i);
+        auto rule_tree = read_text<max_rule_size>(rule.view(), {}, line);
+        if (rule_tree.has_error())
+            return false;
+        for (const auto& x : rule_tree.items_of(rule_tree.top))
+            if (num_top_items == top_items.size() || !is_same_subtree(rule_tree, x, tree, top_items[num_top_items++]))
+                return false;
+        num_items += rule_tree.num_items;
+        for (char ch : rule.view())
+            line += ch == '\n';
+    }
+    return num_top_items == top_items.size() && num_items == tree.items.size();
+}
+
 } // namespace
 
 void test_lisp_reader()
@@ -1013,6 +1210,11 @@ void test_lisp_heap_tree()
     fm_assert(is_old_tree_kept());
     fm_assert(is_long_text_read());
     fm_assert(is_life_read());
+}
+
+void test_lisp_long_text()
+{
+    fm_assert(is_every_rule_read(is_valgrind() ? 64 << 10 : 32 << 20));
 }
 
 namespace {
