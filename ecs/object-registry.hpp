@@ -94,7 +94,7 @@ template<typename... SharedComponents, typename... OptionalComponents>
 template<typename Component>
 u32 object_registry<type_list<SharedComponents...>, OptionalComponents...>::row_of(object_id id) const noexcept
 {
-    fm_assert(is_alive(id));
+    fm_debug3_assert(is_alive(id));
     if constexpr (is_shared_component<Component>)
         return (u32)id;
     else
@@ -121,7 +121,7 @@ auto& object_registry<type_list<SharedComponents...>, OptionalComponents...>::ge
 {
     using component = component_with_field<Enumerator>;
     const u32 row = self.template row_of<component>(id);
-    fm_assert(row != no_row);
+    fm_debug3_assert(row != no_row);
     return self.template table_of<component>().template get<Enumerator>(row);
 }
 
