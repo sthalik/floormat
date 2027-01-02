@@ -6,6 +6,7 @@
 #include "ecs/aligned-array.hpp"
 #include "ecs/component.hpp"
 #include "ecs/component-table.hpp"
+#include "ecs/object-handle.hpp"
 #include "ecs/type-list.hpp"
 #include <tuple>
 #include <cr/Array.h>
@@ -55,7 +56,7 @@ class object_registry<type_list<SharedComponents...>, OptionalComponents...> fin
     Array<u32> _free_rows;
 
     template<typename Component> auto& table_of(this auto& self) noexcept;
-    template<typename Component> u32 row_of(object_id id) const noexcept;
+    template<typename Component> u32 row_of(object_handle<> object) const noexcept;
     u32 append_shared_row();
     template<typename Component> void erase_component_row(object_entry& entry);
 
@@ -65,14 +66,19 @@ public:
     fm_DISABLE_COPY(object_registry);
 
     // The new object's fields are value-initialized.
-    template<typename... Components> object_id make_object();
-    void erase_object(object_id id);
-    bool is_alive(object_id id) const noexcept;
-    template<typename Component> bool has_component(object_id id) const noexcept;
+    template<typename... Components> object_handle<Components...> make_object();
+    void erase_object(object_handle<> object);
+    bool is_alive(object_handle<> object) const noexcept;
+    template<typename Component> bool has_component(object_handle<> object) const noexcept;
+    // Returns an empty handle when the object was erased or lacks any of Components.
+    template<typename... Components> object_handle<Components...> find_handle(object_id id) const noexcept;
+    template<typename... Components> object_handle<Components...> find_handle(object_handle<> object) const noexcept;
 
     // make_object(), erase_object() and reserve() invalidate references and views returned by get(),
-    // field_array() and ids().
-    template<auto Enumerator> auto& get(this auto& self, object_id id) noexcept;
+    // field_array() and ids(). Only Debug builds check that the object given to get() wasn't erased.
+    template<auto Enumerator, typename... Components>
+    auto& get(this auto& self, object_handle<Components...> object) noexcept
+    requires is_one_of<component_with_field<Enumerator>, SharedComponents..., Components...>;
     template<auto Enumerator> auto field_array(this auto& self) noexcept;
     // Returns the id of the object that each element of the component's field arrays belongs to, or 0 for none.
     template<typename Component> ArrayView<const object_id> ids() const noexcept;
@@ -92,35 +98,59 @@ auto& object_registry<type_list<SharedComponents...>, OptionalComponents...>::ta
 
 template<typename... SharedComponents, typename... OptionalComponents>
 template<typename Component>
-u32 object_registry<type_list<SharedComponents...>, OptionalComponents...>::row_of(object_id id) const noexcept
+u32 object_registry<type_list<SharedComponents...>, OptionalComponents...>::row_of(object_handle<> object) const noexcept
 {
-    fm_debug3_assert(is_alive(id));
+    fm_debug3_assert(is_alive(object));
+    const auto row = (u32)object._id;
     if constexpr (is_shared_component<Component>)
-        return (u32)id;
+        return row;
     else
-        return _entries.data()[(u32)id].rows[index_of<Component, OptionalComponents...>];
+        return _entries.data()[row].rows[index_of<Component, OptionalComponents...>];
 }
 
 template<typename... SharedComponents, typename... OptionalComponents>
-bool object_registry<type_list<SharedComponents...>, OptionalComponents...>::is_alive(object_id id) const noexcept
+bool object_registry<type_list<SharedComponents...>, OptionalComponents...>::is_alive(object_handle<> object) const noexcept
 {
-    const auto row = (u32)id;
-    return id && row < _shared_table.size() && _shared_table.ids()[row] == id;
+    const auto row = (u32)object._id;
+    return object && row < _shared_table.size() && _shared_table.ids()[row] == object._id;
 }
 
 template<typename... SharedComponents, typename... OptionalComponents>
 template<typename Component>
-bool object_registry<type_list<SharedComponents...>, OptionalComponents...>::has_component(object_id id) const noexcept
+bool
+object_registry<type_list<SharedComponents...>, OptionalComponents...>::has_component(object_handle<> object) const noexcept
 {
-    return row_of<Component>(id) != no_row;
+    return !!find_handle<Component>(object);
 }
 
 template<typename... SharedComponents, typename... OptionalComponents>
-template<auto Enumerator>
-auto& object_registry<type_list<SharedComponents...>, OptionalComponents...>::get(this auto& self, object_id id) noexcept
+template<typename... Components>
+object_handle<Components...>
+object_registry<type_list<SharedComponents...>, OptionalComponents...>::find_handle(object_id id) const noexcept
+{
+    const object_handle<> object{id};
+    if (is_alive(object) && ((row_of<Components>(object) != no_row) && ...))
+        return object_handle<Components...>{id};
+    else
+        return {};
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<typename... Components>
+object_handle<Components...>
+object_registry<type_list<SharedComponents...>, OptionalComponents...>::find_handle(object_handle<> object) const noexcept
+{
+    return find_handle<Components...>(object._id);
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<auto Enumerator, typename... Components>
+auto&
+object_registry<type_list<SharedComponents...>, OptionalComponents...>::get(this auto& self, object_handle<Components...> object) noexcept
+requires is_one_of<component_with_field<Enumerator>, SharedComponents..., Components...>
 {
     using component = component_with_field<Enumerator>;
-    const u32 row = self.template row_of<component>(id);
+    const u32 row = self.template row_of<component>(object);
     fm_debug3_assert(row != no_row);
     return self.template table_of<component>().template get<Enumerator>(row);
 }

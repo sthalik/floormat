@@ -36,10 +36,8 @@ u32 object_registry<type_list<SharedComponents...>, OptionalComponents...>::appe
 
 template<typename... SharedComponents, typename... OptionalComponents>
 template<typename... Components>
-object_id object_registry<type_list<SharedComponents...>, OptionalComponents...>::make_object()
+object_handle<Components...> object_registry<type_list<SharedComponents...>, OptionalComponents...>::make_object()
 {
-    static_assert(types_are_distinct<Components...>, "a component is listed twice");
-
     u32 row;
     if (_free_rows.isEmpty())
         row = append_shared_row();
@@ -53,7 +51,7 @@ object_id object_registry<type_list<SharedComponents...>, OptionalComponents...>
     const auto id = (object_id)entry.generation << 32 | row;
     _shared_table.set_id(row, id);
     ((entry.rows[index_of<Components, OptionalComponents...>] = table_of<Components>().insert_row(id)), ...);
-    return id;
+    return object_handle<Components...>{id};
 }
 
 template<typename... SharedComponents, typename... OptionalComponents>
@@ -73,10 +71,10 @@ void object_registry<type_list<SharedComponents...>, OptionalComponents...>::era
 }
 
 template<typename... SharedComponents, typename... OptionalComponents>
-void object_registry<type_list<SharedComponents...>, OptionalComponents...>::erase_object(object_id id)
+void object_registry<type_list<SharedComponents...>, OptionalComponents...>::erase_object(object_handle<> object)
 {
-    fm_assert(is_alive(id));
-    const auto row = (u32)id;
+    fm_assert(is_alive(object));
+    const auto row = (u32)object._id;
     object_entry& entry = _entries.data()[row];
     (erase_component_row<OptionalComponents>(entry), ...);
     _shared_table.reset_row(row);
