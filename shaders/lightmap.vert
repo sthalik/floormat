@@ -98,6 +98,15 @@ void main() {
             return;
         }
 
+        // The edge clip in lightmap.frag leaves no shadow of a segment that faces away from the light.
+        vec2 seg_delta  = endpoint_b - endpoint_a;
+        vec2 seg_normal = seg_delta.yx * vec2(-1.0, 1.0);
+        if (dot(seg_normal, far_a) > 0.0 && dot(seg_normal, far_b) > 0.0)
+        {
+            gl_Position = vec4(2, 2, 0, 1);
+            return;
+        }
+
         vec2 offset   = mix(offset_a, offset_b, a_shadow_coord.x);
 
         // project: w=1 for near vertices, w=0 for far (projected to infinity)
@@ -111,8 +120,6 @@ void main() {
         v_penumbras = (lr > 0.0) ? vec4(penumbra_a, penumbra_b) : vec4(0, 1, 0, 1);
 
         // edge clipping (prevents backward shadow projection)
-        vec2 seg_delta  = endpoint_b - endpoint_a;
-        vec2 seg_normal = seg_delta.yx * vec2(-1.0, 1.0);
         v_edges.z = dot(seg_normal, delta - offset) * (1.0 - w);
 
         // light penetration
