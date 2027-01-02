@@ -132,6 +132,7 @@ constexpr test_entry test_list[] = {
     FM_TEST(test_loader),
     FM_TEST(test_scenery),
     FM_TEST(test_object_components),
+    FM_TEST(test_object_registry),
     FM_TEST(test_object_type_dispatch),
     FM_TEST_GL(test_emit_quick),
     FM_TEST(test_raycast_line),

@@ -1,0 +1,142 @@
+#pragma once
+#include "src/object-id.hpp"
+#include "compat/assert.hpp"
+#include "compat/defs.hpp"
+#include "compat/is-one-of.hpp"
+#include "ecs/aligned-array.hpp"
+#include "ecs/component.hpp"
+#include "ecs/component-table.hpp"
+#include "ecs/type-list.hpp"
+#include <tuple>
+#include <cr/Array.h>
+
+namespace floormat::Test { struct object_registry_access; }
+
+namespace floormat {
+
+// Every object has each of SharedComponents, a type_list, and any of OptionalComponents.
+template<typename SharedComponents, typename... OptionalComponents> class object_registry;
+
+// An id's low 32 bits are the object's row in the shared table, its high 32 bits that row's generation.
+template<typename... SharedComponents, typename... OptionalComponents>
+class object_registry<type_list<SharedComponents...>, OptionalComponents...> final
+{
+    static_assert(sizeof...(OptionalComponents) > 0, "use component_table when every object has every component");
+    static_assert(types_are_distinct<SharedComponents..., OptionalComponents...>, "a component is listed twice");
+
+    friend struct Test::object_registry_access;
+
+    static constexpr u32 no_row = (u32)-1;
+    // No object gets this generation. A row that reaches it is never used again.
+    static constexpr u32 last_generation = (u32)-1;
+
+    struct object_entry
+    {
+        // Erasing an object increments it at once, so a free row has its next object's generation.
+        u32 generation = 0;
+        // The object's row in each of _optional_tables, or no_row.
+        u32 rows[sizeof...(OptionalComponents)];
+
+        object_entry() noexcept;
+    };
+
+    template<typename Component>
+    static constexpr bool is_shared_component = is_one_of<Component, SharedComponents...>;
+
+    template<auto Enumerator>
+    using component_with_field =
+        detail::component::field_type<Enumerator, SharedComponents..., OptionalComponents...>::component;
+
+    // A row without an object has the id 0. Row 0 stays without one, so that 0 is no object's id.
+    component_table<SharedComponents...> _shared_table;
+    std::tuple<component_table<OptionalComponents>...> _optional_tables;
+    // Has the shared table's size and capacity.
+    aligned_array<object_entry> _entries;
+    Array<u32> _free_rows;
+
+    template<typename Component> auto& table_of(this auto& self) noexcept;
+    template<typename Component> u32 row_of(object_id id) const noexcept;
+    u32 append_shared_row();
+    template<typename Component> void erase_component_row(object_entry& entry);
+
+public:
+    object_registry();
+    ~object_registry() noexcept;
+    fm_DISABLE_COPY(object_registry);
+
+    // The new object's fields are value-initialized.
+    template<typename... Components> object_id make_object();
+    void erase_object(object_id id);
+    bool is_alive(object_id id) const noexcept;
+    template<typename Component> bool has_component(object_id id) const noexcept;
+
+    // make_object(), erase_object() and reserve() invalidate references and views returned by get(),
+    // field_array() and ids().
+    template<auto Enumerator> auto& get(this auto& self, object_id id) noexcept;
+    template<auto Enumerator> auto field_array(this auto& self) noexcept;
+    // Returns the id of the object that each element of the component's field arrays belongs to, or 0 for none.
+    template<typename Component> ArrayView<const object_id> ids() const noexcept;
+
+    void reserve(u32 num_objects);
+};
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<typename Component>
+auto& object_registry<type_list<SharedComponents...>, OptionalComponents...>::table_of(this auto& self) noexcept
+{
+    if constexpr (is_shared_component<Component>)
+        return self._shared_table;
+    else
+        return std::get<index_of<Component, OptionalComponents...>>(self._optional_tables);
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<typename Component>
+u32 object_registry<type_list<SharedComponents...>, OptionalComponents...>::row_of(object_id id) const noexcept
+{
+    fm_assert(is_alive(id));
+    if constexpr (is_shared_component<Component>)
+        return (u32)id;
+    else
+        return _entries.data()[(u32)id].rows[index_of<Component, OptionalComponents...>];
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+bool object_registry<type_list<SharedComponents...>, OptionalComponents...>::is_alive(object_id id) const noexcept
+{
+    const auto row = (u32)id;
+    return id && row < _shared_table.size() && _shared_table.ids()[row] == id;
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<typename Component>
+bool object_registry<type_list<SharedComponents...>, OptionalComponents...>::has_component(object_id id) const noexcept
+{
+    return row_of<Component>(id) != no_row;
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<auto Enumerator>
+auto& object_registry<type_list<SharedComponents...>, OptionalComponents...>::get(this auto& self, object_id id) noexcept
+{
+    using component = component_with_field<Enumerator>;
+    const u32 row = self.template row_of<component>(id);
+    fm_assert(row != no_row);
+    return self.template table_of<component>().template get<Enumerator>(row);
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<auto Enumerator>
+auto object_registry<type_list<SharedComponents...>, OptionalComponents...>::field_array(this auto& self) noexcept
+{
+    return self.template table_of<component_with_field<Enumerator>>().template field_array<Enumerator>();
+}
+
+template<typename... SharedComponents, typename... OptionalComponents>
+template<typename Component>
+ArrayView<const object_id> object_registry<type_list<SharedComponents...>, OptionalComponents...>::ids() const noexcept
+{
+    return table_of<Component>().ids();
+}
+
+} // namespace floormat
