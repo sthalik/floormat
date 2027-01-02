@@ -63,10 +63,11 @@ struct lightmap_shader final : GL::AbstractShaderProgram
 
     GL::Texture2D& accum_texture();
 
-    /// Computes window_sized_accum_texture() from z_level's chunks in visible_chunks and their neighbors, with one
-    /// texel per window pixel up to GL::Texture2D::maxSize(). Needs face culling off and blending on.
-    void render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks,
-                                      Vector2i window_size, Vector2i camera_offset, i8 z_level);
+    static constexpr float min_texels_per_pixel = .25f, max_texels_per_pixel = 4;
+    /// Computes window_sized_accum_texture(), with texels_per_pixel texels per window pixel on each axis, from
+    /// z_level's chunks in visible_chunks and their neighbors. Needs face culling off and blending on.
+    void render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks, Vector2i window_size,
+                                      Vector2i camera_offset, i8 z_level, float texels_per_pixel = 1);
     /// GL window coordinates (y up) of window_sized_accum_texture(), min at texture coordinate (0, 0).
     static Range2D covered_window_rect(Vector2i window_size);
 
@@ -80,8 +81,8 @@ struct lightmap_shader final : GL::AbstractShaderProgram
 
 private:
     enum Uniform : u8 {
-        SamplerUniform = 0, ModeUniform = 1, WorldToClipUniform = 2,
-        UNIFORM_COUNT = 3
+        SamplerUniform = 0, ModeUniform = 1, WorldToClipUniform = 2, BlurRadiusUniform = 3, BlurWeightsUniform = 4,
+        UNIFORM_COUNT = 5
     };
 
     // a separate index space from the uniform locations above.
@@ -98,6 +99,8 @@ private:
         "sampler0"_s,
         "mode"_s,
         "world_to_clip"_s,
+        "blur_radius"_s,
+        "blur_weights"_s,
     };
 
     enum ShaderMode : u32
@@ -114,7 +117,7 @@ private:
     /// world_to_clip maps world xy relative to the chunk at neighbor_offset 0 to target's clip space.
     void bind(Framebuffer& target, const Matrix3& world_to_clip);
     void add_chunk_lights(Vector2 neighbor_offset, chunk& c);
-    void blur_accum_texture();
+    void blur_accum_texture(float texels_per_pixel);
     void add_colliders(Vector2 neighbor_offset, chunk& c);
     void add_segment(Vector2 neighbor_offset, Vector2 endpoint_a, Vector2 endpoint_b);
     [[nodiscard]] std::array<shadow_vertex, 4>& alloc_quad();

@@ -21,6 +21,7 @@ struct fm_settings
     const char* const* argv = nullptr; int argc = 0;
     Magnum::Math::Vector2<int> resolution{1024, 720};
     float gamma = 2.2f;
+    float lightmap_scale = 1;  // texels per window pixel on each axis
     u32 fixed_framerate = 0;   // 0 = feed update() the measured frame time
     // The enum is opaque here, so {} stands for blit.
     SpriteAtlas::layer_copy_mode atlas_layer_copy{};

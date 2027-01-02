@@ -378,7 +378,7 @@ Color4ub pixel_at(GL::Framebuffer& framebuffer, Vector2 world_xy, Vector2i camer
     return framebuffer.read(rect, Image2D{PixelFormat::RGBA8Unorm}).pixels<Color4ub>()[0][0];
 }
 
-void test_lightmap_window_sized_doorway(Vector2i win)
+void test_lightmap_window_sized_doorway(Vector2i win, float texels_per_pixel)
 {
     GL::Renderer::disable(GL::Renderer::Feature::DepthTest);
     GL::Renderer::disable(GL::Renderer::Feature::FaceCulling);
@@ -396,7 +396,7 @@ void test_lightmap_window_sized_doorway(Vector2i win)
     proto.falloff = light_falloff::constant;
     (void)w.make_object<light>(w.make_id(), {{0, 0, 0}, {8, 12}}, move(proto));
     const chunk_coords_ visible_chunks[] = {{0, 0, 0}};
-    L.render_window_sized_lightmap(w, visible_chunks, win, camera, 0);
+    L.render_window_sized_lightmap(w, visible_chunks, win, camera, 0, texels_per_pixel);
 
     GL::Texture2DArray atlas;
     const Color4ub white[] = {Color4ub{255}};
@@ -624,9 +624,10 @@ void test_shader()
     test_lightmap_object_shadows();
     test_lightmap_wall_doorway();
     test_lightmap_light_at_occluder_corner();
-    test_lightmap_window_sized_doorway({1024, 768});
+    for (auto texels_per_pixel : {.25f, .5f, .7f, 1.f, 2.f, 4.f})
+        test_lightmap_window_sized_doorway({1024, 768}, texels_per_pixel);
     // With its margins, this window's lightmap would be wider than GL::Texture2D::maxSize().
-    test_lightmap_window_sized_doorway({GL::Texture2D::maxSize().x(), 768});
+    test_lightmap_window_sized_doorway({GL::Texture2D::maxSize().x(), 768}, 1);
     test_gamma();
     test_ambient_and_light_coefficient();
 }

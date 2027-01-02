@@ -77,6 +77,17 @@ struct Block final
     char _pad0[12];
 };
 
+constexpr auto max_blur_weights = 16uz;
+
+// Three 3-texel box blurs in a row have the weights 7, 6, 3 and 1. Interpolating between them at other resolutions
+// keeps the blur equally wide in window pixels.
+float blur_weight(float distance_in_pixels)
+{
+    constexpr float weights[] = {7, 6, 3, 1, 0, 0};
+    const auto i = (u32)distance_in_pixels;
+    return Math::lerp(weights[i], weights[i+1], distance_in_pixels - (float)i);
+}
+
 // accum holds linear light. sRGB encoding leaves enough dark levels in 8 bits, unlike RGBA8.
 constexpr auto accum_format = GL::TextureFormat::SRGB8Alpha8;
 
@@ -332,8 +343,21 @@ void lightmap_shader::bind(Framebuffer& target, const Matrix3& target_world_to_c
     scratch_texture_unit = tuc.bind(target.scratch);
 }
 
-void lightmap_shader::blur_accum_texture()
+void lightmap_shader::blur_accum_texture(float texels_per_pixel)
 {
+    const auto radius = (i32)Math::ceil(4*texels_per_pixel) - 1;
+    fm_assert(radius >= 0 && (u32)radius < max_blur_weights);
+    float weights[max_blur_weights] = {}, sum = 0;
+    for (auto i = 0; i <= radius; i++)
+    {
+        weights[i] = blur_weight((float)i / texels_per_pixel);
+        sum += i == 0 ? weights[i] : 2*weights[i];
+    }
+    for (auto& x : weights)
+        x /= sum;
+    setUniform(BlurRadiusUniform, radius);
+    setUniform(BlurWeightsUniform, ArrayView<const float>{weights});
+
     auto& target = *render_target;
     if (!target.horizontally_blurred_accum.id())
     {
@@ -423,12 +447,15 @@ Range2D lightmap_shader::covered_window_rect(Vector2i window_size)
 }
 
 void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chunk_coords_> visible_chunks,
-                                                   Vector2i window_size, Vector2i camera_offset, i8 z_level)
+                                                   Vector2i window_size, Vector2i camera_offset, i8 z_level,
+                                                   float texels_per_pixel)
 {
+    fm_assert(texels_per_pixel >= min_texels_per_pixel && texels_per_pixel <= max_texels_per_pixel);
     const auto covered_window_size = window_size + window_margin_min + window_margin_max;
     // TODO: split into several textures instead of clamping, which leaves fewer texels than window pixels.
     // Not done because the window's viewport has the same limit on NVIDIA and the AMD iGPU.
-    const auto texture_size = Math::min(covered_window_size, GL::Texture2D::maxSize());
+    const auto wanted_size = Vector2i{Math::ceil(Vector2(covered_window_size) * texels_per_pixel)};
+    const auto texture_size = Math::min(wanted_size, GL::Texture2D::maxSize());
     if (!window_sized_framebuffer.accum.id() || window_sized_framebuffer.fb.viewport().size() != texture_size)
         window_sized_framebuffer = make_framebuffer(texture_size, GL::SamplerWrapping::ClampToEdge,
                                                     GL::SamplerFilter::Linear);
@@ -487,7 +514,7 @@ void lightmap_shader::render_window_sized_lightmap(world& w, ArrayView<const chu
     bind(window_sized_framebuffer, target_world_to_clip);
     for (auto* c : chunks_near_window)
         add_chunk_lights(offset_of(*c), *c);
-    blur_accum_texture();
+    blur_accum_texture(texels_per_pixel);
     finish();
 }
 

@@ -160,7 +160,8 @@ void main_impl::draw_world() noexcept
     });
 
     if (_do_render_lightmap)
-        _lightmap_shader.render_window_sized_lightmap(_world, chunks, sz, _drawn_camera_offset, z_bounds.cur);
+        _lightmap_shader.render_window_sized_lightmap(_world, chunks, sz, _drawn_camera_offset, z_bounds.cur,
+                                                      s.lightmap_scale);
 
     arrayResize(_clickable_scenery, 0);
     framebuffer.fb.clearDepth(0);

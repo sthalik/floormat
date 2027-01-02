@@ -16,6 +16,7 @@
 #include "floormat/main.hpp"
 #include "floormat/settings.hpp"
 #include "loader/loader.hpp"
+#include "shaders/lightmap.hpp"
 #include <cr/StringIterable.h>
 #include <cr/Arguments.h>
 #include <cr/GrowableArray.h>
@@ -153,6 +154,7 @@ fm_settings app::parse_cmdline(int argc, const char* const* const argv)
         .addOption("vsync", "1").setFromEnvironment("vsync", "FLOORMAT_VSYNC").setHelp("vsync", "vertical sync", "true|false")
         .addOption('g', "geometry", "").setHelp("geometry", "width x height, e.g. 1024x768", "WxH")
         .addOption("gamma", "").setHelp("gamma", "the display's gamma; 2.2 draws unlit art unchanged, higher is brighter", "GAMMA")
+        .addOption("lightmap-scale", "1").setHelp("lightmap-scale", "the lightmap's texels per window pixel on each axis; 0.5 is faster, 2 draws shadow edges more finely", "SCALE")
         .addOption("window", "windowed").setFromEnvironment("window", "FLOORMAT_WINDOW_MODE").setHelp("window", "window mode", "fullscreen|maximized|windowed|minimized")
         .addOption("fixed-framerate", "").setHelp("fixed-framerate", "feed update() a constant dt, 0 for the measured frame time; 60 with --scenes, else 0", "HZ")
         .addOption("load-game", "").setHelp("load-game", "load a savegame at startup; a relative FILE is looked up in save/ under --home-dir, then among the stock saves, then in the directory the editor started in", "FILE")
@@ -291,6 +293,8 @@ fm_settings app::parse_cmdline(int argc, const char* const* const argv)
     }
     if (args.value<StringView>("gamma"))
         opts.gamma = parse_float("gamma", args, .1f, 10);
+    opts.lightmap_scale = parse_float("lightmap-scale", args, lightmap_shader::min_texels_per_pixel,
+                                      lightmap_shader::max_texels_per_pixel);
     if (auto str = args.value<StringView>("geometry"))
     {
         Vector2us size;

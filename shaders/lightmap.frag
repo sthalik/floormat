@@ -3,6 +3,8 @@ precision highp int;
 
 uniform sampler2D sampler0;
 uniform uint mode;
+uniform int blur_radius;
+uniform float blur_weights[16];
 
 layout (std140)
 uniform Lightmap {
@@ -22,6 +24,17 @@ in vec2 v_offset_from_light;
 
 layout (location = 0) out vec4 color0;
 layout (location = 1) out vec4 color1;
+
+vec3 blurred(int radius) {
+    ivec2 pos = ivec2(gl_FragCoord.xy);
+    ivec2 last = textureSize(sampler0, 0) - 1;
+    ivec2 dir = mode == 3u ? ivec2(1, 0) : ivec2(0, 1);
+    vec3 sum = blur_weights[0] * texelFetch(sampler0, pos, 0).rgb;
+    for (int i = 1; i <= radius; i++)
+        sum += blur_weights[i] * (texelFetch(sampler0, max(pos - i * dir, ivec2(0)), 0).rgb
+                                + texelFetch(sampler0, min(pos + i * dir, last), 0).rgb);
+    return sum;
+}
 
 void main() {
     if (mode == 0u) // shadow mode: output shadow contribution
@@ -69,15 +82,8 @@ void main() {
     }
     else // blur modes: 3 is horizontal, 4 vertical
     {
-        // Three 3-texel box blurs in a row have these weights.
-        const float weights[4] = float[](7.0/27.0, 6.0/27.0, 3.0/27.0, 1.0/27.0);
-        ivec2 pos = ivec2(gl_FragCoord.xy);
-        ivec2 last = textureSize(sampler0, 0) - 1;
-        ivec2 dir = mode == 3u ? ivec2(1, 0) : ivec2(0, 1);
-        vec3 sum = weights[0] * texelFetch(sampler0, pos, 0).rgb;
-        for (int i = 1; i < 4; i++)
-            sum += weights[i] * (texelFetch(sampler0, max(pos - i * dir, ivec2(0)), 0).rgb
-                               + texelFetch(sampler0, min(pos + i * dir, last), 0).rgb);
+        // The HD 630 is slower with a loop count that isn't constant.
+        vec3 sum = blur_radius == 3 ? blurred(3) : blurred(blur_radius);
         color0 = vec4(sum, 1.0);
         color1 = color0;
     }
