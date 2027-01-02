@@ -42,6 +42,7 @@ ScratchBuffer<T>::~ScratchBuffer() noexcept
     if (_buffer)
     {
         clear();
+        _buffer->annotate_contiguous_container(size_in_bytes(0), 0);
         _buffer->return_to_pool();
     }
 }
@@ -119,11 +120,13 @@ void ScratchBuffer<T>::reserve(u32 n)
         {
             _buffer = detail::ScratchBuffer::Buffer::take_from_pool(bytes);
             _data = static_cast<T*>(_buffer->data);
+            _buffer->annotate_contiguous_container(0, size_in_bytes(0));
         }
         else
         {
             _buffer->allocate_memory(bytes);
             T* const new_data = static_cast<T*>(_buffer->data);
+            _buffer->annotate_contiguous_container(0, size_in_bytes(_size));
             if constexpr (std::is_trivially_copyable_v<T>)
                 std::memcpy(new_data, _data, (usize)_size * sizeof(T));
             else
@@ -138,7 +141,6 @@ void ScratchBuffer<T>::reserve(u32 n)
 
         const usize new_capacity = _buffer->capacity / sizeof(T) - is_null_terminated;
         _capacity = new_capacity < ~u32{0} ? (u32)new_capacity : ~u32{0};
-        _buffer->annotate_contiguous_container(_buffer->capacity, size_in_bytes(_size));
         if constexpr (is_null_terminated)
             _data[_size] = T{};
     }

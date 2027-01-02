@@ -2,7 +2,7 @@
 #include "spinlock.hpp"
 #include <new>
 #if fm_ASAN
-#include <sanitizer/asan_interface.h>
+#include <sanitizer/common_interface_defs.h>
 #endif
 
 namespace floormat::detail::ScratchBuffer {
@@ -43,6 +43,7 @@ void Buffer::allocate_memory(usize bytes)
 {
     data = ::operator new(bytes, std::align_val_t{memory_alignment});
     capacity = bytes;
+    annotate_contiguous_container(bytes, 0);
 }
 
 void Buffer::free_memory(void* memory) noexcept
@@ -56,9 +57,6 @@ Buffer* Buffer::take_from_pool(usize min_bytes)
 
     if (Buffer* const buffer = g_pool.pop())
     {
-#if fm_ASAN
-        __asan_unpoison_memory_region(buffer->data, buffer->capacity);
-#endif
         if (buffer->capacity < min_bytes)
         {
             const usize twice_capacity = buffer->capacity * 2;
@@ -85,9 +83,6 @@ void Buffer::annotate_contiguous_container([[maybe_unused]] usize old_bytes, [[m
 
 void Buffer::return_to_pool() noexcept
 {
-#if fm_ASAN
-    __asan_poison_memory_region(data, capacity);
-#endif
     g_pool.push(this);
 }
 

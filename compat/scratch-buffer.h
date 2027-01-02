@@ -21,7 +21,8 @@ struct Buffer final
     // Overwrites data without freeing the memory it pointed to, whose elements the caller still has to move.
     void allocate_memory(usize bytes);
     static void free_memory(void* memory) noexcept;
-    // Makes ASan report accesses past the first new_bytes bytes. For new memory, old_bytes is capacity.
+    // Makes ASan report accesses past the first new_bytes bytes. old_bytes is 0 for memory from take_from_pool()
+    // and allocate_memory(), and new_bytes has to be 0 before return_to_pool().
     void annotate_contiguous_container(usize old_bytes, usize new_bytes) noexcept;
 };
 
