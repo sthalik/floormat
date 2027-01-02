@@ -1,7 +1,7 @@
 #include "app.hpp"
+#include "object-registry.hpp"
 #include "compat/thread-pool.hpp"
 #include "ecs/executor.hpp"
-#include "ecs/object-registry.inl"
 #include "random/random.hpp"
 #include <type_traits>
 #include <utility>
@@ -12,112 +12,6 @@
 #include <mg/Functions.h>
 
 namespace floormat::object_registry_test {
-
-struct Place;
-struct Owner;
-struct Health;
-struct Label;
-struct Marked;
-
-enum class place_field : u8 { x, y };
-enum class owner_field : u8 { number };
-enum class health_field : u8 { hit_points, regeneration };
-enum class label_field : u8 { text };
-
-struct owned_number
-{
-    static inline i32 num_allocated = 0;
-    u64* ptr = nullptr;
-
-    owned_number() noexcept = default;
-    explicit owned_number(u64 value) : ptr{new u64{value}} { num_allocated++; }
-    owned_number(owned_number&& other) noexcept : ptr{std::exchange(other.ptr, nullptr)} {}
-    owned_number& operator=(owned_number&& other) noexcept
-    {
-        std::swap(ptr, other.ptr);
-        return *this;
-    }
-    ~owned_number() noexcept
-    {
-        if (ptr)
-            num_allocated--;
-        delete ptr;
-    }
-};
-
-} // namespace floormat::object_registry_test
-
-namespace floormat {
-
-template<> struct component_fields<object_registry_test::Place>
-{
-    static consteval auto fields()
-    {
-        using enum object_registry_test::place_field;
-        return field_list<
-            interleaved_fields<
-                field<x, i32>,
-                field<y, i16>>>{};
-    }
-};
-
-template<> struct component_fields<object_registry_test::Owner>
-{
-    static consteval auto fields()
-    {
-        using enum object_registry_test::owner_field;
-        return field_list<
-            field<number, object_registry_test::owned_number>>{};
-    }
-};
-
-template<> struct component_fields<object_registry_test::Health>
-{
-    static consteval auto fields()
-    {
-        using enum object_registry_test::health_field;
-        return field_list<
-            field<hit_points, u32>,
-            field<regeneration, float>>{};
-    }
-};
-
-template<> struct component_fields<object_registry_test::Label>
-{
-    static consteval auto fields()
-    {
-        using enum object_registry_test::label_field;
-        return field_list<
-            field<text, String>>{};
-    }
-};
-
-template<> struct component_fields<object_registry_test::Marked>
-{
-    static consteval auto fields()
-    {
-        return field_list<>{};
-    }
-};
-
-} // namespace floormat
-
-namespace floormat::Test {
-
-struct object_registry_access
-{
-    template<typename Registry>
-    static void set_generation(Registry& registry, u32 row, u32 generation)
-    {
-        registry._entries.data()[row].generation = generation;
-    }
-};
-
-} // namespace floormat::Test
-
-namespace floormat::object_registry_test {
-
-using registry = object_registry<type_list<Place, Owner>, Health, Label, Marked>;
 
 template<typename Registry, auto Enumerator, typename Handle, typename T>
 constexpr inline bool is_get_type =
@@ -170,9 +64,23 @@ static_assert(!can_entity_get<entity_of<registry, Health>, place_field::x>);
 static_assert(std::is_same_v<decltype(std::declval<entity_of<registry, const Health, Label>>().handle()),
                              object_handle<Health, Label>>);
 
-namespace {
+i32 owned_number::num_allocated = 0;
 
-constexpr u32 has_health = 1, has_label = 2, is_marked = 4, num_combinations = 8;
+owned_number::owned_number(u64 value) : ptr{new u64{value}} { num_allocated++; }
+owned_number::owned_number(owned_number&& other) noexcept : ptr{std::exchange(other.ptr, nullptr)} {}
+
+owned_number& owned_number::operator=(owned_number&& other) noexcept
+{
+    std::swap(ptr, other.ptr);
+    return *this;
+}
+
+owned_number::~owned_number() noexcept
+{
+    if (ptr)
+        num_allocated--;
+    delete ptr;
+}
 
 object_handle<> make_object(registry& r, u32 combination)
 {
@@ -200,6 +108,8 @@ void check_combination(const registry& r, object_handle<> object, u32 combinatio
     constexpr u32 label_and_marked = has_label|is_marked;
     fm_assert(!!r.find_handle<Label, Marked>(object) == ((combination & label_and_marked) == label_and_marked));
 }
+
+namespace {
 
 void check_default_values(const registry& r, object_handle<> object)
 {
